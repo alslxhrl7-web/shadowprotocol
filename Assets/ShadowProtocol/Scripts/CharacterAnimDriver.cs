@@ -65,7 +65,11 @@ namespace ShadowProtocol
             }
         }
 
-        void Update()
+        // 2026-11-30: Update → LateUpdate. Update에서 재면 NavMeshAgent(스크립트 Update 뒤에 이동)의 "지난 프레임 이동량"을
+        // "이번 프레임 dt"로 나눠, dt가 0.012↔0.016로만 흔들려도 Speed가 ±4%, 한 프레임 끊기면(dt 0.13) 1.9→0.2로 떨어져
+        // 걷기·대기가 섞이며 발이 미끄러졌다. LateUpdate는 에이전트·CharacterController 이동이 모두 끝난 뒤라 같은 프레임의
+        // 이동량과 dt가 짝이 맞는다(애니메이터는 다음 프레임에 반영 — 일정한 1프레임 지연).
+        void LateUpdate()
         {
             if (anim.runtimeAnimatorController == null) return;
             float dt = Time.deltaTime;
