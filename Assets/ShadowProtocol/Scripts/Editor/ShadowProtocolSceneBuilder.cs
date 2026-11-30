@@ -265,14 +265,25 @@ namespace ShadowProtocol.EditorTools
             // 가림 컬링(Occlusion Culling): 벽(OccluderStatic) 뒤의 물체를 그리지 않는다
             StaticOcclusionCulling.smallestOccluder = 2f;
             StaticOcclusionCulling.smallestHole = 0.25f;
-            if (StaticOcclusionCulling.Compute())
-                Debug.Log($"[ShadowProtocol] 가림 컬링 데이터 굽기 완료 ({StaticOcclusionCulling.umbraDataSize / 1024f:0.0} KB)");
-            else
+            bool occOk = StaticOcclusionCulling.Compute();
+            if (!occOk)
                 Debug.LogWarning("[ShadowProtocol] 가림 컬링 데이터 굽기 실패");
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ScenePath);
             AssetDatabase.SaveAssets();
+
+            // 2026-11-30: Compute() 직후의 StaticOcclusionCulling.umbraDataSize는 데이터가 있어도 0이라 "0.0 KB"로 찍혔다
+            // → 저장된 데이터 에셋(씬 폴더의 OcclusionCullingData.asset) 파일 크기로 확인한다
+            if (occOk)
+            {
+                string occPath = Path.Combine(Path.GetDirectoryName(ScenePath), Path.GetFileNameWithoutExtension(ScenePath), "OcclusionCullingData.asset").Replace('\\', '/');
+                long occBytes = File.Exists(occPath) ? new FileInfo(occPath).Length : 0;
+                if (occBytes > 0)
+                    Debug.Log($"[ShadowProtocol] 가림 컬링 데이터 굽기 완료 ({occPath}, {occBytes / 1024f:0.0} KB)");
+                else
+                    Debug.LogWarning($"[ShadowProtocol] 가림 컬링 데이터 에셋이 없거나 비어 있음: {occPath}");
+            }
 
             // ---------- Build Settings ----------
             var list = EditorBuildSettings.scenes.Where(s => s.path != ScenePath).ToList();
