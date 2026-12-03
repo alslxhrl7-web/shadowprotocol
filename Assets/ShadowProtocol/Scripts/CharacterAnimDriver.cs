@@ -20,6 +20,8 @@ namespace ShadowProtocol
         [Tooltip("플레이어 걷기 클립 고유 속도(0이면 걷기 고정 재생 안 함)")]
         public float walkNatural = 0f;
         public float maxMoveScale = 1.8f;
+        [Tooltip("플레이어 Speed·MoveScale 파라미터 감쇠 시간(초)")]
+        public float paramDamp = 0.08f;
 
         [Header("던지기")]
         public float throwDuration = 1.15f;
@@ -101,16 +103,30 @@ namespace ShadowProtocol
             // 블렌드 트리가 대기·걷기 클립을 섞으면 보폭이 줄고 동작이 흐려진다 → 그 클립만 재생하고 재생 속도를 낮춰 보폭을 맞춘다.
             if (player != null)
             {
-                if (crouch > 0.5f && speed > crouchWalkNatural * 0.35f && speed < crouchWalkNatural)
-                { animSpeed = crouchWalkNatural; scale = speed / crouchWalkNatural; }
-                else if (crouch < 0.5f && player.IsRunning && speed > runNatural * 0.7f && speed < runNatural)
-                { animSpeed = runNatural; scale = speed / runNatural; }
-                // 걷기(2026-12-03): 걷기 클립만, 재생 속도로 보폭을 맞춘다 — 달리기(팔을 옆으로 크게 휘두름)가 섞이면 팔이 벌어지고 무릎이 모여 보였다
-                else if (walkNatural > 0f && crouch < 0.5f && !player.IsRunning && speed > walkNatural * 0.35f)
-                { animSpeed = walkNatural; scale = Mathf.Min(speed / walkNatural, maxMoveScale); }
+                // 2026-12-03 사람처럼 조작 시험(ShadowProtocolHumanProbe) 결과로 다시 짬:
+                // - 속도는 위치 변화를 부드럽게 한 값 대신 플레이어가 아는 실제 이동 속도(지연 없음) — 출발·정지 때 대기/걷기 동작이 남던 문제
+                // - 걸을 땐 걷기 클립만, 달릴 땐 달리기 클립만 재생하고 보폭은 재생 속도로 맞춘다 — 둘을 섞는 구간(1.4~5.9 m/s)에서
+                //   다리 자세가 평균나 발이 바닥을 15cm 파고들고, 섞기를 켜고 끄는 순간 골반이 16~18cm 튀었다
+                float v = player.PlanarVelocity.magnitude;
+                animSpeed = v;
+                scale = 1f;
+                if (crouch > 0.5f)
+                {
+                    if (v > crouchWalkNatural * 0.35f) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / crouchWalkNatural, 0.55f, maxMoveScale); }
+                }
+                else if (player.IsRunning)
+                { animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale); }
+                else if (walkNatural > 0f && v > walkNatural * 0.35f)
+                { animSpeed = walkNatural; scale = Mathf.Clamp(v / walkNatural, 0.55f, maxMoveScale); }
+                // 클립이 바뀌는 순간만 부드럽게(0.08초)
+                anim.SetFloat(HSpeed, animSpeed, paramDamp, dt);
+                anim.SetFloat(HMoveScale, scale, paramDamp, dt);
             }
-            anim.SetFloat(HSpeed, animSpeed);
-            anim.SetFloat(HMoveScale, scale);
+            else
+            {
+                anim.SetFloat(HSpeed, animSpeed);
+                anim.SetFloat(HMoveScale, scale);
+            }
 
             if (guard != null)
             {

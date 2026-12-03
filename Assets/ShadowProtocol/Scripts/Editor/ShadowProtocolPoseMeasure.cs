@@ -47,6 +47,28 @@ namespace ShadowProtocol.EditorTools
             return sb.ToString();
         }
 
+        /// <summary>클립 한 주기 동안 발(발목·발끝) 최저 높이(모델 원점 기준, m): 최소·최대·평균 — 바닥 뚫음/뜸 확인</summary>
+        public static string FootHeights(string modelPath, string clipPath, int samples = 40)
+        {
+            var go = (GameObject)Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath));
+            var an = go.GetComponent<Animator>();
+            if (an == null) an = go.AddComponent<Animator>();
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(modelPath)) if (o is Avatar av) an.avatar = av;
+            var clip = LoadClip(clipPath);
+            float mn = 9, mx = -9, sum = 0; var sb = new StringBuilder();
+            for (int i = 0; i < samples; i++)
+            {
+                clip.SampleAnimation(go, clip.length * i / samples);
+                float low = 9;
+                foreach (var b in new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes })
+                { var t = an.GetBoneTransform(b); if (t != null) low = Mathf.Min(low, t.position.y - go.transform.position.y); }
+                mn = Mathf.Min(mn, low); mx = Mathf.Max(mx, low); sum += low;
+                if (i % 5 == 0) sb.Append($"{low:0.00} ");
+            }
+            Object.DestroyImmediate(go);
+            return $"{System.IO.Path.GetFileNameWithoutExtension(clipPath)}: 발 최저 높이 최소 {mn:0.000} 최대 {mx:0.000} 평균 {sum / samples:0.000} | {sb}";
+        }
+
         /// <summary>플레이 중 현재 자세(이미 재생·보정된 결과)를 같은 방식으로 잰다</summary>
         public static string MeasureLive(Animator an)
         {

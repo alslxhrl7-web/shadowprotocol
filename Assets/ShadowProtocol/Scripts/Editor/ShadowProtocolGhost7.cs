@@ -113,6 +113,12 @@ namespace ShadowProtocol.EditorTools
                 d.keepOriginalPositionY = false;
                 d.heightFromFeet = true;
                 d.lockRootPositionXZ = false;       // 앞으로 가는 이동은 루트 모션 → applyRootMotion 꺼서 버림(제자리)
+                if (c.name == "Run")
+                {
+                    // 2026-12-03 사람처럼 조작 시험: "발 기준"이면 디딜 때마다 발이 바닥을 평균 11.5cm·최대 19.7cm 파고든다
+                    // (VARCO 달리기의 깊은 무릎 굽힘). "원래 높이"면 디딤 −2cm, 공중 +18cm로 실제 달리기처럼 된다. 다른 클립은 발 기준이 맞다.
+                    d.keepOriginalPositionY = true; d.heightFromFeet = false;
+                }
                 if (c.name == "StandStab")
                 {
                     // 서서 찌르기: 한 걸음 들어가는 골반 이동·몸 비틂이 그대로 보여야 손이 경비에 닿는다 → 원래 위치·방향으로 포즈에 굽는다

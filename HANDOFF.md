@@ -168,3 +168,8 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
   - 팔 벌림 상한(`CharacterProceduralPose.armSpreadMax` 26°, 웅크림 34°): 정면에서 본 위팔 각이 넘으면 넘는 만큼만 몸 쪽으로.
   - 자세 확인 도구: `ShadowProtocolPoseShot.Take(이름)`(플레이 중 앞·옆·뒤 캡처), `ShadowProtocolPoseMeasure.Measure/MeasureLive`(팔 벌림·무릎/발 간격). 캡처는 `Captures/p23~p25_*`.
 - **저장소 규칙(2026-12-03)**: `ArtSource/`는 여전히 원본 파일(blend·fbx·png)을 git에 올리지 않지만, 다시 만들 수 있도록 그 안의 파이썬 스크립트(`*.py`)와 작업 기록(`*.md`)은 추적한다(`.gitignore`). GHOST-7 다듬기는 `ArtSource/Characters/ghost7/02_blender_work/scripts/`(build → export → verify → make_manifest, 추가 클립은 add_clips), 서서 찌르기는 `.../anim_stand_stab/make_stand_stab.py`.
+- **사람처럼 조작 시험(2026-12-03 밤)**: `Editor/ShadowProtocolHumanProbe.cs`(19단계: 걷다 멈춤·걷다 웅크림·웅크려 옆걸음·일어나 걷기·달리다 급정지·뒤돌기·달리다 웅크림·원 그리며 걷기/달리기). 프레임마다 발 바닥 뚫음, 디딘 발 미끄러짐, 팔 벌어짐, 무릎 교차, 골반 높이 튐, 몸 방향 튐, 속도와 동작 불일치, 입력 있는데 멈춤을 기록한다. 사용: 플레이 모드에서 `ShadowProtocolHumanProbe.Run()` → `Report`.
+  - 고친 것 1(`CharacterAnimDriver`, 플레이어만): 속도는 위치 변화를 부드럽게 한 값 대신 `PlanarVelocity`(지연 없음). 걸을 땐 걷기만, 달릴 땐 달리기만, 웅크리면 웅크려 걷기만 재생하고 보폭은 재생 배율(0.55~1.8)로 맞춤. 파라미터는 0.08초 감쇠. → 골반 튐 10프레임(최대 19cm)→0, 움직이는데 대기 동작 5→0.
+  - 고친 것 2(`ShadowProtocolGhost7`): 달리기 클립 높이 기준을 "발 기준" → "원래 높이". 발 기준이면 디딜 때마다 발이 평균 11.5cm·최대 19.7cm 바닥을 파고들었다(`ShadowProtocolPoseMeasure.FootHeights`로 측정). → 발 바닥 뚫음 77프레임→0.
+  - 남은 것: 출발 첫 0.2~0.3초와 방향 꺾기·원 그리기에서 디딘 발 미끄러짐(최대 4.5 m/s, 이전 18.6). 루트 모션을 쓰지 않는 구조의 일반적 수준이며, 더 줄이려면 발 고정 IK가 필요하다. 공중 암살 클립(JumpStab)은 누르는 동안 발이 8~12cm 낮다(연출 중).
+  - 확인: OfficeTools 봇 미발각 완주(206초, 기절 1), 지상 암살 재확인, 콘솔 오류 없음. 캡처 `Captures/p26_*`.
