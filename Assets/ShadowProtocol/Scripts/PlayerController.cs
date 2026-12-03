@@ -10,8 +10,8 @@ namespace ShadowProtocol
     {
         [Header("Speed")]
         // 애니메이션 클립 고유 속도(걷기 1.0, 달리기 3.2, 웅크려 걷기 1.0 m/s)에 맞춘 값. 걷기는 걷기·달리기 블렌드(가벼운 조깅).
-        [Tooltip("2026-12-03 2.4 → 2.0: GHOST-7 걷기 클립 고유 속도 1.41 m/s를 1.4배로 재생(2.4면 1.7배라 종종걸음, 달리기와 섞으면 팔이 벌어짐)")]
-        public float walkSpeed = 2.0f;
+        [Tooltip("2026-12-03 2.4 → 2.0 → 1.7: GHOST-7 걷기 클립의 디딘 발 속도 1.16 m/s를 약 1.47배로 재생(더 빠르면 종종걸음)")]
+        public float walkSpeed = 1.7f;
         public float runSpeed = 5f;
         public float crouchSpeed = 1.20f; // 웅크림 6차(보폭 0.48m, 150걸음/분) 자연 속도 1.20에 맞춤
         [Tooltip("조준·던지기처럼 바라볼 방향이 정해졌을 때 회전 속도(도/초)")]

@@ -173,3 +173,12 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
   - 고친 것 2(`ShadowProtocolGhost7`): 달리기 클립 높이 기준을 "발 기준" → "원래 높이". 발 기준이면 디딜 때마다 발이 평균 11.5cm·최대 19.7cm 바닥을 파고들었다(`ShadowProtocolPoseMeasure.FootHeights`로 측정). → 발 바닥 뚫음 77프레임→0.
   - 남은 것: 출발 첫 0.2~0.3초와 방향 꺾기·원 그리기에서 디딘 발 미끄러짐(최대 4.5 m/s, 이전 18.6). 루트 모션을 쓰지 않는 구조의 일반적 수준이며, 더 줄이려면 발 고정 IK가 필요하다. 공중 암살 클립(JumpStab)은 누르는 동안 발이 8~12cm 낮다(연출 중).
   - 확인: OfficeTools 봇 미발각 완주(206초, 기절 1), 지상 암살 재확인, 콘솔 오류 없음. 캡처 `Captures/p26_*`.
+- **발 고정 IK·경사로·속도 재측정(2026-12-03 밤 2차)**: 사용자 요청 "남은 문제도 해결".
+  - 발 고정(`CharacterProceduralPose.FeetPass`): 클립에서 발이 바닥 근처(5cm)이고 느리면 그 자리·회전을 잠그고 2관절 IK로 붙든다. 클립이 발을 들거나(높이 7cm 또는 빠름), 0.45m 이상 벌어지거나, 몸이 40° 넘게 돌면 놓는다. 놓을 때 땅에 있으면 짧은 호로 옮겨 딛는다. 한 번 놓은 발은 다시 들렸다 내려와야 잠긴다(armed). 흔드는 발은 발목·발끝 모두 바닥에서 3cm 이상 띄운다.
+  - 경사로: 발마다 아래로 광선을 쏴 그 땅에 맞추고(경비·자기 콜라이더 제외), 낮은 쪽 발만큼 골반을 내린다(최대 0.35m, SmoothDamp). 발바닥을 땅 기울기에 맞추고 발끝이 땅에 묻히지 않게 발목을 돌린다.
+  - 고유 속도를 클립 평균 이동 대신 "디딘 발이 뒤로 가는 속도"로 잰다(`ShadowProtocolPoseMeasure.StanceSpeedValue`): 걷기 1.16, 달리기 4.83, 웅크려 걷기 1.43 m/s. 걷기 속도 2.0 → 1.7 m/s.
+  - 모델을 CharacterController `skinWidth`(4cm)만큼 내려 둠(`ShadowProtocolSceneBuilder.AttachModel`): 그전엔 늘 4cm 떠 있었다.
+  - 웅크림 값은 SmoothDamp(0.11초): 일어날 때 골반이 한 프레임 9cm 튀던 것 해결.
+  - 측정(`ShadowProtocolHumanProbe`, 평지 19단계): 바닥 뚫음·팔 벌어짐·무릎 교차·골반 튐·발 뜸 0, 디딘 발 미끄러짐 46프레임(최대 3.4 m/s, 이전 236프레임·18.6 m/s — 주로 출발·급회전), 멈춘 뒤 2~3프레임 걷기 잔상 11회(파라미터 감쇠). 경사로(Ramp_W): 뚫음 147→0, 오르막 미끄러짐 12, 내리막 착지 시 발 끌림 56프레임(남은 문제).
+  - 회귀: 지상·공중 암살, 뛰어넘기·슬라이드(`ShadowProtocolHumanProbe.Parkour()`), HallQuiet 봇 WON(235초, 발각 0), OfficeTools 봇 WON(206초, 발각 0, 기절 1).
+  - 봇 예측 버그 수정(`ShadowProtocolBot.Predict`): 경비가 순찰 지점 대기를 끝내고 목적지를 바꾼 그 프레임엔 NavMeshAgent 경로가 아직 없어서, 예측이 "제자리에서 한 번 더 대기 후 반대로 이동"으로 봤다. 그 한 프레임만 "안전"이 나와 OfficeTools에서 사무동 감독관 앞으로 출발해 들켰다(2회 재현). 이제 경로가 없고 목적지가 0.4m보다 멀면 목적지까지 걷는 것으로 예측한다. `PathSafe`에는 플레이어 지연 여유 `LagSlack`을 넣었지만 1.5초면 HallQuiet에서 지나치게 조심해 후퇴만 반복하므로 기본 0이다.

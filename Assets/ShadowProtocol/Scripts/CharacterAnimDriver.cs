@@ -39,7 +39,7 @@ namespace ShadowProtocol
 
         Animator anim;
         Vector3 last;
-        float speed, crouch, layerW, throwTimer, talkTimer;
+        float speed, crouch, crouchVel, layerW, throwTimer, talkTimer;
         bool hasCrouch, hasThrow, hasSearch, hasDown;
 
         public Animator Animator => anim;
@@ -93,7 +93,9 @@ namespace ShadowProtocol
             float top = runNatural;
             if (player != null && hasCrouch)
             {
-                crouch = Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-10f * dt));
+                // 2026-12-03: 지수 방식은 첫 프레임에 가장 크게 움직여(18%) 웅크림을 풀 때 골반이 한 프레임 9cm 튀었다
+                // → 처음엔 천천히 출발해 가속했다 멈추는 SmoothDamp(전체 시간은 비슷, 한 프레임 최대 약 3cm)
+                crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.11f, Mathf.Infinity, dt);
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
             }

@@ -207,9 +207,18 @@ namespace ShadowProtocol.EditorTools
             float waitFull(int i) => g.waitAtPoint * ((g.pointWaitScale != null && i < g.pointWaitScale.Length) ? g.pointWaitScale[i] : 1f);
             // 1) 현재 목적지까지
             var first = new List<Vector3> { pos };
-            if (agent != null && agent.hasPath && agent.remainingDistance > 0.4f) first.AddRange(agent.path.corners);
+            bool enRoute = agent != null && agent.hasPath && agent.remainingDistance > 0.4f;
+            if (enRoute) first.AddRange(agent.path.corners);
+            else
+            {
+                // 기다림이 끝나 목적지를 막 바꾼 프레임(경로 계산 중)에는 agent에 경로가 없다 → 새 목적지까지 걸어간다고 본다
+                // (2026-12-03: 이 한 프레임을 "제자리 대기"로 잘못 예측해 사무동 감독관 앞으로 출발했다)
+                Vector3 dest = g.patrolPoints[idx].position;
+                Vector3 flat = dest - pos; flat.y = 0f;
+                if (flat.magnitude > 0.4f) { first = NavPath(pos, dest); enRoute = true; }
+            }
             if (Walk(first, g.patrolSpeed, ref time, t, ref pos, ref fwd)) { extra = 12f + WalkSweep; return; }
-            float w = Mathf.Max(0f, waitFull(idx) - (agent != null && agent.hasPath && agent.remainingDistance > 0.4f ? 0f : g.WaitTimer));
+            float w = Mathf.Max(0f, waitFull(idx) - (enRoute ? 0f : g.WaitTimer));
             if (time + w >= t) { extra = 42f; return; }
             time += w;
             for (int k = 0; k < 12; k++)
@@ -292,6 +301,9 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>경로를 따라 이동(그리고 끝에서 머무는) 동안 들키지 않는가</summary>
+        // 플레이어 지연 여유(초). 1.5로 두면 너무 조심스러워 HallQuiet 동쪽에서 앞뒤로 후퇴만 하다 들켰다 → 기본 0(시험용으로만 올린다)
+        public static float LagSlack = 0f;
+
         public static bool PathSafe(List<Vector3> path, bool crouch, float speed, float extraHold, out string who) => PathSafe(path, crouch, speed, extraHold, false, out who);
 
         /// <summary>standAtEnd: 도착 뒤 머무는 동안은 서 있다(키패드·배전반 조작 — 퍼즐은 서서만 조작)</summary>
@@ -302,15 +314,22 @@ namespace ShadowProtocol.EditorTools
             for (int i = 0; i + 1 < path.Count; i++) total += Vector3.Distance(path[i], path[i + 1]);
             float legT = total / speed;
             float horizon = Mathf.Min(legT, 9f) + extraHold;
+            // 실제 플레이어는 출발 가속·모퉁이 감속 때문에 예측보다 최대 LagSlack초 늦는다(2026-12-03: 사무동 복도에서 1.5초 늦어 감독관과 마주침).
+            // 그래서 t초에 플레이어가 "예측 위치"와 "LagSlack초 늦은 위치" 사이 어디에 있어도 들키지 않아야 안전하다.
+            // 시간 범위는 늘리지 않는다(늘리면 제자리 대기 검사가 안전한 자리를 위험으로 보고 경비 쪽으로 후퇴했다)
             for (float t = 0f; t <= horizon; t += 0.25f)
             {
-                Vector3 p = PointAt(path, Mathf.Min(t, legT) * speed);
+                float tEnd = t, tLag = Mathf.Max(0f, t - LagSlack);
                 foreach (var g in GuardAI.All)
                 {
                     if (g == null || g.IsKnockedOut) continue;
                     Predict(g, t, out Vector3 gp, out Vector3 gf, out float ex, out bool hostile);
-                    bool c = crouch && !(standAtEnd && t > legT);
-                    if (Visible(g, gp, gf, ex, hostile, p, c)) { who = $"{g.name}@{t:0.0}s"; return false; }
+                    for (float tp = tLag; tp <= tEnd + 0.001f; tp += 0.5f)
+                    {
+                        Vector3 p = PointAt(path, Mathf.Min(tp, legT) * speed);
+                        bool c = crouch && !(standAtEnd && tp > legT);
+                        if (Visible(g, gp, gf, ex, hostile, p, c)) { who = $"{g.name}@{t:0.0}s"; return false; }
+                    }
                 }
             }
             return true;

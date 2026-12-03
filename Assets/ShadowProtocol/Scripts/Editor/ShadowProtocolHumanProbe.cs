@@ -20,6 +20,9 @@ namespace ShadowProtocol.EditorTools
         public static string Report { get; private set; } = "";
         public static int Frame { get; private set; }
         public static int PauseAtFrame = -1;
+        /// <summary>이 프레임 구간에서 두 발(발끝) 위치·높이와 발 고정 상태를 Trace에 기록</summary>
+        public static int TraceFrom = -1, TraceTo = -1;
+        public static readonly StringBuilder Trace = new StringBuilder();
         public static readonly List<string> Issues = new List<string>();
 
         static List<Act> acts;
@@ -34,6 +37,8 @@ namespace ShadowProtocol.EditorTools
         static readonly Dictionary<string, int> counts = new Dictionary<string, int>();
         static readonly Dictionary<string, float> worst = new Dictionary<string, float>();
         static float stuckTime;
+        static int lContact, rContact;
+        static float ankleH = -1f;
 
         /// <summary>야드 시작 지점에서 북쪽(+Z) 빈 공간을 쓰는 기본 시나리오(경비 Yard를 피해 서쪽 가장자리)</summary>
         public static List<Act> Default()
@@ -63,12 +68,32 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
+        static Vector3? startPos; static float startYaw;
+
+        /// <summary>파쿠르 시험: 야드 북쪽 팔레트(Pallets_Y2, 1.12m) 남쪽 3m에서 북쪽으로 걸어가 뛰어넘고, 이어서 북쪽으로 달리다 슬라이딩</summary>
+        public static List<Act> Parkour()
+        {
+            var N = new Vector2(0f, 1f); var E = new Vector2(1f, 0f);
+            return new List<Act>
+            {
+                new Act { name = "가만히", seconds = 0.6f },
+                new Act { name = "걸어가며 뛰어넘기", seconds = 3.2f, move = N, action = true },
+                new Act { name = "뛰어넘은 뒤 멈춤", seconds = 0.6f },
+                new Act { name = "북쪽 달리기", seconds = 1.0f, move = N, run = true }, // 동쪽은 Container_Y5에 막힌다
+                new Act { name = "슬라이딩", seconds = 1.2f, move = N, run = true, action = true },
+                new Act { name = "멈춤", seconds = 1.0f },
+            };
+        }
+
+        public static void RunAt(List<Act> seq, Vector3 pos, float yaw) { Run(seq); startPos = pos; startYaw = yaw; }
+
         public static void Run(List<Act> seq = null)
         {
+            startPos = null;
             acts = seq ?? Default();
             idx = 0; Frame = 0; started = false; holding = false; actStart = -1f;
-            lastHipsY = float.NaN; lastYaw = float.NaN; stuckTime = 0f;
-            Issues.Clear(); counts.Clear(); worst.Clear();
+            lastHipsY = float.NaN; lastYaw = float.NaN; stuckTime = 0f; lContact = rContact = 0; ankleH = -1f;
+            Issues.Clear(); counts.Clear(); worst.Clear(); Trace.Clear();
             log = new StringBuilder();
             player = null; anim = null;
             Running = true;
@@ -127,6 +152,12 @@ namespace ShadowProtocol.EditorTools
             if (gm.CurrentResult != GameManager.Result.Playing) { log.AppendLine($"t={Time.time:0.0} 임무 종료: {gm.CurrentResult} ({gm.CaughtBy})"); Stop(); return; }
             player.UseVirtualInput = true;
             player.VirtualMoveIsWorld = true;
+            if (startPos.HasValue)
+            {
+                var cc = player.GetComponent<CharacterController>();
+                cc.enabled = false; player.transform.SetPositionAndRotation(startPos.Value, Quaternion.Euler(0f, startYaw, 0f)); cc.enabled = true;
+                player.ResetMotion(); Physics.SyncTransforms(); startPos = null; return;
+            }
             if (actStart < 0f) { actStart = Time.time; log.AppendLine($"t={Time.time:0.0} ▶ {acts[0].name}"); }
             var a = acts[idx];
             if (Time.time - actStart >= a.seconds)
@@ -145,9 +176,22 @@ namespace ShadowProtocol.EditorTools
             player.VirtualMove = mv;
             player.VirtualRun = a.run;
             player.VirtualCrouch = a.crouch;
-            if (a.action) { var pk = player.GetComponent<ParkourController>(); if (pk != null && !pk.Busy) pk.TryAction(); }
+            if (a.action) { var pk = player.GetComponent<ParkourController>(); if (pk != null && !pk.Busy && pk.TryAction()) log.AppendLine($"t={Time.time:0.00} 동작 시작 @ {player.transform.position.x:0.0},{player.transform.position.z:0.0} 속도 {player.PlanarVelocity.magnitude:0.0}"); }
             if (a.takedown && tools != null && !tools.InTakedown) tools.TryTakedown();
             Check(mv);
+        }
+
+        /// <summary>그 위치 아래 실제 바닥 높이(플레이어·경비 충돌체 제외). 못 찾으면 fallback</summary>
+        static float GroundAt(Vector3 at, float fallback)
+        {
+            var self = player.GetComponentsInChildren<Collider>();
+            float best = float.NegativeInfinity;
+            foreach (var hit in Physics.RaycastAll(at + Vector3.up * 0.6f, Vector3.down, 1.4f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                bool mine = false; foreach (var c in self) if (c == hit.collider) mine = true;
+                if (!mine && hit.collider.GetComponentInParent<GuardAI>() == null && hit.point.y > best) best = hit.point.y;
+            }
+            return float.IsNegativeInfinity(best) ? fallback : best;
         }
 
         static void Check(Vector2 mv)
@@ -159,27 +203,65 @@ namespace ShadowProtocol.EditorTools
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
             Transform T(HumanBodyBones b) => anim.GetBoneTransform(b);
+            // 바닥: 플레이어 원점(캐릭터 컨트롤러가 피부 두께 4cm만큼 떠 있음)이 아니라 발 아래 실제 충돌체 높이
             float ground = player.transform.position.y;
+            {
+                var self = player.GetComponentsInChildren<Collider>();
+                float best = float.NegativeInfinity;
+                foreach (var hit in Physics.RaycastAll(player.transform.position + Vector3.up * 0.5f, Vector3.down, 1.5f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    bool mine = false; foreach (var c in self) if (c == hit.collider) mine = true;
+                    if (!mine && hit.collider.GetComponentInParent<GuardAI>() == null && hit.point.y > best) best = hit.point.y;
+                }
+                if (!float.IsNegativeInfinity(best)) ground = best;
+            }
             Vector3 lf = T(HumanBodyBones.LeftFoot).position, rf = T(HumanBodyBones.RightFoot).position;
             Vector3 lt = T(HumanBodyBones.LeftToes) != null ? T(HumanBodyBones.LeftToes).position : lf;
             Vector3 rt = T(HumanBodyBones.RightToes) != null ? T(HumanBodyBones.RightToes).position : rf;
             float speed = player.PlanarVelocity.magnitude;
+            if (Frame >= TraceFrom && Frame <= TraceTo)
+            {
+                var pose = player.GetComponentInChildren<CharacterProceduralPose>();
+                string Lk(string fld)
+                {
+                    if (pose == null) return "-";
+                    var fi = typeof(CharacterProceduralPose).GetField(fld, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    var o = fi != null ? fi.GetValue(pose) : null;
+                    if (o == null) return "-";
+                    var t = o.GetType();
+                    return $"{(bool)t.GetField("locked").GetValue(o)}/{(float)t.GetField("w").GetValue(o):0.0} a{((bool)t.GetField("armed").GetValue(o) ? 1 : 0)} s{(float)t.GetField("dbgSole").GetValue(o):0.000} v{(float)t.GetField("dbgV").GetValue(o):0.0}";
+                }
+                string clips = ""; foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.weight > 0.01f) clips += ci.clip.name + ":" + ci.weight.ToString("0.00") + " ";
+                var stI = anim.GetCurrentAnimatorStateInfo(0);
+                clips += (anim.IsInTransition(0) ? "[전환] " : "") + "Speed=" + anim.GetFloat("Speed").ToString("0.00") + " ";
+                Trace.AppendLine($"F{Frame} {clips} v={speed:0.00} hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
+            }
 
             // 발이 바닥 아래로(발목 기준 3cm보다 낮으면)
-            float lowest = Mathf.Min(lf.y, rf.y, lt.y, rt.y) - ground;
+            // 각 발 아래 바닥 기준(경사로에서 내리막 쪽 발은 몸 중심 바닥보다 낮은 게 정상)
+            float gLf = GroundAt(lf, ground), gRf = GroundAt(rf, ground), gLt = GroundAt(lt, ground), gRt = GroundAt(rt, ground);
+            float lowest = Mathf.Min(lf.y - gLf, rf.y - gRf, lt.y - gLt, rt.y - gRt);
             if (lowest < -0.06f && !busy) Flag("발 바닥 뚫음", -lowest, $"{lowest:0.00}m");
             // 바닥 아래로 빠짐/공중
             if (ground < -0.5f) Flag("플레이어 바닥 아래", -ground, "");
+            if (ankleH < 0f) ankleH = Mathf.Clamp(lf.y - lt.y, 0f, 0.2f); // 첫 프레임(대기, 발 평평)의 발목−발끝 높이 차
+            float lowestAbove = Mathf.Min(lf.y - ankleH - gLf, rf.y - ankleH - gRf, lt.y - gLt, rt.y - gRt); // 뒤꿈치·발끝 중 가장 낮은 곳(발별 바닥 기준)
+            if (Frame > 12 && lowestAbove > 0.03f && speed < 0.05f && !busy && player.GetComponent<CharacterController>().isGrounded) Flag("서 있는데 발이 뜸", lowestAbove, "");
 
-            // 디딘 발 미끄러짐: 두 발 중 낮은 쪽이 바닥 가까이(5cm)에 있고 수직으로 거의 안 움직일 때(=디딤) 수평 속도
-            if (Frame > 2 && !busy && lastL != Vector3.zero)
+            // 디딘 발 미끄러짐(2차): 발끝이 바닥에 닿아 있고(캐릭터 원점 기준 0.5cm 아래 — 디딘 발 −0.3~−1.4cm, 스치며 내려오는 발 +1.4~+3.4cm로 실측)
+            // 그 상태가 연속 3프레임일 때만 디딘 발로 보고 수평 속도를 잰다(착지하러 낮게 지나가는 발을 디딘 발로 세던 문제)
+            if (Frame > 12 && !busy && lastL != Vector3.zero)
             {
-                bool leftLow = lt.y <= rt.y;
-                Vector3 cur = leftLow ? lt : rt, prev = leftLow ? lastL : lastR;
-                Vector3 d = cur - prev;
-                float vy = Mathf.Abs(d.y) / dt; d.y = 0f;
-                float v = d.magnitude / dt;
-                if (cur.y - ground < 0.05f && vy < 0.3f && v > 1.0f && speed > 0.3f) Flag("디딘 발 미끄러짐", v, $"{(leftLow ? "왼발" : "오른발")} 몸속도 {speed:0.00}");
+                foreach (var (cur, prev, nm, isL) in new[] { (lt, lastL, "왼발", true), (rt, lastR, "오른발", false) })
+                {
+                    bool contact = cur.y - (isL ? gLt : gRt) < 0.02f; // 그 발 아래 실제 바닥 기준 2cm 안
+                    if (isL) lContact = contact ? lContact + 1 : 0; else rContact = contact ? rContact + 1 : 0;
+                    int n = isL ? lContact : rContact;
+                    if (n < 3) continue;
+                    Vector3 d = cur - prev; d.y = 0f;
+                    float v = d.magnitude / dt;
+                    if (v > 0.5f && speed > 0.3f) Flag("디딘 발 미끄러짐", v, $"{nm} 몸속도 {speed:0.00}");
+                }
             }
             lastL = lt; lastR = rt;
 
@@ -195,7 +277,7 @@ namespace ShadowProtocol.EditorTools
                 return Vector3.Angle(fr, -up);
             }
             float arm = Mathf.Max(Abd(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), Abd(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm));
-            float armLimit = player.IsCrouching ? 40f : 32f;
+            float armLimit = Mathf.Lerp(32f, 40f, anim.GetFloat("Crouch")); // 팔 상한 보정처럼 웅크림 정도에 따라
             if (arm > armLimit && !busy) Flag("팔 벌어짐", arm, $"웅크림={player.IsCrouching}");
             float hipW = Vector3.Distance(T(HumanBodyBones.LeftUpperLeg).position, T(HumanBodyBones.RightUpperLeg).position);
             float knee = Vector3.Dot(T(HumanBodyBones.LeftLowerLeg).position - T(HumanBodyBones.RightLowerLeg).position, right) / hipW;

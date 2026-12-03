@@ -470,6 +470,10 @@ namespace ShadowProtocol.EditorTools
                     MeshRangeY(inst, out minY, out maxY);
                 }
                 inst.transform.position += Vector3.up * (owner.position.y - minY);
+                // 2026-12-03: 캐릭터 컨트롤러는 바닥에서 피부 두께(0.04m)만큼 떠서 선다 → 모델을 그만큼 내려야 발이 바닥에 닿는다
+                // (사람처럼 조작 시험에서 발끝이 실제 바닥 y=0보다 4cm 위에 떠 있었다)
+                var occ = owner.GetComponent<CharacterController>();
+                if (occ != null) inst.transform.position -= Vector3.up * occ.skinWidth;
             }
 
             foreach (var r in hide) if (r != null) r.enabled = false;

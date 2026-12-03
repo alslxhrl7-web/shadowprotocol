@@ -69,6 +69,48 @@ namespace ShadowProtocol.EditorTools
             return $"{System.IO.Path.GetFileNameWithoutExtension(clipPath)}: 발 최저 높이 최소 {mn:0.000} 최대 {mx:0.000} 평균 {sum / samples:0.000} | {sb}";
         }
 
+        /// <summary>
+        /// 클립의 "디딘 발 뒤로 가는 속도"(몸 기준, m/s): 낮은 발이 바닥 근처(최저+2cm)에 있는 동안의 전후 속도 중앙값.
+        /// 루트 모션 평균 속도(averageSpeed)와 같아야 게임에서 디딘 발이 멈춰 보인다.
+        /// </summary>
+        public static string StanceSpeed(string modelPath, string clipPath, int samples = 120)
+        {
+            float med = StanceSpeedValue(modelPath, clipPath, out int n, samples);
+            var clip = LoadClip(clipPath);
+            return $"{System.IO.Path.GetFileNameWithoutExtension(clipPath)}: 디딘 발 뒤로 {med:0.00} m/s (표본 {n}), 평균 이동 {new Vector2(clip.averageSpeed.x, clip.averageSpeed.z).magnitude:0.00} m/s";
+        }
+
+        public static float StanceSpeedValue(string modelPath, string clipPath, out int count, int samples = 120)
+        {
+            count = 0;
+            var src = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var clipChk = LoadClip(clipPath);
+            if (src == null || clipChk == null) return 0f;
+            var go = (GameObject)Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath));
+            var an = go.GetComponent<Animator>();
+            if (an == null) an = go.AddComponent<Animator>();
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(modelPath)) if (o is Avatar av) an.avatar = av;
+            var clip = LoadClip(clipPath);
+            float dtS = clip.length / samples;
+            var ys = new float[samples + 1]; var zs = new float[samples + 1]; var who = new bool[samples + 1];
+            float minY = 9;
+            for (int i = 0; i <= samples; i++)
+            {
+                clip.SampleAnimation(go, dtS * i);
+                var l = an.GetBoneTransform(HumanBodyBones.LeftToes); var r = an.GetBoneTransform(HumanBodyBones.RightToes);
+                bool left = l.position.y < r.position.y; var t = left ? l : r;
+                ys[i] = t.position.y; zs[i] = go.transform.InverseTransformPoint(t.position).z; who[i] = left;
+                minY = Mathf.Min(minY, ys[i]);
+            }
+            var v = new System.Collections.Generic.List<float>();
+            for (int i = 1; i <= samples; i++)
+                if (who[i] == who[i - 1] && ys[i] < minY + 0.02f && ys[i - 1] < minY + 0.02f) v.Add(-(zs[i] - zs[i - 1]) / dtS);
+            Object.DestroyImmediate(go);
+            v.Sort();
+            count = v.Count;
+            return v.Count > 0 ? v[v.Count / 2] : 0f;
+        }
+
         /// <summary>플레이 중 현재 자세(이미 재생·보정된 결과)를 같은 방식으로 잰다</summary>
         public static string MeasureLive(Animator an)
         {

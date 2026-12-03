@@ -429,12 +429,219 @@ namespace ShadowProtocol
             if (head != null) Rotate(head, right, -stealthHeadUp * 0.5f * w);
         }
 
+        // ---------------- 발 고정·바닥 맞춤(2026-12-03, 플레이어) ----------------
+        [Header("발 고정·바닥 맞춤(플레이어)")]
+        [Tooltip("디딘 발을 그 자리에 붙잡는다(출발·방향 전환 때 발 미끄러짐 방지)")]
+        public bool footLock = true;
+        [Tooltip("발바닥이 바닥에서 이 높이(m) 안으로 내려오면 디딘 것으로 본다")]
+        public float plantEnter = 0.035f;
+        [Tooltip("발바닥이 이 높이(m) 위로 들리면 놓는다")]
+        public float plantExit = 0.07f;
+        [Tooltip("동작상 발 위치가 고정점에서 이만큼(m) 벌어지면 놓는다")]
+        public float lockRelease = 0.45f;
+        [Tooltip("휘두르는 발의 최소 높이(m): VARCO 걷기는 앞으로 내딛는 발이 바닥을 스치며 지나간다")]
+        public float swingClearance = 0.03f;
+
+        class FootLock
+        {
+            public Transform up, low, foot, toe;
+            public bool locked, armed = true; // armed: 발이 한 번 들린 뒤에만 다시 고정(놓자마자 다시 잡으면 발이 순간이동했다)
+            public Vector3 lockPos, lastTarget, prevClip;
+            public Quaternion lockRot, lastRot = Quaternion.identity;
+            public float lockYaw;
+            public float dbgSole, dbgV; // 시험 도구 추적용
+            public bool stepArc; // 바닥에 있는 채로 놓았으면 짧게 들어 옮겨 딛는다
+            public bool hasPrev;
+            public float w;
+        }
+        FootLock lLock, rLock;
+        float ankleH = -1f, hipDrop, hipDropVel;
+        CharacterController playerCC;
+        [System.NonSerialized] public string dbgHip = "";
+        Collider[] selfCols;
+        readonly RaycastHit[] rayBuf = new RaycastHit[8];
+
+        float GroundY(Vector3 at, float fallback) => GroundY(at, fallback, out _);
+
+        float GroundY(Vector3 at, float fallback, out Vector3 normal)
+        {
+            normal = Vector3.up;
+            int n = Physics.RaycastNonAlloc(at + Vector3.up * 0.6f, Vector3.down, rayBuf, 1.4f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                var c = rayBuf[i].collider;
+                bool self = false;
+                if (selfCols != null) foreach (var s in selfCols) if (s == c) { self = true; break; }
+                if (self || c.GetComponentInParent<GuardAI>() != null) continue;
+                if (rayBuf[i].point.y > best) { best = rayBuf[i].point.y; normal = rayBuf[i].normal; }
+            }
+            return float.IsNegativeInfinity(best) ? fallback : best;
+        }
+
+        /// <summary>발바닥 높이(바닥 기준): 발끝 뼈와 발목−발목높이 중 낮은 쪽</summary>
+        float SoleY(FootLock f) => Mathf.Min(f.toe != null ? f.toe.position.y : f.foot.position.y, f.foot.position.y - ankleH);
+
+        /// <summary>
+        /// 디딘 발 고정 + 바닥 맞춤. lockAllowed=false(암살·파쿠르·연출 중)면 고정은 풀고 바닥 아래로 들어간 발만 올린다.
+        /// 사람처럼 조작 시험에서 출발·꺾기·원 그리기 때 디딘 발이 최대 4.5 m/s로 미끄러지고, 공중 암살 누르기에서 발이 8~12cm 바닥 아래였다.
+        /// </summary>
+        void FeetPass(float dt, bool lockAllowed)
+        {
+            if (player == null || lFoot == null || rFoot == null || lUpperLeg == null || lLowerLeg == null || rUpperLeg == null || rLowerLeg == null) return;
+            if (lLock == null)
+            {
+                lLock = new FootLock { up = lUpperLeg, low = lLowerLeg, foot = lFoot, toe = lToe };
+                rLock = new FootLock { up = rUpperLeg, low = rLowerLeg, foot = rFoot, toe = rToe };
+                selfCols = player.GetComponentsInChildren<Collider>(true);
+            }
+            if (ankleH < 0f)
+            {
+                // 첫 프레임(대기, 발바닥 평평)에서 발목과 발끝 뼈의 높이 차를 발목 높이로 쓴다
+                float a = lFoot.position.y - (lToe != null ? lToe.position.y : lFoot.position.y);
+                ankleH = Mathf.Clamp(a, 0f, 0.15f);
+            }
+            float fallback = mover.position.y;
+            // 경사 발 맞춤(2026-12-03): 발 아래 바닥이 몸 중심 아래 바닥보다 낮으면(경사로 내리막 쪽 발) 그만큼 골반을 내려
+            // 발이 닿게 한다. 난간 끝처럼 바닥이 멀면(광선이 못 찾으면) 중심 바닥으로 대신하므로 내려가지 않는다.
+            if (hips != null)
+            {
+                float gRoot = GroundY(mover.position, fallback);
+                float gL = GroundY(lFoot.position, gRoot), gR = GroundY(rFoot.position, gRoot);
+                if (playerCC == null) playerCC = player.GetComponent<CharacterController>();
+                // 기준은 모델 원점(발바닥 기준 높이). 경사에서는 캐릭터 컨트롤러의 둥근 밑면이 오르막 쪽에 닿아 원점이
+                // 중심 아래 바닥보다 더 뜬다(25°에서 +3.7cm) → 몸 중심 바닥이 아니라 모델 원점에서 낮은 발 바닥까지 내린다.
+                float baseY = transform.position.y;
+                float want = (lockAllowed && playerCC != null && playerCC.isGrounded) ? Mathf.Clamp(baseY - Mathf.Min(gL, gR), 0f, 0.35f) : 0f;
+                hipDrop = Mathf.SmoothDamp(hipDrop, want, ref hipDropVel, 0.1f, 1.5f, dt); // 지수 방식은 첫 프레임에 크게 움직여 골반이 튀었다
+                if (hipDrop > 0.001f) hips.position += Vector3.down * hipDrop;
+            }
+            // 지면 따라가기(2026-12-03 경사로): 클립은 평평한 바닥(모델 원점, 골반을 내린 만큼 함께 내려감) 기준이다.
+            // 판정(디딤·휘두름·최소 높이)은 "클립 바닥 대비 발바닥 높이(soleRel)"로 — 경사로에서도 평지와 같게.
+            // 발은 그 발 아래 실제 바닥만큼 옮긴다(offset). 접지 중이고 차이가 40cm 이내일 때만(공중·난간 끝에서 끌려 내려가지 않게).
+            if (playerCC == null) playerCC = player.GetComponent<CharacterController>();
+            bool grounded = playerCC != null && playerCC.isGrounded;
+            float flatRef = transform.position.y - hipDrop;
+            float vBody = player.PlanarVelocity.magnitude;
+            foreach (var f in new[] { lLock, rLock })
+            {
+                Vector3 clipPos = f.foot.position;
+                Quaternion clipRot = f.foot.rotation;
+                float ground = GroundY(clipPos, fallback, out Vector3 gNormal);
+                float soleAbs = SoleY(f) - ground;           // 실제 바닥 대비
+                float soleRel = SoleY(f) - flatRef;          // 클립 바닥 대비(판정용)
+                float offset = (lockAllowed && grounded && Mathf.Abs(ground - flatRef) < 0.4f) ? ground - flatRef : 0f;
+                float sole = lockAllowed ? soleRel : soleAbs;
+
+                bool allow = lockAllowed && footLock && !player.MotionLocked;
+                // 디딤: 클립상 발이 바닥 근처에서 월드 기준으로 거의 멈춰 있음 / 휘두름: 들림 또는 분명히 빠른 이동
+                float vClip = 0f;
+                if (f.hasPrev) { Vector3 dv = clipPos - f.prevClip; dv.y = 0f; vClip = dv.magnitude / dt; }
+                f.prevClip = clipPos; f.hasPrev = true;
+                f.dbgSole = sole; f.dbgV = vClip;
+                bool clipPlanted = sole < plantEnter + 0.015f && vClip < Mathf.Max(0.8f, vBody * 0.6f);
+                bool clipSwing = sole > plantExit || (sole > plantEnter && vClip > Mathf.Max(1.2f, vBody * 0.9f))
+                                 || vClip > Mathf.Max(2.0f, vBody * 1.3f);
+                if (clipSwing) f.armed = true;
+                if (allow)
+                {
+                    if (!f.locked && f.armed && clipPlanted)
+                    {
+                        f.locked = true; f.armed = false;
+                        f.lockPos = f.w > 0.001f ? f.lastTarget : clipPos; // 지금 보이는 발 자리에서 고정
+                        f.lockRot = f.w > 0.001f ? f.lastRot : clipRot;    // 발 방향도 디딜 때 그대로
+                        f.lockYaw = mover.eulerAngles.y;
+                    }
+                    // 몸 방향이 디딘 뒤 40° 넘게 바뀌면 놓아 새로 딛게 한다(뒤돌 때 다리가 꼬이던 문제)
+                    else if (f.locked && (clipSwing || (clipPos - f.lockPos).sqrMagnitude > lockRelease * lockRelease
+                             || Mathf.Abs(Mathf.DeltaAngle(f.lockYaw, mover.eulerAngles.y)) > 40f))
+                    {
+                        f.locked = false;
+                        f.stepArc = !clipSwing; // 바닥에 있는 채로 놓음 → 들어 옮김
+                    }
+                }
+                else f.locked = false;
+                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : 0.2f));
+
+                Vector3 target = clipPos;
+                Quaternion footRot = clipRot;
+                if (f.w > 0.001f)
+                {
+                    footRot = Quaternion.Slerp(clipRot, f.lockRot, f.w);
+                    Vector3 lp = f.lockPos; lp.y = clipPos.y; // 높이는 클립(발목 굴림)을 따르고 수평만 고정
+                    target = Vector3.Lerp(clipPos, lp, f.w);
+                }
+                float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
+                if (f.locked && f.w > 0.5f) lift = -sole;           // 디딘 발은 바닥에 정확히
+                // 휘두르는 발은 최소 높이까지(VARCO 걷기는 내딛는 발 뒤꿈치가 바닥을 긁으며 지나간다)
+                if (lockAllowed && !f.locked && vClip > Mathf.Max(1.5f, vBody * 1.1f))
+                {
+                    float k = Mathf.InverseLerp(Mathf.Max(1.5f, vBody * 1.1f), Mathf.Max(2.5f, vBody * 1.6f), vClip);
+                    lift = Mathf.Max(lift, (swingClearance - sole) * k);
+                }
+                // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다
+                if (f.stepArc)
+                {
+                    if (f.locked || f.w <= 0.001f) f.stepArc = false;
+                    else lift = Mathf.Max(lift, 0.07f * Mathf.Sin(Mathf.PI * f.w));
+                }
+                if (lift < 0f && !(f.locked && f.w > 0.5f)) lift = 0f; // 내리는 것은 디딘 발만
+                // 휘두르는 발은 발끝 아래 바닥 기준으로도 최소 높이를 지킨다(경사로 오르막에서 발끝이 경사면을 긁으며 지나갔다)
+                if (lockAllowed && f.toe != null && !f.locked && vClip > Mathf.Max(1.5f, vBody * 1.1f))
+                {
+                    float k = Mathf.InverseLerp(Mathf.Max(1.5f, vBody * 1.1f), Mathf.Max(2.5f, vBody * 1.6f), vClip);
+                    Vector3 toeNow = f.toe.position;
+                    float toeAfter = toeNow.y + offset + lift;
+                    float need = GroundY(toeNow, ground) + swingClearance * k - toeAfter;
+                    if (need > 0f) lift += need;
+                }
+                target.y += offset + lift;
+                if ((target - clipPos).sqrMagnitude > 1e-8f || f.w > 0.001f)
+                {
+                    Vector3 knee = f.low.position;
+                    Vector3 mid = (f.up.position + clipPos) * 0.5f;
+                    Vector3 bendDir = knee - mid;
+                    if (bendDir.sqrMagnitude < 1e-6f) bendDir = mover.forward;
+                    TwoBoneIK(f.up, f.low, f.foot, target, knee + bendDir.normalized * 0.3f, 1f);
+                }
+                // 경사 발 기울이기: 바닥 가까이 있을수록 발바닥을 경사면과 평행하게
+                if (lockAllowed && Vector3.Angle(gNormal, Vector3.up) > 2f && Vector3.Angle(gNormal, Vector3.up) < 45f)
+                {
+                    float near = 1f - Mathf.Clamp01((sole + Mathf.Max(0f, lift)) / 0.12f);
+                    footRot = Quaternion.Slerp(footRot, Quaternion.FromToRotation(Vector3.up, gNormal) * footRot, near);
+                }
+                if ((target - clipPos).sqrMagnitude > 1e-8f || f.w > 0.001f || footRot != clipRot) f.foot.rotation = footRot;
+                // 발끝 맞춤: 발끝이 그 아래 바닥보다 낮으면 발목을 축으로 들어 올리고, 디딘 발의 발끝이 뜨면 내린다
+                if (lockAllowed && f.toe != null)
+                {
+                    Vector3 ank = f.foot.position, toeP = f.toe.position;
+                    float gToe = GroundY(toeP, ground);
+                    float pen = gToe + 0.005f - toeP.y;                 // +: 파고듦
+                    bool planted = f.locked && f.w > 0.5f;
+                    if (pen > 0f || (planted && pen < -0.01f && sole < 0.03f))
+                    {
+                        Vector3 v = toeP - ank;
+                        Vector3 flat = Vector3.ProjectOnPlane(v, Vector3.up);
+                        if (flat.sqrMagnitude > 1e-4f && v.magnitude > 0.02f)
+                        {
+                            Vector3 axis = Vector3.Cross(Vector3.up, flat.normalized); // 이 축으로 +회전하면 발끝이 내려감
+                            float ang = Mathf.Asin(Mathf.Clamp(pen / v.magnitude, -0.6f, 0.6f)) * Mathf.Rad2Deg;
+                            f.foot.rotation = Quaternion.AngleAxis(-ang, axis) * f.foot.rotation;
+                        }
+                    }
+                    footRot = f.foot.rotation;
+                }
+                f.lastTarget = target;
+                f.lastRot = footRot;
+            }
+        }
+
         void AssistPose(float dt)
         {
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
-            if (overlaySuppressed) return; // 파쿠르 클립 재생 중: 클립 그대로
+            if (overlaySuppressed) { FeetPass(dt, false); return; } // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
             ApplyLean(dt, fwd, right);
             if (player != null)
             {
@@ -501,6 +708,12 @@ namespace ShadowProtocol
                     Rotate(spine, right, 18f * w);
                     Rotate(lUpperArm, right, -50f * w);
                 }
+            }
+
+            if (player != null)
+            {
+                bool parkourNow = vaultWeight > 0.01f || slideWeight > 0.01f;
+                FeetPass(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
             }
         }
 

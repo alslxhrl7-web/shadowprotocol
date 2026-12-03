@@ -56,7 +56,12 @@ namespace ShadowProtocol.EditorTools
         static float Ghost7Natural(string name, float fallback)
         {
             var c = Ghost7Clip(name);
-            float v = c != null ? new Vector2(c.averageSpeed.x, c.averageSpeed.z).magnitude : 0f;
+            if (c == null) return fallback;
+            // 2026-12-03 사람처럼 조작 시험: 평균 이동 속도(averageSpeed)는 디딘 발이 실제로 뒤로 가는 속도보다 18~21% 빨라
+            // (걷기 1.41 vs 1.16, 달리기 5.87 vs 4.83) 재생이 느려지고 디딘 발이 몸을 따라 끌려갔다 → 디딘 발 속도를 기준으로 쓴다.
+            float stance = ShadowProtocolPoseMeasure.StanceSpeedValue(ShadowProtocolGhost7.ModelPath, AssetDatabase.GetAssetPath(c), out int n);
+            if (stance > 0.2f && n >= 8) return stance;
+            float v = new Vector2(c.averageSpeed.x, c.averageSpeed.z).magnitude;
             return v > 0.2f ? v : fallback;
         }
         public static float PlayerWalkSpeedNatural => PlayerIsGhost7 ? Ghost7Natural("Walk", PlayerWalkNatural) : PlayerWalkNatural;
