@@ -40,9 +40,11 @@ P = dict(
     back_upper=((0.035, -0.02, 1.575), (0.23, 0.30, 1.80)),     # 어깨 위 후드 옆 장비 윗부분(Head 무게 0.7 미만 면만 - 후드는 남김)
     collar_axis=(0.0, -0.02), collar_iters=120,                # 목 칼라 펴기(목 축 x,y / Taubin 반복)
     panel_th=0.285,                                             # 밝은 장갑판 / 어두운 슈트 경계 밝기
+    plate_iters=20,                                             # 3차: 장갑판 안쪽 메시 Taubin 반복
+    plate_nrm_keep=0.45,                                        # 3차: 장갑판 안쪽 노멀 맵에서 남길 저주파(볼륨) 비율
     pack=dict(w=0.105, h=0.20, depth=0.042, tilt=6.0, dx=0.0, cz=1.50),   # 등 팩(2차: 21x36cm -> 10.5x20cm)
-    pod=dict(w=0.080, h=0.098, depth=0.030),                    # 허리 포드(2차: 16x15x8.5cm -> 8x9.8x3cm)
-    waist_c=(-0.180, -0.076, 1.122), waist_r=0.070,             # 허리 장치 삭제 구(면 중심)
+    pod=dict(w=0.080, h=0.098, depth=0.030, yz=(-0.072, 1.12), fwd=-0.12),   # 허리 포드(2차: 8x9.8x3cm, 3차: 자리 고정)
+    waist_c=(-0.180, -0.076, 1.122), waist_r=0.085,             # 허리 장치 삭제 구(면 중심) - 3차: 녹은 받침 가장자리까지(7 -> 8.5cm)
     lod0_max=19600, lod1_total=9545, lod2_total=3823,           # 기존 LOD 삼각형 수에 맞춤
     sharp_deg=40.0,
     glow_hw=0.0011,                                             # 팔뚝 발광 선 반폭(m)
@@ -141,7 +143,17 @@ def boundary_loops(bm):
             bnd.discard(nxt[0]); cur = nxt[0].other_vert(cur)
         loops.append((loop, cur is start))
     return loops
-cap_faces = []; memb_faces = []; MEMB = {}
+cap_faces = []; memb_faces = []; memb_faces_mir = []; MEMB = {}
+from mathutils.bvhtree import BVHTree
+bm.normal_update()
+TREE_M = BVHTree.FromBMesh(bm)     # 막을 만들기 전 몸(거울 쪽 표면 찾기용)
+def mirror_target(co, region):
+    """막 꼭짓점 co의 좌우 대칭(x -> -x) 자리에 있는 반대편 몸 표면 좌표(등은 y, 허리는 x를 다시 거울로)"""
+    if region == "back":
+        h = TREE_M.ray_cast(Vector((-co.x, 0.6, co.z)), Vector((0, -1, 0)))
+        return h[0].y if (h[0] and h[1].y > 0.3) else None      # 반대편 등을 바깥쪽에서 맞힌 경우만
+    h = TREE_M.ray_cast(Vector((0.6, co.y, co.z)), Vector((-1, 0, 0)))
+    return -h[0].x if (h[0] and h[1].x > 0.3) else None        # 반대편 엉덩이 옆면을 맞힌 경우만
 for lp, closed in boundary_loops(bm):
     if len(lp) < 3: continue
     c = sum((v.co for v in lp), Vector()) / len(lp)
@@ -185,8 +197,46 @@ for lp, closed in boundary_loops(bm):
             for g, w in gw.items(): acc[g] = acc.get(g, 0) + wj * w
         for g, w in acc.items():
             if w > 1e-4: v[dl][g] = w
-    region = "back" if c.y > 0.05 else "waist"
-    MEMB[region] = dict(loop=len(lp), faces=len(new_f))
+    # 지역: 허리 구멍 / 등 구멍(상자 근처) / 그 밖(후드 안감 등) - 그 밖은 펴기만 한다
+    if (c - wc).length < P["waist_r"] + 0.05: region = "waist"
+    elif c.y > 0.05 and b0[0] - 0.05 < c.x < b1[0] + 0.05 and b0[2] - 0.05 < c.z < 1.80: region = "back"
+    else: region = "other"
+    moved = []
+    if region != "other":
+        # 3차: 평평한 막 -> 반대편(좌우 대칭) 몸 표면을 거울로 가져와 볼륨을 살린다.
+        # 경계에서의 어긋남(실제 경계 - 거울 표면)을 막 안쪽으로 조화 보간해 더하므로 경계는 그대로 이어진다.
+        ax = 1 if region == "back" else 0
+        Dm = {}
+        for v in lp:
+            t = mirror_target(v.co, region)
+            Dm[v] = (v.co[ax] - t) if (t is not None and abs(v.co[ax] - t) < 0.04) else 0.0
+        D = {v: 0.0 for v in inner}
+        for _ in range(300):
+            nd = {}
+            for v in inner:
+                vals = [(Dm[u] if u in Dm else D[u]) for u in (e.other_vert(v) for e in v.link_edges)]
+                nd[v] = sum(vals) / len(vals)
+            D = nd
+        if region == "waist":
+            # 허리 구멍 가장자리는 녹은 장치 받침 위(몸보다 튀어나옴)라 그 어긋남을 안쪽으로 옮기면 막이 불룩해진다
+            # -> 어긋남은 쓰지 않고 순수 거울 표면을 쓰되, 가장자리에서 0.5~3cm 사이에서 서서히 섞는다
+            for v in inner:
+                t = mirror_target(v.co, region)
+                if t is None or abs(t - v.co[ax]) > 0.08: continue      # 허리: 법선 검사가 있으니 꺼진 막 가운데도 8cm까지 올린다
+                dr = float(np.sqrt(((lco - np.array(v.co[:])) ** 2).sum(1).min()))
+                tt_ = min(max((dr - 0.005) / 0.025, 0.0), 1.0); wv = tt_ * tt_ * (3 - 2 * tt_)
+                moved.append(abs(t - v.co[ax]) * wv); v.co[ax] = v.co[ax] * (1 - wv) + t * wv
+        else:
+            for v in inner:
+                t = mirror_target(v.co, region)
+                if t is not None and abs(t + D[v] - v.co[ax]) < 0.04:
+                    moved.append(abs(t + D[v] - v.co[ax])); v.co[ax] = t + D[v]
+        for _ in range(8):   # 거울 표면의 작은 튐·받아들인 점과 아닌 점 사이 계단 정리
+            nc = {v: v.co * 0.5 + sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges) * 0.5 for v in inner}
+            for v, x in nc.items(): v.co = x
+    MEMB[f"{region}_{len(MEMB)}"] = dict(loop=len(lp), faces=len(new_f), center=[round(x, 3) for x in c], mirrored_verts=len(moved), of=len(inner),
+                                         mean_lift_mm=round(float(np.mean(moved)) * 1000, 1) if moved else 0, max_lift_mm=round(float(np.max(moved)) * 1000, 1) if moved else 0)
+    if region != "other": memb_faces_mir.extend(new_f)
     memb_faces += new_f
 log("membranes", MEMB)
 bm.normal_update()
@@ -196,6 +246,7 @@ log("cap_faces", len(cap_faces)); log("boundary_edges_after_cap", sum(1 for e in
 bm.faces.index_update()
 cap_idx = [f.index for f in cap_faces + memb_faces]
 CAPSET = set(cap_idx)
+MEMB_IDX = [f.index for f in memb_faces_mir]   # 거울 UV를 줄 막(등·허리). 그 밖 막은 슈트 블록
 bm.to_mesh(me); bm.free(); me.update()
 
 # 1c. 목 칼라: 후드 안 녹은 주름을 편다(목 축 둘레 원기둥 영역, 가장자리는 서서히 줄임, Taubin이라 부피는 유지)
@@ -219,6 +270,41 @@ for _ in range(P["collar_iters"]):
 log("collar_smoothed_verts", int((cwv > 0.5).sum()))
 log("collar_disp_mm_max", round(float(np.linalg.norm(X_ - Pv, axis=1).max() * 1000), 1))
 me.vertices.foreach_set("co", X_.ravel()); me.update()
+
+# 1d. 장갑판 안쪽 메시 펴기(3차): 밝은 판 면(UV 중심 텍셀이 판 색)에만 둘러싸인 꼭짓점을 Taubin으로 살짝 편다.
+# 판 경계(슈트와 맞닿은 꼭짓점)·45도 넘는 각진 모서리·구멍 막은 면은 고정, 법선 방향 이동 3mm 제한 -> 판 형태·근육 볼륨은 유지.
+im_ = bpy.data.images.load(IN_TEX + "/ghost7_base_color.png"); im_.colorspace_settings.name = 'Non-Color'
+Bimg = texproc.arr(im_)[..., :3].copy(); bpy.data.images.remove(im_)
+nlp = len(me.loops)
+uvs_ = np.empty(nlp * 2); me.uv_layers.active.data.foreach_get("uv", uvs_); uvs_ = uvs_.reshape(-1, 2)
+ls_ = np.empty(len(me.polygons), np.int64); me.polygons.foreach_get("loop_start", ls_)
+lt_ = np.empty(len(me.polygons), np.int64); me.polygons.foreach_get("loop_total", lt_)
+uc = np.add.reduceat(uvs_, ls_, axis=0) / lt_[:, None]
+px_ = np.clip((uc % 1.0) * TS, 0, TS - 1).astype(int)
+plate_f = Bimg[px_[:, 1], px_[:, 0]].mean(-1) > P["panel_th"]
+plate_f[list(CAPSET)] = False
+gi_ = {g.index: g.name for g in o.vertex_groups}
+skip_b = {"Head", "Neck", "LeftFoot", "LeftToeBase", "RightFoot", "RightToeBase", "LeftHand", "RightHand"}
+bmp = bmesh.new(); bmp.from_mesh(me); bmp.verts.ensure_lookup_table(); bmp.faces.ensure_lookup_table()
+dlp = bmp.verts.layers.deform.active
+inner_p = np.zeros(len(bmp.verts), bool)
+for v in bmp.verts:
+    if v.is_boundary or not v.link_faces: continue
+    if not all(plate_f[f.index] for f in v.link_faces): continue
+    if any(e.calc_face_angle(0) > math.radians(45) for e in v.link_edges if len(e.link_faces) == 2): continue
+    w_ = v[dlp]
+    if w_ and gi_[max(w_.items(), key=lambda t: t[1])[0]] in skip_b: continue
+    inner_p[v.index] = True
+VN_ = np.array([v.normal[:] for v in bmp.verts]); bmp.free()
+P0_ = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", P0_); P0_ = P0_.reshape(-1, 3)
+X_ = P0_.copy(); wpl = inner_p.astype(float)
+for _ in range(P["plate_iters"]):
+    X_ = X_ + 0.5 * wpl[:, None] * lap_(X_)
+    X_ = X_ - 0.53 * wpl[:, None] * lap_(X_)
+dn_ = np.clip(np.einsum('ij,ij->i', X_ - P0_, VN_), -0.003, 0.003)
+me.vertices.foreach_set("co", (P0_ + VN_ * dn_[:, None]).ravel()); me.update()
+log("plate_mesh_smoothed", dict(verts=int(inner_p.sum()), plate_faces=int(plate_f.sum()), disp_mm_mean=round(float(np.abs(dn_[inner_p]).mean() * 1000), 2),
+                                disp_mm_max=round(float(np.abs(dn_).max() * 1000), 2)))
 log("body_tris_after_remove", tris(o))
 
 if STAGE == 'select':
@@ -431,6 +517,25 @@ gm = np.hypot(gx, gy)
 dpx = (mb - 0.5) / np.maximum(gm, 0.05)
 GROOVE = np.where(band & gv & (gm > 0.06), 1 - sstep(0.55, 1.35, np.abs(dpx)), 0).astype(np.float32)
 log("panel_boundary", dict(band_texels=int(band.sum()), line_texels=int((GROOVE > 0.5).sum())))
+# 3차: 장갑판 안쪽 노멀 맵의 녹은 주름(대각선 줄) 제거 - 3D 인접 가우시안 3번(약 σ 4px) 저주파만 남기고 그것도 plate_nrm_keep 비율로 줄인다.
+# (무늬 없는 형상에는 주름이 거의 없고 노멀 맵을 빼면 사라짐을 확인함 -> 주름 대부분이 노멀 맵)
+Nt = (N * 2 - 1).astype(np.float32)
+low = Nt.copy()
+gk = {o_: math.exp(-(o_[0] ** 2 + o_[1] ** 2) / (2 * 2.5 ** 2)) for o_ in NEAR3}
+for _ in range(3):
+    acc = low * COV[..., None]; wsum = COV.astype(np.float32).copy()
+    for o_, v in NEAR3.items():
+        w_ = v.astype(np.float32) * gk[o_]
+        acc += shifted(low, *o_, 0.0) * w_[..., None]; wsum += w_
+    low = acc / np.maximum(wsum, 1e-6)[..., None]
+flatv = np.array([0, 0, 1.0], np.float32)
+Nnew = flatv + P["plate_nrm_keep"] * (low - flatv)
+Nnew /= np.linalg.norm(Nnew, axis=-1, keepdims=True)
+pa = (sstep(0.5, 0.7, mb) * RG)[..., None]
+Nt = Nt * (1 - pa) + Nnew * pa
+Nt /= np.maximum(np.linalg.norm(Nt, axis=-1, keepdims=True), 1e-6)
+N = Nt * 0.5 + 0.5
+log("plate_normal_creases_removed_texels", int((pa[..., 0] > 0.5).sum()))
 
 # ------------------------------------------------------------------ 3c. 목 칼라 텍스처(2차): 녹은 주름 무늬를 슈트 색으로 덮고 칼라 마디 선 4줄
 cwt = sstep(0.3, 0.7, CW_T)
@@ -520,12 +625,36 @@ def face_uv(points, tag, seed):
     jx, jy = rng.uniform(-room, room, 2) if room > 0 else (0, 0)
     x, y = BLK[tag]
     return [((x + BW / 2 + jx + (p[0] - c[0]) * s) / TS, (y + BW / 2 + jy + (p[1] - c[1]) * s) / TS) for p in q]
-# 막은 면·막: 어두운 슈트 블록
+# 손목 마개: 어두운 슈트 블록. 등·허리 막(3차): 반대편(x 거울) 몸의 UV를 그대로 가져와 대칭 무늬가 이어지게 한다.
+# 막 면마다 중심의 거울 점에서 가장 가까운 몸 면을 찾고, 그 면의 3D->UV 아핀 사상으로 거울 꼭짓점들의 UV를 구한다(UV 섬 경계에서도 면 하나는 한 섬 안).
 uvd = me.uv_layers.active.data
+MSET = set(MEMB_IDX)
 for i in cap_idx:
+    if i in MSET: continue
     p = me.polygons[i]
     pts = [me.vertices[me.loops[li].vertex_index].co[:] for li in p.loop_indices]
     for li, uv_ in zip(p.loop_indices, face_uv(pts, RP.DARK, i)): uvd[li].uv = uv_
+src_polys = [p for p in me.polygons if p.index not in CAPSET]
+TREE_U = BVHTree.FromPolygons([v.co[:] for v in me.vertices], [list(p.vertices) for p in src_polys])
+def poly_affine(p):
+    Pk = np.array([me.vertices[me.loops[li].vertex_index].co[:] for li in p.loop_indices]); Uk = np.array([uvd[li].uv[:] for li in p.loop_indices])
+    n = np.array(p.normal); e1 = Pk[1] - Pk[0]; e1 /= np.linalg.norm(e1) + 1e-12; e2 = np.cross(n, e1)
+    A = np.stack([(Pk - Pk[0]) @ e1, (Pk - Pk[0]) @ e2, np.ones(len(Pk))], 1)
+    M, *_ = np.linalg.lstsq(A, Uk, rcond=None)
+    return Pk[0], e1, e2, M
+nmir = 0
+for i in MEMB_IDX:
+    p = me.polygons[i]
+    pts = np.array([me.vertices[me.loops[li].vertex_index].co[:] for li in p.loop_indices]); pts[:, 0] *= -1
+    loc, nrm_, idx, dist = TREE_U.find_nearest(Vector(pts.mean(0)))
+    if idx is None or dist > 0.05:
+        for li, uv_ in zip(p.loop_indices, face_uv(pts.tolist(), RP.DARK, i)): uvd[li].uv = uv_
+        continue
+    p0, e1, e2, M = poly_affine(src_polys[idx])
+    for li, q in zip(p.loop_indices, pts):
+        a = np.array([(q - p0) @ e1, (q - p0) @ e2, 1.0]); uvd[li].uv = tuple(a @ M)
+    nmir += 1
+log("membrane_faces_mirrored_uv", dict(mirrored=nmir, of=len(MEMB_IDX)))
 os.makedirs(OUT_TEX, exist_ok=True)
 texproc.save_png(B, OUT_TEX + "/ghost7_base_color.png", "base", 'sRGB')
 texproc.save_png(N, OUT_TEX + "/ghost7_normal.png", "nrm", 'Non-Color')
@@ -551,6 +680,8 @@ def part_object(name, bone, build, mirror=False):
     ob = bpy.data.objects.new(name, m); sc.collection.objects.link(ob)
     m.materials.append(mat)
     g = ob.vertex_groups.new(name=bone); g.add(list(range(len(m.vertices))), 1.0, 'REPLACE')
+    # 렌더 확인용 표시(부품 숨기기). 일반 정수 속성이라 FBX에는 안 나간다.
+    at = m.attributes.new("ghost7_part", 'INT', 'POINT'); at.data.foreach_set("value", [1] * len(m.vertices))
     return ob
 
 PACK_TAPER = 0.80   # 등 팩 위쪽 폭 / 아래쪽 폭
@@ -579,23 +710,20 @@ def place_parts():
     cx = (bi[0] + bx[0]) / 2 + pk["dx"]; cz = pk["cz"]
     def back_y(x, z):
         h = tree.ray_cast(Vector((x, 0.6, z)), Vector((0, -1, 0)))
-        return h[0].y if h[0] else None
+        return h[0].y if (h[0] and h[1].y > 0.3) else None      # 반대편 등을 바깥쪽에서 맞힌 경우만
     ys = {(dx, dz): back_y(cx + dx * pk["w"] * 0.4, cz + dz * pk["h"] * 0.4) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
     yv = np.array([v for v in ys.values() if v is not None])
-    top = np.mean([ys[(d, 1)] for d in (-1, 0, 1) if ys[(d, 1)] is not None]); bot = np.mean([ys[(d, -1)] for d in (-1, 0, 1) if ys[(d, -1)] is not None])
-    lean = float(np.clip(math.degrees(math.atan2(top - bot, pk["h"] * 0.8)), -12, 12))   # 등 기울기를 따라(어깨 위 광선이 튀지 않게 ±12도)
+    tl = [ys[(d, 1)] for d in (-1, 0, 1) if ys[(d, 1)] is not None]; bl = [ys[(d, -1)] for d in (-1, 0, 1) if ys[(d, -1)] is not None]
+    lean = float(np.clip(math.degrees(math.atan2(np.mean(tl) - np.mean(bl), pk["h"] * 0.8)), -12, 12)) if (tl and bl) else 0.0   # 등 기울기를 따라(±12도, 위·아래 표면을 못 찾으면 0)
     yc = ys[(0, 0)]
     PLACE["pack"] = dict(cx=cx, cz=cz, w=pk["w"], h=pk["h"], y_in=yc - 0.006, depth=pk["depth"], lean=lean)
     log("pack_place", dict(center_xz=[round(cx, 3), round(cz, 3)], w=pk["w"], h=pk["h"], y_in=round(yc - 0.006, 3), lean_deg=round(lean, 1),
                            surface_y_range_mm=round(float(yv.max() - yv.min()) * 1000, 1)))
-    wi, wx = INFO["waist"]["min"], INFO["waist"]["max"]
-    wy, wz = (wi[1] + wx[1]) / 2, (wi[2] + wx[2]) / 2
-    e = 1e-3
-    fy = (quad(cw, wy + e, wz) - quad(cw, wy - e, wz)) / (2 * e)
-    wnh = Vector((-1, fy, 0)).normalized()
-    c0 = Vector((quad(cw, wy, wz), wy, wz))
-    hit = tree.ray_cast(c0 + wnh * 0.3, -wnh)
-    base = (hit[0] if hit[0] else c0) - wnh * 0.004
+    # 포드(3차): 정해 둔 자리(y, z)에서 몸 오른쪽 바깥(-X)에서 쏜 광선이 처음 맞는 엉덩이 표면(거울로 살린 막)에 붙인다
+    pd = P["pod"]; wy, wz = pd["yz"]
+    wnh = Vector((-1, pd["fwd"], 0)).normalized()
+    hit = tree.ray_cast(Vector((-0.6, wy, wz)), Vector((1, 0, 0)))
+    base = (hit[0] if hit[0] else Vector((-0.17, wy, wz))) - wnh * 0.004
     pd = P["pod"]
     PLACE["pod"] = dict(base=base, n=wnh, w=pd["w"], h=pd["h"], depth=pd["depth"])
     log("pod_place", dict(base=[round(x, 3) for x in base], normal=[round(x, 2) for x in wnh], **pd))

@@ -53,6 +53,18 @@ SETS = {
         ("backgear", (0.55, 0.95, 1.85), (0.07, 0.12, 1.55), 50, (800, 800)),
         ("waist", (-0.75, -0.55, 1.20), (-0.15, -0.05, 1.12), 50, (800, 800)),
     ],
+    # 3차: 비스듬한 빛 가슴(주름 확인), 부품(팩·포드·손)을 숨긴 등·엉덩이 옆모습(막 곡면 확인)
+    "3": [
+        ("front", (0, -3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("side", (3.6, 0, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("back", (0, 3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("chest_graze", (0.15, -1.0, 1.42), (0.0, 0.0, 1.36), 50, (800, 800)),
+        ("back_graze", (-0.15, 1.0, 1.45), (0.0, 0.0, 1.42), 50, (800, 800)),
+        ("arm_graze", (-0.40, -0.80, 1.62), (-0.38, 0.0, 1.47), 50, (800, 800)),
+        ("back_side_noparts", (0.95, 0.55, 1.55), (0.08, 0.10, 1.50), 50, (800, 800)),
+        ("back_34_noparts", (0.45, 1.0, 1.75), (0.08, 0.10, 1.50), 50, (800, 800)),
+        ("hip_side_noparts", (-0.95, -0.25, 1.18), (-0.14, -0.06, 1.12), 50, (800, 800)),
+    ],
     # 자세: (이름, 카메라 오프셋(몸 기준: x=왼쪽, y=뒤, z=위), 목표 높이 오프셋, 렌즈, 해상도, (클립, 구간 비율))
     "pose": [
         ("run_back", (1.1, 1.8, 0.4), 0.2, 45, (800, 800), ("Run", 0.45)),
@@ -105,6 +117,45 @@ for v in VIEWS:
         _, loc, tgt, lens, res = v
         reset_pose(); sc.frame_set(1)
         add_camera(sc, loc, tgt, lens=lens, name="cam_" + name)
+        graze = name.endswith("_graze")
+        for ob in sc.objects:   # 비스듬한 빛: 기본 조명을 0.3배로 줄이고 카메라 옆에서 표면을 훑는 빛 하나
+            if ob.type == 'LIGHT':
+                if ob.name.startswith("graze"):
+                    ob.data.energy = 260.0 if graze else 0.0
+                else:
+                    if "e0" not in ob: ob["e0"] = ob.data.energy
+                    ob.data.energy = ob["e0"] * (0.3 if graze else 1.0)
+        if graze:
+            gl = bpy.data.objects.get("graze_light")
+            if gl is None:
+                Ld = bpy.data.lights.new("graze_light", 'AREA'); Ld.size = 0.25
+                gl = bpy.data.objects.new("graze_light", Ld); sc.collection.objects.link(gl); gl["e0"] = 260.0
+            gl.data.energy = 260.0
+            t = Vector(tgt); cdir = (Vector(loc) - t).normalized(); sidev = cdir.cross(Vector((0, 0, 1))).normalized()
+            gl.location = t + sidev * 0.9 + Vector((0, 0, 0.45)) + cdir * 0.15
+            gl.rotation_euler = (t - gl.location).to_track_quat('-Z', 'Y').to_euler()
+        if name.endswith("_noparts") and not bpy.data.objects.get("_parts_hidden"):
+            # 부품 = 몸과 떨어진 작은 덩어리 중 한 뼈(Spine2/Hips/손)에 100% 붙은 것(1·2차 작업본에도 그대로 통함)
+            import bmesh as _bm
+            for i in range(3):
+                ob = bpy.data.objects.get(f"ghost7_LOD{i}")
+                if not ob: continue
+                gi = {g.index: g.name for g in ob.vertex_groups}
+                b_ = _bm.new(); b_.from_mesh(ob.data); b_.verts.ensure_lookup_table(); dl_ = b_.verts.layers.deform.active
+                seen = set(); kill = []
+                for v0 in b_.verts:
+                    if v0.index in seen: continue
+                    comp = [v0]; seen.add(v0.index); st = [v0]
+                    while st:
+                        x = st.pop()
+                        for e in x.link_edges:
+                            y = e.other_vert(x)
+                            if y.index not in seen: seen.add(y.index); comp.append(y); st.append(y)
+                    if len(comp) < 4000 and all(len(v[dl_]) == 1 and gi[list(v[dl_].keys())[0]] in ("Spine2", "Hips", "LeftHand", "RightHand")
+                                                 and abs(list(v[dl_].values())[0] - 1) < 1e-4 for v in comp):
+                        kill += comp
+                _bm.ops.delete(b_, geom=kill, context='VERTS'); b_.to_mesh(ob.data); b_.free()
+            bpy.data.objects.new("_parts_hidden", None)
     sc.render.resolution_x, sc.render.resolution_y = res
     sc.render.filepath = f"{tmp}/{name}.png"
     bpy.ops.render.render(write_still=True)
