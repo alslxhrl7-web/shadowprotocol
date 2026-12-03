@@ -34,9 +34,9 @@ namespace ShadowProtocol
             if (guard == null) return;
             if (cam == null) cam = Camera.main;
 
-            if (guard.IsKnockedOut && !guard.ShowDown)
+            if (guard.IsKnockedOut && Time.time < guard.KnockedOutTime + guard.FallDelay + 1.2f)
             {
-                // 암살 연출: 타격 순간까지는 표시를 숨긴다
+                // 암살 연출: 타격 순간과 그 뒤 잠시(찌른 채 누르고 있는 동안)는 표시를 숨긴다
                 if (label != null) label.text = "";
                 if (orb != null) orb.enabled = false;
                 if (bar != null) bar.gameObject.SetActive(false);

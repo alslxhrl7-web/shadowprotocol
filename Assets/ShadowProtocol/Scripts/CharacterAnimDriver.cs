@@ -17,6 +17,8 @@ namespace ShadowProtocol
         [Header("클립 고유 속도(m/s)")]
         public float runNatural = 3.2f;
         public float crouchWalkNatural = 1f;
+        [Tooltip("플레이어 걷기 클립 고유 속도(0이면 걷기 고정 재생 안 함)")]
+        public float walkNatural = 0f;
         public float maxMoveScale = 1.8f;
 
         [Header("던지기")]
@@ -93,8 +95,22 @@ namespace ShadowProtocol
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
             }
-            anim.SetFloat(HSpeed, speed);
-            anim.SetFloat(HMoveScale, speed > top ? Mathf.Min(speed / top, maxMoveScale) : 1f);
+            float animSpeed = speed;
+            float scale = speed > top ? Mathf.Min(speed / top, maxMoveScale) : 1f;
+            // 플레이어(2026-12-03, GHOST-7 로봇 클립): 게임 속도가 클립 고유 속도보다 느릴 때(웅크림 1.2 vs 1.61, 달리기 5.0 vs 5.87)
+            // 블렌드 트리가 대기·걷기 클립을 섞으면 보폭이 줄고 동작이 흐려진다 → 그 클립만 재생하고 재생 속도를 낮춰 보폭을 맞춘다.
+            if (player != null)
+            {
+                if (crouch > 0.5f && speed > crouchWalkNatural * 0.35f && speed < crouchWalkNatural)
+                { animSpeed = crouchWalkNatural; scale = speed / crouchWalkNatural; }
+                else if (crouch < 0.5f && player.IsRunning && speed > runNatural * 0.7f && speed < runNatural)
+                { animSpeed = runNatural; scale = speed / runNatural; }
+                // 걷기(2026-12-03): 걷기 클립만, 재생 속도로 보폭을 맞춘다 — 달리기(팔을 옆으로 크게 휘두름)가 섞이면 팔이 벌어지고 무릎이 모여 보였다
+                else if (walkNatural > 0f && crouch < 0.5f && !player.IsRunning && speed > walkNatural * 0.35f)
+                { animSpeed = walkNatural; scale = Mathf.Min(speed / walkNatural, maxMoveScale); }
+            }
+            anim.SetFloat(HSpeed, animSpeed);
+            anim.SetFloat(HMoveScale, scale);
 
             if (guard != null)
             {

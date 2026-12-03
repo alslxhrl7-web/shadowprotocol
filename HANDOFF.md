@@ -141,3 +141,30 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
 - 씬 다시 만들기 때 애니메이터 컨트롤러 3개(`SP_GuardAnimator`·`SP_GuardCaptainAnimator`·`SP_PlayerAnimator`)도 빌더가 새로 만들었다. 씬도 그 뒤에 만들어져 참조는 이어져 있음(플레이 확인 전).
 - 같은 날 다른 세션("ShadowProtocol 인계 작업 이어가기")이 웅크림 8차의 균형을 쟀다: 대기에서 무게중심이 발끝보다 16~22 cm 앞, 걷기 한 발 디딤 때 35~45 cm 앞, 엉덩관절 최대 153° → 사용자 결정 "목표대로 다시 만들기(9차)", 속도 1.20 유지. 9차는 아직 만들어지지 않았다(패치 스크립트 `make_d9.py`는 그 세션 임시 폴더에만 있고 미실행).
 - 다음에 할 일: ① Build Demo Scene → StartPad 발광 0·캡처 비교 ② 경비 발 미끄러짐 수정 후 값 ③ 웅크림 카메라 실측·벽 뚫림 ④ 가림 컬링 로그·드로우콜 ⑤ 파쿠르 확인 ⑥ 웅크림 9차.
+
+## 7. 2026-12-03 반영분: GHOST-7 주인공, 암살, 스토리
+
+- **주인공 교체**: VARCO 3D 로봇 GHOST-7(리깅·애니메이션 포함). 메뉴 `ShadowProtocol/Import Ghost7 (VARCO)`(`Editor/ShadowProtocolGhost7.cs`)가 모델·클립(Run, CrouchWalk, Roll, JumpStab)을 Humanoid로 가져오고 HDRP 머티리얼(ORM→마스크)을 만든다. 클립이 있으면 빌더가 자동으로 로봇을 쓴다(`ShadowProtocolAnimBuilder.PlayerIsGhost7`). 키 1.80m.
+  - 지금은 VARCO 원본(`ArtSource/Characters/ghost7/01_varco_source`)을 쓴다. §4 규칙대로 Blender 다듬기(`05_final_export`)가 끝나면 `SrcDir`과 파일 이름을 그쪽으로 바꾸고 다시 가져와야 한다. 작업자는 Fable 대신 Opus로 진행했다(사용자 승인).
+  - 웅크려 서 있는 동작은 아직 기존 여성 클립을 리타깃해서 쓴다.
+- **암살(어쌔신 크리드식)**: 로봇 클립 `jump_stab_land`를 쓴다. 타이밍은 `ParkourTiming.cs`의 `ShadowProtocolAssassinTiming`, 애니메이터 상태는 `AssassinGround`·`AssassinAir`.
+  - 지상: 웅크려 등 뒤로 다가가 E. 58프레임부터 재생하며 0.55m까지 뛰어들고, 75프레임에 찌르면 경비가 쓰러진다.
+  - 공중: 경비보다 1.2~7m 높고 수평 4.5m 안이면 E. 1.3m 솟구쳐 난간을 넘은 뒤 포물선으로 떨어진다. 궤적이 막히면 대상이 되지 않는다.
+  - 둘 다 112프레임에 조작이 돌아온다. 카메라는 측면 우선이고, 연출 중에는 "Zz"를 숨긴다.
+  - 시험: 플레이 모드에서 `ShadowProtocolAssassinProbe.Ground("Guard_West")`, `.Air("Guard_Center", new Vector3(4,3.25f,-9.9f), new Vector3(4,0.08f,-6.8f))`. 결과는 `Captures/p19_*`.
+- **MCP 자동 재연결**: `Editor/McpBridgeWatchdog.cs`(메뉴 `ShadowProtocol/MCP 자동 재연결`).
+- **스토리**: `STORY.md`. 숨겨진 보물(해월 금관) 회수, 로봇인 줄 알았던 주인공이 사람이었다는 반전, 15세이용가 표현 기준. 암살은 "전기 칼날로 기절"로 설정해 피 효과는 넣지 않는다. 게임 목표·브리핑 문구도 보물 기준으로 바꿨다.
+- **오후 추가(2026-12-03)**:
+  - Blender 다듬기 완료본으로 교체: `05_final_export`(키 1.80m, LOD0/1/2 = 19k/9.5k/3.8k 삼각형, 2K 텍스처). `ShadowProtocolGhost7.SrcDir`가 그 폴더를 본다. 원본 파일이 바뀌면 `.meta`에 남은 예전 뼈대 정보로 아바타가 깨져서, 가져오기 전에 비운다(`ResetHuman`). JumpStab·Roll은 첫 키가 2프레임이라 구간을 0~152, 0~62로 고정했다.
+  - **등 뒤 암살 = 서서 찌르기(StandStab)**: VARCO 애니메이션 목록에 서서 찌르는 동작이 없어 Blender에서 키프레임으로 만들었다(`ArtSource/Characters/ghost7/02_blender_work/anim_stand_stab/make_stand_stab.py`, 최종 리그에 실행하면 `05_final_export/ghost7@StandStab.fbx`). FBX로 들여온 뼈의 끝점이 자식 관절을 가리키지 않아 Blender IK 대신 2관절 IK를 직접 푼다. 타이밍은 `ShadowProtocolStandStabTiming`(13프레임 찌름, 36프레임 복귀, 경비 중심 0.67m 뒤). 이 클립만 수평 이동·방향을 포즈에 굽는다.
+  - **피 표현**: `BloodFx.cs`(재질 `Resources/SP_BloodDrop.mat`은 씬 빌더가 만든다), 설정 토글 「피 표현」(기본 켜짐). 기준은 STORY.md 「등급 기준」.
+  - 설정 화면 토글의 체크 표시가 크기 음수로 안 보이던 버그를 고쳤다(Y축 반전 포함).
+  - Blender 작업자 보고: 원본 Roll은 구르는 도중 몸이 바닥 아래로 들어가 그대로는 못 쓴다. 바이저 발광 맵은 없다.
+- **서 있는 동작을 로봇 자기 동작으로(2026-12-03 저녁)**: 사용자 지적 "서서 움직일 때 팔이 벌어지고 다리가 안으로 굽음".
+  - 원인: 대기·걷기는 예전 여성 요원 클립을 옮겨 썼고, 그 걷기의 고유 속도가 0.89 m/s라 게임 걷기 2.4 m/s에서 로봇 달리기(팔을 옆으로 크게 휘두름)가 30% 섞였다. 리타깃 자체(뼈 대응·근육 범위·T자세)는 정상이었다(`ShadowProtocolPoseMeasure`로 측정).
+  - VARCO(공성계 플로우, 로봇 리그 노드 8dcc9070)에서 `walk_looping`, `standing_idle_1/2_looping`, `crouch_kneel_idle_looping`을 새로 뽑았고(애니메이션 0포인트), `02_blender_work/scripts/add_clips.py`로 Blender 작업자와 같은 방식(배율 1.803, 1프레임 당김)으로 최종 리그에 옮겨 `05_final_export/ghost7@Walk·Idle1·Idle2·CrouchKneelIdle.fbx`로 내보냈다.
+  - 게임: 대기 = Idle1, 걷기 = Walk(고유 1.41 m/s), 웅크린 대기 = CrouchKneelIdle(한쪽 무릎 꿇기). 여성 요원 클립은 플레이어에서 더 쓰지 않는다(던지기 상체 레이어 제외).
+  - 걷기 속도 2.4 → 2.0 m/s(`PlayerController.walkSpeed`), 걷는 중에는 걷기 클립만 1.42배속(`CharacterAnimDriver.walkNatural`). 달리기와 섞지 않는다.
+  - 팔 벌림 상한(`CharacterProceduralPose.armSpreadMax` 26°, 웅크림 34°): 정면에서 본 위팔 각이 넘으면 넘는 만큼만 몸 쪽으로.
+  - 자세 확인 도구: `ShadowProtocolPoseShot.Take(이름)`(플레이 중 앞·옆·뒤 캡처), `ShadowProtocolPoseMeasure.Measure/MeasureLive`(팔 벌림·무릎/발 간격). 캡처는 `Captures/p23~p25_*`.
+- **저장소 규칙(2026-12-03)**: `ArtSource/`는 여전히 원본 파일(blend·fbx·png)을 git에 올리지 않지만, 다시 만들 수 있도록 그 안의 파이썬 스크립트(`*.py`)와 작업 기록(`*.md`)은 추적한다(`.gitignore`). GHOST-7 다듬기는 `ArtSource/Characters/ghost7/02_blender_work/scripts/`(build → export → verify → make_manifest, 추가 클립은 add_clips), 서서 찌르기는 `.../anim_stand_stab/make_stand_stab.py`.

@@ -377,6 +377,32 @@ namespace ShadowProtocol
             if (head != null) Rotate(head, right, -headUp * 0.5f);
         }
 
+        [Header("팔 벌림 상한(2026-12-03, GHOST-7)")]
+        [Tooltip("서 있을 때 위팔이 몸 옆으로 벌어지는 최대 각도(정면에서 본 각, 도). 로봇 자기 대기 자세가 약 24°")]
+        public float armSpreadMax = 26f;
+        public float crouchArmSpreadMax = 34f;
+
+        /// <summary>위팔을 정면 평면에 투영해 몸 아래 방향과의 각이 상한을 넘으면 넘는 만큼만 몸 쪽으로(앞뒤 흔들림은 그대로)</summary>
+        void ClampArmSpread(Vector3 fwd, float max)
+        {
+            if (hips == null || chest == null || max <= 0f) return;
+            Vector3 down = (hips.position - chest.position).normalized;
+            ClampArm(lUpperArm, lLowerArm, fwd, down, max);
+            ClampArm(rUpperArm, rLowerArm, fwd, down, max);
+        }
+
+        static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max)
+        {
+            if (upper == null || lower == null) return;
+            Vector3 full = lower.position - upper.position;
+            Vector3 fr = Vector3.ProjectOnPlane(full, fwd);
+            if (fr.sqrMagnitude < full.sqrMagnitude * 0.25f) return; // 팔이 앞뒤로 많이 나가 있으면 정면 각이 의미 없다
+            float a = Vector3.Angle(fr, down);
+            if (a <= max) return;
+            Vector3 to = Vector3.RotateTowards(fr.normalized, down, (a - max) * Mathf.Deg2Rad, 0f);
+            upper.rotation = Quaternion.FromToRotation(fr.normalized, to) * upper.rotation;
+        }
+
         void ApplyStealthCrouch(Vector3 right, float w)
         {
             // 1) 클립이 딛은 발 위치·방향 기억 → 2) 골반 올림 → 3) 다리 IK로 발을 원래 자리에(미끄러짐 없음, 무릎이 덜 굽음)
@@ -416,6 +442,7 @@ namespace ShadowProtocol
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
                 if (crouch < 0.99f && !parkour && assassinT < 0f) ApplyStandingStyle(right, 1f - crouch);
+                if (!parkour && assassinT < 0f) ClampArmSpread(fwd, Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch));
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
             }

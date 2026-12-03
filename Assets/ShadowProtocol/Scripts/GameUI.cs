@@ -57,7 +57,7 @@ namespace ShadowProtocol
         Text resultTitle, resultStats, resultGrade, resultLog;
         Button resultCheckpoint, resultRestart, pauseCheckpoint;
         Slider sSens, sMusic, sSfx, sFov;
-        Toggle tInvert;
+        Toggle tInvert, tBlood;
         Text vSens, vMusic, vSfx, vFov;
 
         public int SeenGuardCount => seen.Count;
@@ -682,8 +682,10 @@ namespace ShadowProtocol
             Vector2 tl = new Vector2(0f, 1f);
             Label(f, "작전 브리핑", 52, Accent, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -36f), new Vector2(800f, 70f), FontStyle.Bold);
             Label(f,
+                "<color=#AFC4CF>벨로스 시큐리티 7번 창고. 도난 문화재를 숨겨 두는 장물 창고다. 무전 속 오퍼레이터 \"마더\": " +
+                "\"GHOST-7, 금고 깊숙이 숨겨진 보물을 가져와. 아무도 죽이지 마. 너는 기계니까, 두려워할 필요 없어.\"</color>\n\n" +
                 "<b><color=#7CFFB0>목표</color></b>\n" +
-                "1. 북동쪽 서버실의 <b>데이터 코어</b>를 확보한다.\n" +
+                "1. 북동쪽 서버실 금고에 숨겨진 <b>보물</b>을 회수한다.\n" +
                 "2. 야드 남서쪽 <b>시작 지점</b>(녹색 표시)으로 돌아가 탈출한다.\n\n" +
                 "<b><color=#FFD24D>정보</color></b>\n" +
                 "· 경비 6명. 눈(시야)과 소리로 감지한다. 시야는 화면에 표시되지 않으니 경비가 보는 방향을 살핀다. 어두운 곳에서는 덜 보인다.\n" +
@@ -692,7 +694,7 @@ namespace ShadowProtocol
                 "· 구역(홀·사무동·서버실)에 들어가면 자동 저장. 실패하면 마지막 체크포인트에서 다시.\n\n" +
                 "<b><color=#59D9FF>조작</color></b>\n" +
                 "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Ctrl/C 웅크리기 · Space 뛰어넘기(낮은 장애물)/슬라이딩(달리는 중)\n" +
-                "우클릭 조준 + 좌클릭 던지기 · G 빠른 던지기 · E 등 뒤 제압 · F 기절체 끌기\n" +
+                "우클릭 조준 + 좌클릭 던지기 · G 빠른 던지기 · E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
                 "Tab/V 전술 시점 · P/Esc 일시정지 · R 체크포인트 재시작",
                 23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 680f));
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
@@ -715,7 +717,7 @@ namespace ShadowProtocol
             mark("하역문", new Vector3(-17.8f, 0f, -1f), route, 15);
             mark("사무동 문", new Vector3(-19f, 0f, 12.9f), route, 15);
             mark("덕트", new Vector3(4f, 0f, 20.6f), route, 15);
-            mark("◆ 데이터 코어", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
+            mark("◆ 보물 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
             mark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f), 16);
             MakeButton(f, "작전 개시", new Vector2(1f, 0f), new Vector2(-50f - 170f, 70f), new Vector2(340f, 70f), () => GameManager.Instance?.StartMission());
             MakeButton(f, "뒤로", new Vector2(1f, 0f), new Vector2(-50f - 340f - 30f - 110f, 70f), new Vector2(220f, 70f), () => GameManager.Instance?.BackToTitleScreen());
@@ -752,24 +754,33 @@ namespace ShadowProtocol
             sMusic = MakeSlider(f, "음악 볼륨", 0f, 1f, -210f, out vMusic, v => GameSettings.MusicVolume = v);
             sSfx = MakeSlider(f, "효과음 볼륨", 0f, 1f, -280f, out vSfx, v => GameSettings.SfxVolume = v);
             sFov = MakeSlider(f, "시야각(FOV)", 50f, 85f, -350f, out vFov, v => GameSettings.Fov = Mathf.Round(v));
-            Label(f, "마우스 Y축 반전", 26, Color.white, TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, -420f), new Vector2(260f, 40f));
+            tInvert = MakeToggle(f, "마우스 Y축 반전", -410f, v => GameSettings.InvertY = v);
+            tBlood = MakeToggle(f, "피 표현", -462f, v => GameSettings.Blood = v);
+            Label(f, "끄면 피 없이 기절 연출만", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(60f, -462f), new Vector2(300f, 30f));
+            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 70f), new Vector2(320f, 64f), () => settingsOpen = false);
+        }
+
+        Toggle MakeToggle(Transform f, string label, float y, UnityEngine.Events.UnityAction<bool> onChange)
+        {
+            Vector2 top = new Vector2(0.5f, 1f);
+            Label(f, label, 26, Color.white, TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, y), new Vector2(260f, 40f));
             var tg = DefaultControls.CreateToggle(new DefaultControls.Resources());
             tg.transform.SetParent(f, false);
             var trt = (RectTransform)tg.transform;
             trt.anchorMin = trt.anchorMax = top;
             trt.pivot = new Vector2(0f, 0.5f);
-            trt.anchoredPosition = new Vector2(-20f, -420f);
+            trt.anchoredPosition = new Vector2(-20f, y);
             trt.sizeDelta = new Vector2(60f, 40f);
             foreach (var img in tg.GetComponentsInChildren<Image>(true))
             {
                 if (img.name == "Background") { img.color = new Color(0.12f, 0.16f, 0.2f); img.rectTransform.sizeDelta = new Vector2(34f, 34f); }
-                if (img.name == "Checkmark") { img.color = Accent; img.rectTransform.sizeDelta = new Vector2(-10f, -10f); }
+                if (img.name == "Checkmark") { img.color = Accent; img.rectTransform.sizeDelta = new Vector2(22f, 22f); } // 2026-12-03: 예전 (-10,-10)은 크기가 음수라 체크 표시가 안 보였다
             }
             var lbl = tg.GetComponentInChildren<Text>();
             if (lbl != null) lbl.text = "";
-            tInvert = tg.GetComponent<Toggle>();
-            tInvert.onValueChanged.AddListener(v => GameSettings.InvertY = v);
-            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 70f), new Vector2(320f, 64f), () => settingsOpen = false);
+            var t = tg.GetComponent<Toggle>();
+            t.onValueChanged.AddListener(onChange);
+            return t;
         }
 
         void RefreshSettingsControls()
@@ -780,6 +791,7 @@ namespace ShadowProtocol
             sSfx.SetValueWithoutNotify(GameSettings.SfxVolume);
             sFov.SetValueWithoutNotify(GameSettings.Fov);
             tInvert.SetIsOnWithoutNotify(GameSettings.InvertY);
+            tBlood.SetIsOnWithoutNotify(GameSettings.Blood);
             UpdateSettingsLabels();
         }
 

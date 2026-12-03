@@ -44,7 +44,8 @@ namespace ShadowProtocol.EditorTools
             drv.mover = owner;
             drv.player = pc;
             drv.runNatural = ShadowProtocolAnimBuilder.RunNatural(who);
-            drv.crouchWalkNatural = ShadowProtocolAnimBuilder.PlayerCrouchWalkNatural;
+            drv.crouchWalkNatural = ShadowProtocolAnimBuilder.PlayerCrouchSpeedNatural;
+            if (who == ShadowProtocolAnimBuilder.Player) drv.walkNatural = ShadowProtocolAnimBuilder.PlayerWalkSpeedNatural;
             // 던지기: 원본 2.2s에 손이 나간다 → (2.2 - 시작 오프셋) / 재생 속도
             var thrClip = ShadowProtocolAnimBuilder.Clip(ShadowProtocolAnimBuilder.Player, "Throw");
             float clipLen = thrClip != null ? thrClip.length : 3.4f;

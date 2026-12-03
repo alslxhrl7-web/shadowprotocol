@@ -144,6 +144,53 @@ namespace ShadowProtocol
             return false;
         }
 
+        // ---------------------------------------------------------------- 접촉 보정(뛰어넘기)
+
+        /// 2026-11-30: 클립 상자(약 1.0m)보다 높은 장애물은 골반 높이 곡선 비율로만 더 들어 올려, 상자를 딛는 순간(골반 최고점 전)
+        /// 발이 윗면 속 14~20cm, 짚는 손이 4~15cm 묻혔고 착지 때 발가락이 바닥 아래 6cm였다(1배속 실측). 애니메이션이 적용된 뒤
+        /// 실제 발목·발가락·손 뼈를 보고, 장애물 윗면(발자국 안) 또는 바닥보다 내려간 만큼 몸 전체를 올린다(올릴 때는 바로, 내릴 때는 천천히).
+        bool liftActive;
+        Bounds liftBox;
+        float liftGroundY, contactLift;
+        Transform[] liftBones;
+        static readonly HumanBodyBones[] LiftBoneIds = { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes, HumanBodyBones.LeftHand, HumanBodyBones.RightHand };
+        /// <summary>뼈 원점이 접촉면에서 떨어져 있어야 하는 높이: 발목(발바닥 위 약 8cm), 발볼, 손목(손바닥 위 약 3cm)</summary>
+        static readonly float[] LiftBoneClear = { 0.075f, 0.02f, 0.075f, 0.02f, 0.03f, 0.03f };
+        const float LiftDropSpeed = 0.8f; // m/s
+
+        void BeginContactLift(Vector3 top, float groundY)
+        {
+            liftActive = false; contactLift = 0f; liftGroundY = groundY;
+            if (anim == null || !anim.isHuman) return;
+            if (!Physics.Raycast(top + Vector3.up * 0.3f, Vector3.down, out RaycastHit h, 0.6f, ~0, QueryTriggerInteraction.Ignore)) return;
+            liftBox = h.collider.bounds;
+            if (liftBones == null)
+            {
+                liftBones = new Transform[LiftBoneIds.Length];
+                for (int i = 0; i < LiftBoneIds.Length; i++) liftBones[i] = anim.GetBoneTransform(LiftBoneIds[i]);
+            }
+            liftActive = true;
+        }
+
+        void LateUpdate()
+        {
+            if (!liftActive) return;
+            float need = 0f;
+            for (int i = 0; i < liftBones.Length; i++)
+            {
+                var t = liftBones[i];
+                if (t == null) continue;
+                Vector3 p = t.position;
+                bool overBox = p.x > liftBox.min.x - 0.03f && p.x < liftBox.max.x + 0.03f && p.z > liftBox.min.z - 0.03f && p.z < liftBox.max.z + 0.03f
+                               && p.y > liftBox.max.y - 0.3f; // 옆면을 스치는 발은 윗면 기준으로 보지 않는다(1m 튀어오름 방지)
+                float surface = overBox ? liftBox.max.y : liftGroundY;
+                need = Mathf.Max(need, surface + LiftBoneClear[i] - p.y);
+            }
+            need = Mathf.Min(need, 0.35f);
+            contactLift = Mathf.Max(need, contactLift - LiftDropSpeed * Time.deltaTime);
+            if (contactLift > 0f) transform.position += Vector3.up * contactLift;
+        }
+
         // ---------------------------------------------------------------- 동작
 
         /// <summary>
@@ -178,19 +225,46 @@ namespace ShadowProtocol
             anim.SetFloat(HParkourSpeed, rate);
             anim.SetTrigger(HVault);
             var am = AudioManager.Instance;
+            BeginContactLift(top, start.y);
             float ct = a;
+            bool firstFrame = true;
+            Vector3 lastP = start; float lastSpeed = 0f;
             while (ct < b)
             {
-                ct = Mathf.Min(b, ct + Time.deltaTime * rate);
+                // 첫 프레임은 제자리: 이 프레임에 PlayerController가 이미 한 걸음 옮겼으므로 클립 이동까지 더하면 한 프레임에 두 번 움직여 튄다(실측 0.07~0.21m)
+                if (!firstFrame) ct = Mathf.Min(b, ct + Time.deltaTime * rate);
+                firstFrame = false;
                 float raw = motion.vaultForward.Evaluate(ct) - f0;
                 float fwd = raw <= cApex ? raw * kPre : dApex + (raw - cApex) * kPost;
                 float bell = Mathf.Clamp01((motion.vaultHipHeight.Evaluate(ct) - hip0) / Mathf.Max(0.05f, hipTop - hip0));
                 if (ct > motion.vaultApex + 0.6f) bell = 0f;
                 Vector3 p = start + dir * fwd + Vector3.up * (extraH * bell);
-                p.y = Mathf.Lerp(start.y, land.y, Mathf.InverseLerp(a, b, ct)) + extraH * bell;
+                float groundY = Mathf.Lerp(start.y, land.y, Mathf.InverseLerp(a, b, ct));
+                p.y = groundY + extraH * bell;
                 transform.position = p;
+                liftGroundY = groundY;
+                Vector3 step = p - lastP; step.y = 0f;
+                if (Time.deltaTime > 0f) lastSpeed = step.magnitude / Time.deltaTime;
+                lastP = p;
                 yield return null;
             }
+            // 착지 뒤 짧게 이어 가며(같은 속도로 앞으로) 접촉 보정을 0까지 줄인다. 들린 채 끝내면 CharacterController가 내려앉는 데
+            // 0.5초 넘게 걸려 발이 7cm 떠 보였다(1배속 실측). 내려가는 동안에도 발이 바닥 아래로 가지 않게 같은 보정을 계속 쓴다.
+            liftGroundY = land.y;
+            float release = 0.3f;
+            Vector3 q = new Vector3(transform.position.x, land.y, transform.position.z);
+            float relSpeed = Mathf.Min(lastSpeed, 4f), moved = 0f, rad = cc != null ? cc.radius : 0.35f;
+            while (release > 0f && (contactLift > 0.002f || release > 0.2f))
+            {
+                release -= Time.deltaTime;
+                float s = Mathf.Min(relSpeed * Time.deltaTime, 0.5f - moved);
+                // 충돌체를 끈 채 옮기므로 앞이 막혀 있으면 멈춘다
+                if (s > 0f && !Physics.SphereCast(q + Vector3.up * (rad + 0.3f), rad * 0.9f, dir, out _, s + 0.05f, ~0, QueryTriggerInteraction.Ignore))
+                { q += dir * s; moved += s; }
+                transform.position = q;
+                yield return null;
+            }
+            liftActive = false; contactLift = 0f;
             transform.position = new Vector3(transform.position.x, land.y, transform.position.z);
             cc.enabled = ccWas;
             NoiseSystem.Emit(transform.position, vaultNoise, gameObject);

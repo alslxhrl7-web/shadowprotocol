@@ -34,8 +34,8 @@ namespace ShadowProtocol
 
         [Header("Framing")]
         public float standPivotHeight = 1.6f;
-        // 웅크린 머리 꼭대기 0.89~0.94m(8차 클립)에 맞춤: 1.05에서는 기본 줌에서 캐릭터가 서 있을 때보다 화면 높이의 3% 아래에 잡혔다(2026-11-25 측정)
-        public float crouchPivotHeight = 0.95f;
+        // 웅크림 9차(머리 꼭대기 1.10~1.15m)에 맞춤(2026-11-30 게임 측정, 줌 4m·pitch 15): 서기 화면 키 0.298·세로 가운데 0.372 ↔ 1.10/0.70에서 대기 0.270/0.393, 걷기 0.290/0.389
+        public float crouchPivotHeight = 1.10f;
         public Vector3 shoulderOffset = new Vector3(0.45f, 0f, 0f);
         public Vector3 aimShoulderOffset = new Vector3(0.7f, 0.1f, 0f);
         public float followSharpness = 14f;
@@ -194,6 +194,9 @@ namespace ShadowProtocol
             runBlend = Mathf.Lerp(runBlend, player.IsRunning ? 1f : 0f, 1f - Mathf.Exp(-3f * dt));
             UpdateFocus(udt);
             float wantPivot = player.IsCrouching ? crouchPivotHeight : standPivotHeight;
+            // 낮은 천장(환기구·덕트 1.35m): 피벗 + 충돌 구가 천장에 닿으면 SphereCast가 시작부터 겹쳐 카메라가 머리까지 당겨졌다
+            // (피벗 1.10 + 반지름 0.25 = 1.35, 2026-11-30 실측 거리 0 = 1인칭). 플레이어 둘레의 천장 아래로 피벗을 내린다.
+            wantPivot = Mathf.Max(0.6f, Mathf.Min(wantPivot, CeilingAbovePlayer() - collisionRadius - 0.06f));
             pivotHeight = Mathf.Lerp(pivotHeight, wantPivot, 1f - Mathf.Exp(-8f * dt));
             smoothPivot = Vector3.Lerp(smoothPivot, Pivot(), 1f - Mathf.Exp(-followSharpness * dt));
 
@@ -299,8 +302,8 @@ namespace ShadowProtocol
         }
 
         [Header("자세별 구도(어쌔신 크리드식)")]
-        [Tooltip("웅크리면 카메라 거리 배율(기본 4m → 약 2.5m)")]
-        public float crouchDistanceScale = 0.62f;
+        [Tooltip("웅크리면 카메라 거리 배율(기본 4m → 2.8m). 화면 속 키를 서 있을 때와 비슷하게(2026-11-30 9차)")]
+        public float crouchDistanceScale = 0.70f;
         [Tooltip("달리면 카메라 거리 배율")]
         public float runDistanceScale = 1.12f;
         public Vector3 crouchShoulderOffset = new Vector3(0.6f, 0f, 0f);
@@ -434,6 +437,21 @@ namespace ShadowProtocol
             float len = offset.magnitude;
             if (len < 0.001f) return origin;
             return origin + offset / len * CastDistance(origin, offset / len, len);
+        }
+
+        /// <summary>플레이어 발 기준 머리 위 천장 높이(m). 둘레 0.35m 안의 천장을 미리 잡아 들어가기 전부터 피벗이 내려가게 한다. 없으면 큰 값.</summary>
+        float CeilingAbovePlayer()
+        {
+            const float start = 0.5f, probe = 2.5f, r = 0.35f;
+            Vector3 o = player.transform.position + Vector3.up * start;
+            int n = Physics.SphereCastNonAlloc(o, r, Vector3.up, hits, probe, collisionMask, QueryTriggerInteraction.Ignore);
+            float best = start + probe;
+            for (int i = 0; i < n; i++)
+            {
+                if (IsIgnored(hits[i].collider) || hits[i].distance <= 0f) continue;   // 시작부터 겹친 것(옆벽)은 천장이 아니다
+                best = Mathf.Min(best, start + hits[i].distance + r);
+            }
+            return best;
         }
 
         float CastDistance(Vector3 origin, Vector3 dir, float maxDist)

@@ -30,11 +30,41 @@ namespace ShadowProtocol.EditorTools
         public const float HeavyWalkNatural = 0.87f, HeavyRunNatural = 4.07f;
         public const float CaptainWalkNatural = 0.76f, CaptainRunNatural = 3.56f;
         public const float GuardWalkNatural = HeavyWalkNatural, GuardRunNatural = HeavyRunNatural;
+        // 빠른 걷기(2026-11-30, 순찰 속도용): 순찰 Yard 1.9 / Center 1.5 m/s가 걷기 클립(0.87/0.76)의 두 배라 달리기가 22~32% 섞여 발이 미끄러졌다.
+        // Blender 절차적 보행(디딤 고정)으로 만든 클립의 디딤 속도 = 자연 속도. 중무장 128.6걸음/분·보폭 0.887m, 반장 120걸음/분·0.75m.
+        public const float HeavyFastWalkNatural = 1.90f, CaptainFastWalkNatural = 1.50f;
         /// <summary>던지기: 와인드업 앞부분을 건너뛰고(정규화 시작) 빠르게 재생.</summary>
         public const float ThrowStartNormalized = 0.38f, ThrowSpeed = 1.5f;
 
-        public static float RunNatural(string who) => who == Player ? PlayerRunNatural : who == Captain ? CaptainRunNatural : HeavyRunNatural;
-        public static float WalkNatural(string who) => who == Player ? PlayerWalkNatural : who == Captain ? CaptainWalkNatural : HeavyWalkNatural;
+        // ---- 주인공 GHOST-7 로봇(2026-12-03, VARCO 3D 리깅·애니메이션 원본, ShadowProtocolGhost7) ----
+        // 로봇이 프로젝트에 있으면 주인공 모델·달리기·웅크려 걷기는 로봇 것, 나머지(대기·걷기·웅크린 대기·던지기·파쿠르)는 기존 클립을 Humanoid로 옮겨 쓴다.
+        public static bool PlayerIsGhost7 => ShadowProtocolGhost7.Present;
+        /// <summary>게임에 쓰는 주인공 모델</summary>
+        public static string PlayerGameModelPath => PlayerIsGhost7 ? ShadowProtocolGhost7.ModelPath : ModelPath(Player);
+        public static float PlayerGameHeight => PlayerIsGhost7 ? ShadowProtocolGhost7.TargetHeight : 1.705f;
+        static readonly string[] Ghost7Clips = { "Run", "CrouchWalk", "Roll", "JumpStab", "StandStab", "Walk", "Idle", "CrouchIdle" };
+        /// <summary>게임 클립 이름 → 로봇 클립 이름(웅크린 대기 = VARCO crouch_kneel_idle, 한쪽 무릎 꿇고 경계)</summary>
+        static string Ghost7Name(string name) => name == "CrouchIdle" ? "CrouchKneelIdle" : name;
+        static AnimationClip Ghost7Clip(string name)
+        {
+            if (!PlayerIsGhost7 || System.Array.IndexOf(Ghost7Clips, name) < 0) return null;
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(ShadowProtocolGhost7.ClipPath(Ghost7Name(name))))
+                if (o is AnimationClip c && !c.name.StartsWith("__preview")) return c;
+            return null;
+        }
+        /// <summary>로봇 클립의 고유 속도(루트 모션 평균, m/s). 블렌드 임계값 = 이 값이라 발이 미끄러지지 않는다.</summary>
+        static float Ghost7Natural(string name, float fallback)
+        {
+            var c = Ghost7Clip(name);
+            float v = c != null ? new Vector2(c.averageSpeed.x, c.averageSpeed.z).magnitude : 0f;
+            return v > 0.2f ? v : fallback;
+        }
+        public static float PlayerWalkSpeedNatural => PlayerIsGhost7 ? Ghost7Natural("Walk", PlayerWalkNatural) : PlayerWalkNatural;
+        public static float PlayerRunSpeedNatural => PlayerIsGhost7 ? Ghost7Natural("Run", PlayerRunNatural) : PlayerRunNatural;
+        public static float PlayerCrouchSpeedNatural => PlayerIsGhost7 ? Ghost7Natural("CrouchWalk", PlayerCrouchWalkNatural) : PlayerCrouchWalkNatural;
+
+        public static float RunNatural(string who) => who == Player ? PlayerRunSpeedNatural : who == Captain ? CaptainRunNatural : HeavyRunNatural;
+        public static float WalkNatural(string who) => who == Player ? PlayerWalkSpeedNatural : who == Captain ? CaptainWalkNatural : HeavyWalkNatural;
         public static string ControllerPath(string who) => who == Player ? PlayerControllerPath : who == Captain ? CaptainControllerPath : GuardControllerPath;
 
         // 플레이어 웅크린 대기·걷기: Adobe Mixamo "Crouching Idle"·"Crouch Walk Forward" 원본을 Blender에서 보정
@@ -59,8 +89,10 @@ namespace ShadowProtocol.EditorTools
             new ClipDef(Player, "CrouchIdle", true), new ClipDef(Player, "CrouchWalk", true), new ClipDef(Player, "Throw", false),
             new ClipDef(Heavy, "Idle", true), new ClipDef(Heavy, "Walk", true), new ClipDef(Heavy, "Run", true),
             new ClipDef(Heavy, "LookAround", true), new ClipDef(Heavy, "HitFall", false), new ClipDef(Heavy, "Talk", true),
+            new ClipDef(Heavy, "FastWalk", true),
             new ClipDef(Captain, "Idle", true), new ClipDef(Captain, "Walk", true), new ClipDef(Captain, "Run", true),
             new ClipDef(Captain, "LookAround", true), new ClipDef(Captain, "HitFall", false), new ClipDef(Captain, "Talk", true),
+            new ClipDef(Captain, "FastWalk", true),
         };
 
         [MenuItem("ShadowProtocol/Setup Animations")]
@@ -268,6 +300,7 @@ namespace ShadowProtocol.EditorTools
 
         public static AnimationClip Clip(string who, string name)
         {
+            if (who == Player) { var g7 = Ghost7Clip(name); if (g7 != null) return g7; }
             foreach (var d in Defs)
             {
                 if (d.name != name || d.who != who) continue;
@@ -366,8 +399,8 @@ namespace ShadowProtocol.EditorTools
             var mask = UpperMask();
             if (PlayerGeneric) BuildPlayerGenericClips();
             BuildPlayer(PlayerGeneric ? PlayerUpperMask() : mask);
-            BuildGuard(mask, Heavy, GuardControllerPath, HeavyWalkNatural, HeavyRunNatural);
-            BuildGuard(mask, Captain, CaptainControllerPath, CaptainWalkNatural, CaptainRunNatural);
+            BuildGuard(mask, Heavy, GuardControllerPath, HeavyWalkNatural, HeavyFastWalkNatural, HeavyRunNatural);
+            BuildGuard(mask, Captain, CaptainControllerPath, CaptainWalkNatural, CaptainFastWalkNatural, CaptainRunNatural);
             AssetDatabase.SaveAssets();
         }
 
@@ -395,15 +428,15 @@ namespace ShadowProtocol.EditorTools
             stand.blendParameter = "Speed";
             stand.useAutomaticThresholds = false;
             stand.AddChild(Clip(Player, "Idle"), 0f);
-            stand.AddChild(Clip(Player, "Walk"), PlayerWalkNatural);
-            stand.AddChild(Clip(Player, "Run"), PlayerRunNatural);
+            stand.AddChild(Clip(Player, "Walk"), PlayerWalkSpeedNatural);
+            stand.AddChild(Clip(Player, "Run"), PlayerRunSpeedNatural);
             var crouch = root.CreateBlendTreeChild(1f);
             crouch.name = "Crouch";
             crouch.blendType = BlendTreeType.Simple1D;
             crouch.blendParameter = "Speed";
             crouch.useAutomaticThresholds = false;
             crouch.AddChild(Clip(Player, "CrouchIdle"), 0f);
-            crouch.AddChild(Clip(Player, "CrouchWalk"), PlayerCrouchWalkNatural);
+            crouch.AddChild(Clip(Player, "CrouchWalk"), PlayerCrouchSpeedNatural);
             state.speedParameterActive = true;
             state.speedParameter = "MoveScale";
             // Foot IK: 깊은 웅크림은 Humanoid 근육 범위에 걸려 다리 각도가 잘려 발이 바닥에 약 9cm 묻히고 보폭이 커졌다(플레이 측정).
@@ -413,6 +446,37 @@ namespace ShadowProtocol.EditorTools
             // 파쿠르(Mixamo "Vault Over Box"·"Running Slide" → ShadowProtocolMixamoBake로 구운 Generic 클립).
             // ParkourController가 트리거를 넣고, ParkourSpeed(재생 배율)·시작 지점(offset)을 이동 시간에 맞춘다.
             ctrl.AddParameter(new AnimatorControllerParameter { name = "ParkourSpeed", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+
+            // 암살(어쌔신 크리드식, 2026-12-03): GHOST-7 "뛰어올라 찌르기" 클립 하나로 등 뒤 암살(짧은 도약부터)·공중 암살(도약부터).
+            // PlayerTools가 트리거를 넣고 AssassinSpeed로 찌르는 순간을 이동 시간에 맞춘다.
+            // 2026-12-03 사용자 지시: 등 뒤 암살은 뛰지 않고 서서 찌른다 → "StandStab"(Blender 제작, 46프레임)이 있으면 지상은 그 클립을 처음부터.
+            var stab = Clip(Player, "JumpStab");
+            var standStab = Clip(Player, "StandStab");
+            if (stab != null)
+            {
+                ctrl.AddParameter(new AnimatorControllerParameter { name = "AssassinSpeed", type = AnimatorControllerParameterType.Float, defaultFloat = ShadowProtocolAssassinTiming.Speed });
+                if (standStab != null) ctrl.AddParameter("AssassinStand", AnimatorControllerParameterType.Bool); // PlayerTools가 있는지만 본다
+                var smA = ctrl.layers[0].stateMachine;
+                foreach (var (stName, offset) in new[] { ("AssassinGround", standStab != null ? 0f : ShadowProtocolAssassinTiming.GroundStart), ("AssassinAir", ShadowProtocolAssassinTiming.AirStart) })
+                {
+                    bool useStand = standStab != null && stName == "AssassinGround";
+                    ctrl.AddParameter(stName, AnimatorControllerParameterType.Trigger);
+                    var st = smA.AddState(stName);
+                    st.motion = useStand ? standStab : stab;
+                    st.speedParameterActive = true;
+                    st.speedParameter = "AssassinSpeed";
+                    var inT = smA.AddAnyStateTransition(st);
+                    inT.AddCondition(AnimatorConditionMode.If, 0f, stName);
+                    inT.hasExitTime = false;
+                    inT.duration = 0.05f;
+                    inT.offset = offset;
+                    inT.canTransitionToSelf = false;
+                    var outT = st.AddTransition(state);
+                    outT.hasExitTime = true;
+                    outT.exitTime = useStand ? ShadowProtocolStandStabTiming.Exit : ShadowProtocolAssassinTiming.Exit;
+                    outT.duration = 0.3f;
+                }
+            }
             foreach (var pk in new[] { "Vault", "Slide" })
             {
                 var pclip = ParkourClip(pk);
@@ -467,8 +531,9 @@ namespace ShadowProtocol.EditorTools
             EditorUtility.SetDirty(ctrl);
         }
 
-        static void BuildGuard(AvatarMask mask, string who, string path, float walk, float run)
+        static void BuildGuard(AvatarMask mask, string who, string path, float walk, float fast, float run)
         {
+            var fastClip = Clip(who, "FastWalk");
             var ctrl = NewController(path);
             ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
             ctrl.AddParameter(new AnimatorControllerParameter { name = "MoveScale", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
@@ -482,6 +547,7 @@ namespace ShadowProtocol.EditorTools
             lt.useAutomaticThresholds = false;
             lt.AddChild(Clip(who, "Idle"), 0f);
             lt.AddChild(Clip(who, "Walk"), walk);
+            if (fastClip != null) lt.AddChild(fastClip, fast);
             lt.AddChild(Clip(who, "Run"), run);
             loco.speedParameterActive = true;
             loco.speedParameter = "MoveScale";
@@ -493,6 +559,7 @@ namespace ShadowProtocol.EditorTools
             st.useAutomaticThresholds = false;
             st.AddChild(Clip(who, "LookAround"), 0f);
             st.AddChild(Clip(who, "Walk"), walk);
+            if (fastClip != null) st.AddChild(fastClip, fast);
             st.AddChild(Clip(who, "Run"), run);
             search.speedParameterActive = true;
             search.speedParameter = "MoveScale";

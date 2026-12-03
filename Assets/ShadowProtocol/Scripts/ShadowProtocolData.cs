@@ -10,7 +10,7 @@ namespace ShadowProtocol
 
         static bool loaded;
         static float sens, music, sfx, fov;
-        static bool invertY;
+        static bool invertY, blood;
 
         static void Load()
         {
@@ -21,6 +21,7 @@ namespace ShadowProtocol
             music = PlayerPrefs.GetFloat("sp.music", 0.6f);
             sfx = PlayerPrefs.GetFloat("sp.sfx", 0.85f);
             fov = PlayerPrefs.GetFloat("sp.fov", 60f);
+            blood = PlayerPrefs.GetInt("sp.blood", 1) == 1;
         }
 
         public static float MouseSensitivity { get { Load(); return sens; } set { Load(); sens = value; PlayerPrefs.SetFloat("sp.sens", value); Changed?.Invoke(); } }
@@ -28,6 +29,8 @@ namespace ShadowProtocol
         public static float MusicVolume { get { Load(); return music; } set { Load(); music = value; PlayerPrefs.SetFloat("sp.music", value); Changed?.Invoke(); } }
         public static float SfxVolume { get { Load(); return sfx; } set { Load(); sfx = value; PlayerPrefs.SetFloat("sp.sfx", value); Changed?.Invoke(); } }
         public static float Fov { get { Load(); return fov; } set { Load(); fov = value; PlayerPrefs.SetFloat("sp.fov", value); Changed?.Invoke(); } }
+        /// <summary>피 표현(15세이용가 수준: 암살 순간 작은 피 튀김, 곧 사라짐). 끄면 피 없이 기절 연출만.</summary>
+        public static bool Blood { get { Load(); return blood; } set { Load(); blood = value; PlayerPrefs.SetInt("sp.blood", value ? 1 : 0); Changed?.Invoke(); } }
     }
 
     /// <summary>한 번 실행하는 동안 유지되는 상태(씬을 다시 불러와도 남는다).</summary>

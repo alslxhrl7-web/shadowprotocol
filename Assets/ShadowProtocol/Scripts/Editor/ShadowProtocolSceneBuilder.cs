@@ -26,6 +26,23 @@ namespace ShadowProtocol.EditorTools
         public const string GuardModelPath = "Assets/ShadowProtocol/Models/CharactersFinal/heavyguard_v2_final.fbx";
         public const string CaptainModelPath = "Assets/ShadowProtocol/Models/CharactersFinal/supervisor_v2_final.fbx";
 
+        /// <summary>암살 피 튀김 재질(BloodFx가 Resources에서 불러온다): 어둡고 채도 낮은 검붉은색, 젖은 광택.</summary>
+        public static void EnsureBloodMaterial()
+        {
+            const string dir = "Assets/ShadowProtocol/Resources";
+            const string path = dir + "/SP_BloodDrop.mat";
+            EnsureFolder(dir);
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) { mat = new Material(Shader.Find("HDRP/Lit")); AssetDatabase.CreateAsset(mat, path); }
+            var c = new Color(0.36f, 0.03f, 0.03f);
+            mat.SetColor("_BaseColor", c);
+            mat.SetFloat("_Metallic", 0f);
+            mat.SetFloat("_Smoothness", 0.8f);
+            mat.enableInstancing = true;
+            EditorUtility.SetDirty(mat);
+            AssetDatabase.SaveAssets();
+        }
+
         [MenuItem("ShadowProtocol/Build Demo Scene")]
         public static void Build()
         {
@@ -44,6 +61,7 @@ namespace ShadowProtocol.EditorTools
             ShadowProtocolAudioBuilder.EnsureAudio();
             if (ShadowProtocolAnimBuilder.SourcesPresent()) { ShadowProtocolAnimBuilder.ConfigureImporters(); ShadowProtocolAnimBuilder.BuildControllers(); }
             EnsureMeshLods();
+            EnsureBloodMaterial();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -169,7 +187,8 @@ namespace ShadowProtocol.EditorTools
             Primitive(PrimitiveType.Capsule, pVisual, "Body", new Vector3(0f, 0.9f, 0f), new Vector3(0.7f, 0.9f, 0.7f), mPlayer);
             Primitive(PrimitiveType.Cube, pVisual, "Visor", new Vector3(0f, 1.5f, 0.3f), new Vector3(0.45f, 0.14f, 0.2f), mPlayerVisor);
             pc.visual = pVisual;
-            AttachModel(playerGO.transform, PlayerModelPath, pVisual.GetComponentsInChildren<Renderer>(), 1.705f, pc);
+            // 주인공: GHOST-7 로봇이 프로젝트에 있으면 로봇(2026-12-03), 없으면 여성 요원
+            AttachModel(playerGO.transform, ShadowProtocolAnimBuilder.PlayerGameModelPath, pVisual.GetComponentsInChildren<Renderer>(), ShadowProtocolAnimBuilder.PlayerGameHeight, pc);
 
             var ringGO = new GameObject("NoiseRing");
             ringGO.transform.SetParent(playerGO.transform, false);

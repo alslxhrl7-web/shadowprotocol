@@ -28,7 +28,7 @@ namespace ShadowProtocol
         public PlayerTools tools;
         [Tooltip("NavMesh 데이터가 비어 있으면 시작 시 다시 굽는다")]
         public NavMeshSurface[] surfaces;
-        [Tooltip("데이터 코어 확보 후 탈출 지점까지 돌아가야 성공")]
+        [Tooltip("보물 회수 후 탈출 지점까지 돌아가야 성공")]
         public bool requireExtraction = true;
         [Tooltip("이 시간 안에 끝내면 시간 감점 없음(초)")]
         public float parTime = 210f;
@@ -53,7 +53,7 @@ namespace ShadowProtocol
             {
                 if (result == Result.Won) return "임무 완료";
                 if (Phase == MissionPhase.Extract) return "탈출: 야드 남서쪽 시작 지점(녹색 표시)으로 복귀";
-                return "목표: 북동쪽 서버실의 데이터 코어 확보";
+                return "목표: 북동쪽 서버실 금고에 숨겨진 보물 회수";
             }
         }
 
@@ -231,8 +231,8 @@ namespace ShadowProtocol
             if (requireExtraction)
             {
                 Phase = MissionPhase.Extract;
-                ShowBanner("데이터 확보!  야드 남서쪽 시작 지점(녹색 표시)으로 탈출하라", 5f);
-                Debug.Log($"[ShadowProtocol] 데이터 확보 → 탈출 단계 ({Elapsed:0.0}s)");
+                ShowBanner("보물 회수!  야드 남서쪽 시작 지점(녹색 표시)으로 탈출하라", 5f);
+                Debug.Log($"[ShadowProtocol] 보물 회수 → 탈출 단계 ({Elapsed:0.0}s)");
                 return;
             }
             Win();

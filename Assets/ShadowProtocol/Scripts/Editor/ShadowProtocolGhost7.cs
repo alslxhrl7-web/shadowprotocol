@@ -1,0 +1,263 @@
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering.HighDefinition;
+
+namespace ShadowProtocol.EditorTools
+{
+    /// <summary>
+    /// 주인공 교체(2026-12-03 사용자 지시): VARCO 3D "공성계: 빈 성의 무대" 플로우의 GHOST-7 잠입 로봇
+    /// (Generate3D 12k 사각면·T자세·4K PBR → Rig humanoid → Animate run / crouch_forward_walk / forward_roll / jump_stab_land).
+    /// 원본: ArtSource/Characters/ghost7/01_varco_source/*.fbx (VARCO에서 FBX로 내려받음, git 제외).
+    /// 2026-12-03 오후: Blender 다듬기 완료본으로 교체(05_final_export: 키 1.80m, LOD0/1/2, 2K 텍스처, 클립 4개) +
+    /// 등 뒤 암살용 "StandStab"(서서 찌르기, VARCO 목록에 없어 Blender에서 키프레임 제작 — 02_blender_work/anim_stand_stab).
+    ///
+    /// 메뉴 ShadowProtocol/Import Ghost7 (VARCO): 모델·클립을 프로젝트로 복사해 Humanoid로 설정하고 HDRP 재질(ORM → 마스크 맵)을 만든다.
+    /// 로봇에 없는 동작(대기·걷기·웅크린 대기·던지기·뛰어넘기·슬라이딩)은 기존 클립을 Humanoid로 옮겨 쓴다(ShadowProtocolAnimBuilder).
+    /// </summary>
+    public static class ShadowProtocolGhost7
+    {
+        public const string SrcDir = "ArtSource/Characters/ghost7/05_final_export/";
+        public const string ModelDir = "Assets/ShadowProtocol/Models/Ghost7/";
+        public const string AnimDir = "Assets/ShadowProtocol/Animations/Ghost7/";
+        public const string ModelPath = ModelDir + "ghost7.fbx";
+        public const string MaterialPath = ModelDir + "ghost7_mat.mat";
+        /// <summary>게임 키(m). VARCO 메시는 높이 약 1m로 정규화돼 있어 AttachModel이 이 키로 늘린다.</summary>
+        public const float TargetHeight = 1.80f;
+
+        /// <summary>(원본 파일, 게임 클립 이름, 반복)</summary>
+        public static readonly (string src, string name, bool loop)[] Clips =
+        {
+            ("ghost7@Run.fbx", "Run", true),
+            ("ghost7@CrouchWalk.fbx", "CrouchWalk", true),
+            ("ghost7@Roll.fbx", "Roll", false),
+            ("ghost7@JumpStab.fbx", "JumpStab", false),
+            ("ghost7@StandStab.fbx", "StandStab", false),
+            // 2026-12-03: 서 있을 때도 로봇 자기 동작으로(여성 요원 클립을 옮겨 쓰면 팔이 벌어지고, 느린 걷기 + 로봇 달리기가 섞여 다리가 꼬였다)
+            ("ghost7@Walk.fbx", "Walk", true),
+            ("ghost7@Idle1.fbx", "Idle", true),
+            ("ghost7@Idle2.fbx", "Idle2", true),
+            ("ghost7@CrouchKneelIdle.fbx", "CrouchKneelIdle", true),
+        };
+
+        public static string ClipPath(string name) => AnimDir + "ghost7@" + name + ".fbx";
+        public static bool Present => AssetImporter.GetAtPath(ModelPath) != null;
+
+        static string ProjectRoot => Directory.GetParent(Application.dataPath).FullName;
+
+        [MenuItem("ShadowProtocol/Import Ghost7 (VARCO)")]
+        public static void ImportMenu() => Debug.Log(Import());
+
+        public static string Import()
+        {
+            var sb = new StringBuilder();
+            EnsureFolder(ModelDir.TrimEnd('/'));
+            EnsureFolder(AnimDir.TrimEnd('/'));
+            if (!CopyIn(SrcDir + "ghost7_final.fbx", ModelPath)) return "[Ghost7] 원본 모델 없음: " + SrcDir + "ghost7_final.fbx";
+            foreach (var c in Clips) CopyIn(SrcDir + c.src, ClipPath(c.name));
+            AssetDatabase.Refresh();
+
+            // ---- 모델: Humanoid(아바타는 이 모델), 텍스처 꺼내기 → HDRP 재질
+            var imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);
+            ResetHuman(imp); // 원본 파일이 바뀌면(.meta에 남은 예전 뼈대 정보) 아바타가 깨진다 → 비우고 자동 매핑
+            imp.animationType = ModelImporterAnimationType.Human;
+            imp.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            imp.importAnimation = false;
+            imp.importCameras = false; imp.importLights = false; imp.importBlendShapes = false;
+            imp.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+            imp.SaveAndReimport();
+            // 텍스처: Blender 최종본은 FBX 밖 textures 폴더(2K). 예전 VARCO 추출본(base_color·normal·orm.png)은 지운다.
+            string texDir = ModelDir + "Textures";
+            EnsureFolder(texDir);
+            foreach (var old in new[] { "base_color.png", "normal.png", "orm.png" }) AssetDatabase.DeleteAsset(texDir + "/" + old);
+            foreach (var t in new[] { "ghost7_base_color.png", "ghost7_normal.png", "ghost7_orm.png" }) CopyIn(SrcDir + "textures/" + t, texDir + "/" + t);
+            AssetDatabase.Refresh();
+            var mat = BuildMaterial(texDir, sb);
+            imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);
+            foreach (var m in AssetDatabase.LoadAllAssetRepresentationsAtPath(ModelPath).OfType<Material>())
+                imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m.name), mat);
+            imp.SaveAndReimport();
+            var avatar = AssetDatabase.LoadAllAssetsAtPath(ModelPath).OfType<Avatar>().FirstOrDefault();
+            sb.AppendLine($"[Ghost7] 모델 {ModelPath}: 아바타 {(avatar != null ? avatar.name + " human=" + avatar.isHuman + " valid=" + avatar.isValid : "없음")}");
+
+            // ---- 클립: Humanoid, 뼈 대응·기준 자세는 모델과 같게, 수평 이동은 루트 모션(재생 때 버림) → 제자리
+            imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);
+            foreach (var c in Clips)
+            {
+                var ci = AssetImporter.GetAtPath(ClipPath(c.name)) as ModelImporter;
+                if (ci == null) { sb.AppendLine("[Ghost7] 클립 없음 " + c.name); continue; }
+                ResetHuman(ci);
+                ci.animationType = ModelImporterAnimationType.Human;
+                ci.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                ci.materialImportMode = ModelImporterMaterialImportMode.None;
+                ci.importCameras = false; ci.importLights = false; ci.importBlendShapes = false;
+                ci.SaveAndReimport(); // 이 파일의 뼈대(skeleton)를 새로 만든 뒤 모델 매핑을 얹는다
+                ci = (ModelImporter)AssetImporter.GetAtPath(ClipPath(c.name));
+                var hd = ci.humanDescription;
+                hd.human = imp.humanDescription.human;
+                hd.skeleton = imp.humanDescription.skeleton != null && hd.skeleton != null ? MatchSkeleton(imp.humanDescription.skeleton, hd.skeleton) ?? hd.skeleton : hd.skeleton;
+                ci.humanDescription = hd;
+                ci.SaveAndReimport();
+                ci = (ModelImporter)AssetImporter.GetAtPath(ClipPath(c.name));
+                var defs = ci.defaultClipAnimations;
+                if (defs == null || defs.Length == 0) { sb.AppendLine("[Ghost7] 클립 데이터 없음 " + c.name); continue; }
+                var d = defs[0];
+                d.name = c.name;
+                d.loopTime = c.loop;
+                d.loopPose = c.loop;
+                d.lockRootRotation = true;          // 회전은 포즈에(몸 방향 기준)
+                d.keepOriginalOrientation = false;
+                d.lockRootHeightY = true;           // 높이는 포즈에(발 기준)
+                d.keepOriginalPositionY = false;
+                d.heightFromFeet = true;
+                d.lockRootPositionXZ = false;       // 앞으로 가는 이동은 루트 모션 → applyRootMotion 꺼서 버림(제자리)
+                if (c.name == "StandStab")
+                {
+                    // 서서 찌르기: 한 걸음 들어가는 골반 이동·몸 비틂이 그대로 보여야 손이 경비에 닿는다 → 원래 위치·방향으로 포즈에 굽는다
+                    d.lockRootPositionXZ = true; d.keepOriginalPositionXZ = true;
+                    d.keepOriginalOrientation = true; d.keepOriginalPositionY = true; d.heightFromFeet = false;
+                }
+                var trim = Trim(c.name);
+                if (trim.first >= 0) { d.firstFrame = trim.first; d.lastFrame = trim.last; }
+                d.rotationOffset = RotOffset(c.name);
+                ci.clipAnimations = new[] { d };
+                ci.SaveAndReimport();
+                var clip = AssetDatabase.LoadAllAssetsAtPath(ClipPath(c.name)).OfType<AnimationClip>().FirstOrDefault(x => !x.name.StartsWith("__preview"));
+                sb.AppendLine($"[Ghost7] 클립 {c.name}: {(clip != null ? clip.length.ToString("0.00") + "s human=" + clip.humanMotion + " avgSpeed=" + clip.averageSpeed.magnitude.ToString("0.00") + "m/s" : "없음")} 구간 {d.firstFrame}~{d.lastFrame}");
+            }
+            AssetDatabase.SaveAssets();
+            return sb.ToString();
+        }
+
+        /// <summary>반복 구간(프레임). 원본 전체를 쓰면 출발·정지 동작이 섞인다 — Analyze로 잰 값을 여기에 둔다(-1 = 전체).</summary>
+        public static (float first, float last) Trim(string name)
+        {
+            // 2026-12-03 측정(AnimationMode 샘플, 뼈 회전 평균 차 + 골반 높이 차가 가장 작은 쌍):
+            // Run 50프레임 = 두 걸음 주기 20프레임 → 16~35(0.63s, 차 4.7°, 골반 0.57/0.58)
+            // CrouchWalk 191프레임: 0~20 깊이 웅크린 출발, 40~100 숙인 잠입 걸음(골반 0.43~0.50 = 서 있을 때의 70~80%), 150~ 거의 서서 걸음
+            //   → 52~93(1.37s, 차 6.3°, 골반 0.47/0.51 — Loop Pose로 이음)
+            switch (name)
+            {
+                case "Run": return (16f, 35f);
+                case "CrouchWalk": return (52f, 93f);
+                // Blender 최종본은 첫 키가 2프레임(FBX 시간은 원본과 같음) → 원본처럼 0부터 잡아 ShadowProtocolAssassinTiming 프레임 번호를 그대로 쓴다
+                case "JumpStab": return (0f, 152f);
+                case "Roll": return (0f, 62f);
+                default: return (-1f, -1f);
+            }
+        }
+
+        /// <summary>
+        /// 몸 방향 보정(도). 0: "몸 방향 기준"으로 구우면 재생 때 몸이 정면(+Z)을 본다(Run 루트 이동 (−0.09, 5.87) = +Z).
+        /// 주의: 편집 모드 AnimationMode 샘플은 이 설정을 반영하지 않아 Run 원본이 옆(+X)으로 달리는 것처럼 보인다 — 판정은 플레이 모드로.
+        /// </summary>
+        public static float RotOffset(string name) => 0f;
+
+        static void ResetHuman(ModelImporter mi)
+        {
+            var hd = mi.humanDescription;
+            hd.human = new HumanBone[0];
+            hd.skeleton = new SkeletonBone[0];
+            mi.humanDescription = hd;
+            mi.autoGenerateAvatarMappingIfUnspecified = true;
+        }
+
+        static bool CopyIn(string src, string dst)
+        {
+            string s = Path.Combine(ProjectRoot, src), d = Path.Combine(ProjectRoot, dst);
+            if (!File.Exists(s)) return false;
+            if (!File.Exists(d) || File.GetLastWriteTimeUtc(d) < File.GetLastWriteTimeUtc(s)) File.Copy(s, d, true);
+            return true;
+        }
+
+        /// <summary>HDRP/Lit: 기본색, 노멀, 마스크(R 금속 ← ORM.B, G AO ← ORM.R, B 1, A 매끈함 ← 1−ORM.G)</summary>
+        static Material BuildMaterial(string texDir, StringBuilder sb)
+        {
+            Texture2D baseTex = null, normal = null, orm = null;
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { texDir }))
+            {
+                string p = AssetDatabase.GUIDToAssetPath(guid);
+                string n = Path.GetFileNameWithoutExtension(p).ToLowerInvariant();
+                var t = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
+                if (n.Contains("hdrpmask")) continue;
+                if (n.Contains("base") || n.Contains("color") || n.Contains("albedo")) baseTex = t;
+                else if (n.Contains("normal")) { normal = t; SetNormalMap(p); }
+                else if (n.Contains("orm")) { orm = t; SetLinear(p); }
+            }
+            normal = normal != null ? AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GetAssetPath(normal)) : null;
+            Texture2D mask = orm != null ? PackOrm(orm, texDir + "/ghost7_HDRPMask.png") : null;
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
+            if (mat == null) { mat = new Material(Shader.Find("HDRP/Lit")); AssetDatabase.CreateAsset(mat, MaterialPath); }
+            mat.shader = Shader.Find("HDRP/Lit");
+            mat.SetColor("_BaseColor", Color.white);
+            mat.SetTexture("_BaseColorMap", baseTex);
+            mat.SetTexture("_NormalMap", normal);
+            mat.SetFloat("_NormalScale", 1f);
+            mat.SetTexture("_MaskMap", mask);
+            mat.SetFloat("_MetallicRemapMin", 0f); mat.SetFloat("_MetallicRemapMax", 1f);
+            mat.SetFloat("_SmoothnessRemapMin", 0f); mat.SetFloat("_SmoothnessRemapMax", 1f);
+            mat.SetFloat("_AORemapMin", 0f); mat.SetFloat("_AORemapMax", 1f);
+            HDMaterial.ValidateMaterial(mat);
+            EditorUtility.SetDirty(mat);
+            sb.AppendLine($"[Ghost7] 재질 {MaterialPath}: 기본색 {(baseTex ? baseTex.name : "없음")}, 노멀 {(normal ? normal.name : "없음")}, 마스크 {(mask ? mask.name : "없음")}");
+            return mat;
+        }
+
+        static void SetNormalMap(string p)
+        {
+            if (AssetImporter.GetAtPath(p) is TextureImporter ti && ti.textureType != TextureImporterType.NormalMap) { ti.textureType = TextureImporterType.NormalMap; ti.SaveAndReimport(); }
+        }
+
+        static void SetLinear(string p)
+        {
+            if (AssetImporter.GetAtPath(p) is TextureImporter ti && ti.sRGBTexture) { ti.sRGBTexture = false; ti.SaveAndReimport(); }
+        }
+
+        static Texture2D PackOrm(Texture2D orm, string outPath)
+        {
+            int w = orm.width, h = orm.height;
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            Graphics.Blit(orm, rt);
+            var prev = RenderTexture.active; RenderTexture.active = rt;
+            var tmp = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            tmp.ReadPixels(new Rect(0, 0, w, h), 0, 0); tmp.Apply();
+            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+            var px = tmp.GetPixels();
+            for (int i = 0; i < px.Length; i++) { var o = px[i]; px[i] = new Color(o.b, o.r, 1f, 1f - o.g); }
+            tmp.SetPixels(px); tmp.Apply();
+            File.WriteAllBytes(Path.Combine(ProjectRoot, outPath), tmp.EncodeToPNG());
+            Object.DestroyImmediate(tmp);
+            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceUpdate);
+            if (AssetImporter.GetAtPath(outPath) is TextureImporter ti) { ti.sRGBTexture = false; ti.alphaSource = TextureImporterAlphaSource.FromInput; ti.maxTextureSize = 4096; ti.SaveAndReimport(); }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(outPath);
+        }
+
+        /// <summary>클립의 기준 자세를 모델 기준 자세로(ShadowProtocolAnimBuilder.MatchSkeleton과 같은 방식). 같으면 null.</summary>
+        static SkeletonBone[] MatchSkeleton(SkeletonBone[] model, SkeletonBone[] clip)
+        {
+            if (model.Length == 0 || clip.Length == 0) return null;
+            var byName = model.ToDictionary(s => s.name, s => s);
+            string armature = model[0].name.Replace("(Clone)", "");
+            var res = (SkeletonBone[])clip.Clone();
+            bool changed = false;
+            for (int i = 0; i < res.Length; i++)
+            {
+                string key = i == 0 ? armature : res[i].name;
+                if (!byName.TryGetValue(key, out var src)) continue;
+                if (Quaternion.Angle(res[i].rotation, src.rotation) > 0.01f || (res[i].position - src.position).sqrMagnitude > 1e-8f || res[i].scale != src.scale)
+                { res[i].rotation = src.rotation; res[i].position = src.position; res[i].scale = src.scale; changed = true; }
+            }
+            return changed ? res : null;
+        }
+
+        static void EnsureFolder(string path)
+        {
+            if (AssetDatabase.IsValidFolder(path)) return;
+            int slash = path.LastIndexOf('/');
+            EnsureFolder(path.Substring(0, slash));
+            AssetDatabase.CreateFolder(path.Substring(0, slash), path.Substring(slash + 1));
+        }
+    }
+}

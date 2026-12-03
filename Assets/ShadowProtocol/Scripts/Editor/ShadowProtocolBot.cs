@@ -547,7 +547,7 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
-        public static Step Drag(bool start) => Do(start ? "drag start" : "drag drop", () => tools.ToggleDrag());
+        public static Step Drag(bool start) => new Step { name = start ? "drag start" : "drag drop", tick = () => { if (tools.InTakedown) return false; tools.ToggleDrag(); return true; } };
 
         public static Step Restart(bool fromCheckpoint)
         {

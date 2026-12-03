@@ -130,7 +130,8 @@ namespace ShadowProtocol
 
             // 안내 문구(우선순위: 내려놓기 > 제압 > 끌기)
             if (Dragging != null) Prompt = "[F] 내려놓기";
-            else if (TakedownTarget != null) Prompt = "[E] 등 뒤에서 제압";
+            else if (TakedownTarget != null) Prompt = "[E] 암살";
+            else if (AirTarget != null) Prompt = "[E] 공중 암살";
             else if (DragCandidate != null) Prompt = "[F] 기절한 경비 끌기";
             else
             {
@@ -300,11 +301,94 @@ namespace ShadowProtocol
 
         // ---------------- 제압 ----------------
 
+        [Header("공중 암살(어쌔신 크리드식)")]
+        [Tooltip("경비보다 이만큼(m) 이상 높은 곳에 있어야 한다")]
+        public float airMinDrop = 1.2f;
+        public float airMaxDrop = 7f;
+        [Tooltip("경비까지 수평 거리(m)")]
+        public float airMaxHorizontal = 4.5f;
+        /// <summary>높은 곳에서 덮칠 수 있는 경비(캣워크·상자 위 → 아래)</summary>
+        public GuardAI AirTarget { get; private set; }
+
+        static readonly int HAssassinGround = Animator.StringToHash("AssassinGround");
+        static readonly int HAssassinAir = Animator.StringToHash("AssassinAir");
+        static readonly int HAssassinSpeed = Animator.StringToHash("AssassinSpeed");
+        static readonly int HAssassinStand = Animator.StringToHash("AssassinStand");
+        Animator assassinAnim;
+        bool assassinChecked, hasAssassinClip, hasStandStab;
+
+        bool HasAssassinClip()
+        {
+            if (assassinChecked) return hasAssassinClip;
+            assassinChecked = true;
+            assassinAnim = anim != null ? anim.Animator : GetComponentInChildren<Animator>();
+            if (assassinAnim != null && assassinAnim.runtimeAnimatorController != null)
+                foreach (var p in assassinAnim.parameters)
+                {
+                    if (p.nameHash == HAssassinGround) hasAssassinClip = true;
+                    else if (p.nameHash == HAssassinStand) hasStandStab = true; // 지상은 서서 찌르기 클립
+                }
+            return hasAssassinClip;
+        }
+
+        static bool IsCharacter(Collider c) => c.GetComponentInParent<GuardAI>() != null || c.GetComponentInParent<PlayerController>() != null;
+
+        /// <summary>공중 암살 궤적에서 처음에 솟구치는 높이(m): 난간(1m)을 넘는다</summary>
+        const float AirHop = 1.3f;
+
+        /// <summary>공중 암살 궤적(k 0→1): 수평은 일정하게, 높이는 솟구쳤다가 떨어질수록 빠르게(k³)</summary>
+        static Vector3 AirArc(Vector3 start, Vector3 dest, float k)
+        {
+            Vector3 p = Vector3.Lerp(start, dest, k);
+            p.y = Mathf.Lerp(start.y, dest.y, k * k * k) + AirHop * 4f * k * (1f - k);
+            return p;
+        }
+
+        bool SegmentClear(Vector3 a, Vector3 b)
+        {
+            Vector3 d = b - a;
+            float len = d.magnitude;
+            if (len < 0.01f) return true;
+            foreach (var h in Physics.SphereCastAll(a, 0.2f, d / len, len, ~0, QueryTriggerInteraction.Ignore))
+                if (!IsCharacter(h.collider)) return false;
+            return true;
+        }
+
+        /// <summary>높은 곳 → 아래 경비로 뛰어내릴 궤적(몸통 높이)이 비어 있는가: 난간은 솟구쳐 넘고, 캣워크 바닥·벽·천장에 막히면 안 된다</summary>
+        bool AirPathClear(Vector3 from, Vector3 to)
+        {
+            Vector3 body = Vector3.up * 1.0f;
+            Vector3 prev = from + body;
+            for (int i = 1; i <= 4; i++)
+            {
+                Vector3 p = AirArc(from, to, i / 4f) + body;
+                if (!SegmentClear(prev, p)) return false;
+                prev = p;
+            }
+            return true;
+        }
+
         void UpdateTakedownTarget()
         {
             TakedownTarget = null;
             DragCandidate = null;
+            AirTarget = null;
             if (Dragging != null) return;
+            // 공중 암살 대상: 아래쪽 경비 중 가장 가까운 것
+            float bestAir = float.MaxValue;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut) continue;
+                Vector3 d = g.transform.position - transform.position;
+                float drop = -d.y;
+                if (drop < airMinDrop || drop > airMaxDrop) continue;
+                d.y = 0f;
+                float m = d.magnitude;
+                if (m > airMaxHorizontal || m >= bestAir) continue;
+                if (!AirPathClear(transform.position, g.transform.position)) continue;
+                bestAir = m;
+                AirTarget = g;
+            }
             float best = float.MaxValue, bestBody = float.MaxValue;
             foreach (var g in GuardAI.All)
             {
@@ -327,17 +411,24 @@ namespace ShadowProtocol
 
         public bool TryTakedown()
         {
-            if (Dragging != null) return false;
+            if (Dragging != null || InTakedown) return false;
             UpdateTakedownTarget();
             var g = TakedownTarget;
+            bool air = false;
+            if (g == null && AirTarget != null) { g = AirTarget; air = true; }
             if (g == null) return false;
             Vector3 f = g.transform.position - transform.position;
             f.y = 0f;
             if (f.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(f.normalized, Vector3.up);
-            // 판정(기절)은 바로, 쓰러지는 모습은 돌진 후 내려치는 순간에 맞춘다
-            g.FallDelay = TakedownDashTime + 0.06f;
-            g.KnockOut();
-            StartCoroutine(TakedownRoutine(g));
+            // 판정(기절)은 바로, 쓰러지는 모습은 찌르는 순간에 맞춘다
+            if (air) { float dur = AirDuration(-(g.transform.position.y - transform.position.y)); g.FallDelay = dur; g.KnockOut(); StartCoroutine(AirAssassinRoutine(g, dur)); }
+            else if (HasAssassinClip())
+            {
+                g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f // 찔린 뒤 잠깐 붙잡혀 있다가 쓰러짐
+                    : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
+                g.KnockOut(); StartCoroutine(GroundAssassinRoutine(g));
+            }
+            else { g.FallDelay = TakedownDashTime + 0.06f; g.KnockOut(); StartCoroutine(TakedownRoutine(g)); }
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
             if (GameManager.Instance != null) GameManager.Instance.RegisterKnockout();
             Debug.Log($"[ShadowProtocol] 제압: {g.name} ({g.transform.position.x:0.0}, {g.transform.position.z:0.0})");
@@ -397,6 +488,101 @@ namespace ShadowProtocol
             }
             player.ResetMotion();
             if (GameManager.GameplayActive) player.InputEnabled = prevInput; // 그사이 게임이 끝났으면 잠금 유지
+            InTakedown = false;
+        }
+
+        /// <summary>공중 암살 체공 시간(초): 낙차가 클수록 길게(0.6~1.1s)</summary>
+        static float AirDuration(float drop) => Mathf.Clamp(0.42f + 0.1f * drop, 0.6f, 1.1f);
+
+        /// <summary>
+        /// 등 뒤 암살(클립): 로봇의 "뛰어올라 찌르기"를 짧은 도약(58프레임)부터 재생하며 경비 등 뒤로 뛰어들어,
+        /// 75프레임에 경비를 바닥으로 누르며 찌른다. 쓰러지는 모습도 그 순간에 시작.
+        /// </summary>
+        System.Collections.IEnumerator GroundAssassinRoutine(GuardAI g)
+        {
+            if (hasStandStab)
+            {
+                // 서서 찌르기(2026-12-03): 처음부터 재생, 한 걸음 들어가며(클립 0~8) 경비 중심 0.67m 뒤로 붙고 13프레임에 찌른다
+                Vector3 at = g.transform.position - g.transform.forward * ShadowProtocolStandStabTiming.GuardDistance;
+                return AssassinRoutine(g, HAssassinGround, ShadowProtocolStandStabTiming.Speed, ShadowProtocolStandStabTiming.ToImpact, ShadowProtocolStandStabTiming.ToExit, at, 0f);
+            }
+            float s = ShadowProtocolAssassinTiming.Speed;
+            float impact = ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, s);
+            float exit = ShadowProtocolAssassinTiming.ToExit(ShadowProtocolAssassinTiming.GroundStartFrame, s);
+            Vector3 dest = g.transform.position - g.transform.forward * 0.55f;
+            return AssassinRoutine(g, HAssassinGround, s, impact, exit, dest, 0f);
+        }
+
+        /// <summary>
+        /// 공중 암살(클립): 도약(48프레임)부터 재생하며 높은 곳에서 포물선으로 뛰어내려 경비를 덮치고 찌른다.
+        /// 체공 시간이 낙차에 따라 달라지므로 찌르는 프레임(75)이 착지 순간에 오도록 재생 배율을 맞춘다.
+        /// </summary>
+        System.Collections.IEnumerator AirAssassinRoutine(GuardAI g, float dur)
+        {
+            float clipToImpact = (ShadowProtocolAssassinTiming.ImpactFrame - ShadowProtocolAssassinTiming.AirStartFrame) / ShadowProtocolAssassinTiming.Fps;
+            float s = clipToImpact / dur;
+            float exit = ShadowProtocolAssassinTiming.ToExit(ShadowProtocolAssassinTiming.AirStartFrame, s);
+            Vector3 toG = g.transform.position - transform.position; toG.y = 0f;
+            Vector3 dest = g.transform.position - (toG.sqrMagnitude > 0.01f ? toG.normalized : transform.forward) * 0.35f;
+            dest.y = g.transform.position.y;
+            if (!HasAssassinClip())
+                return AssassinRoutine(g, 0, 1f, dur, dur + 0.5f, dest, 0.6f);
+            return AssassinRoutine(g, HAssassinAir, s, dur, exit, dest, 0.6f);
+        }
+
+        /// <summary>암살 공통: 슬로모션·클로즈업, 클립 재생, 목표 지점으로 이동(hop = 포물선 높이), 찌르는 순간 타격, 클립이 끝나면 조작 복귀.</summary>
+        System.Collections.IEnumerator AssassinRoutine(GuardAI g, int trigger, float speed, float impact, float exit, Vector3 dest, float hop)
+        {
+            InTakedown = true;
+            bool prevInput = player.InputEnabled;
+            player.InputEnabled = false;
+            player.MotionLocked = true;
+            if (pose != null) pose.overlaySuppressed = trigger != 0; // 클립이 자세를 맡는다(없으면 절차적 팔)
+            ActionDirector.Instance.Takedown(player, g, trigger != 0);
+            if (trigger != 0 && assassinAnim != null)
+            {
+                assassinAnim.SetFloat(HAssassinSpeed, speed);
+                assassinAnim.SetTrigger(trigger);
+            }
+            else if (pose != null) { pose.assassinReach = impact; pose.PlayAssassinate(g); }
+
+            var cc = player.GetComponent<CharacterController>();
+            bool ccWas = cc != null && cc.enabled;
+            if (cc != null) cc.enabled = false; // 난간·상자를 넘어 내려간다
+            Vector3 start = transform.position;
+            float t = 0f;
+            while (t < impact && g != null)
+            {
+                t += Time.deltaTime;
+                float k = Mathf.Clamp01(t / impact);
+                transform.position = hop > 0f ? AirArc(start, dest, k) : Vector3.Lerp(start, dest, Mathf.SmoothStep(0f, 1f, k));
+                Vector3 look = g.transform.position - transform.position; look.y = 0f;
+                if (look.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+                yield return null;
+            }
+            transform.position = dest;
+            if (cc != null) cc.enabled = ccWas;
+
+            var am = AudioManager.Instance;
+            if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
+            ActionDirector.Instance.Impact(hop > 0f ? 1.3f : 1f);
+            if (g != null)
+            {
+                // 칼끝(로봇 오른손: 75프레임에 상대를 바닥에 누르고 찌르는 자리) 조금 위에서 작은 피 튀김(설정에서 끌 수 있음).
+                // 카메라 쪽 위로 튀게 해 로봇 몸에 가리지 않게 한다.
+                Transform hand = assassinAnim != null && assassinAnim.isHuman ? assassinAnim.GetBoneTransform(HumanBodyBones.RightHand) : null;
+                Vector3 at = (hand != null ? hand.position : g.transform.position + Vector3.up * 1.0f) + Vector3.up * (hop > 0f ? 0.25f : 0.03f); // 공중: 바닥에 누른 자리 조금 위, 지상: 등 가슴 높이 칼끝
+                Vector3 toCam = Camera.main != null ? Camera.main.transform.position - at : -transform.forward;
+                toCam.y = 0f;
+                BloodFx.Spray(at, toCam.normalized * 0.6f + Vector3.up);
+            }
+
+            float rest = Mathf.Max(0.2f, exit - impact);
+            yield return new WaitForSeconds(rest);
+            if (pose != null) pose.overlaySuppressed = false;
+            player.MotionLocked = false;
+            player.ResetMotion();
+            if (GameManager.GameplayActive) player.InputEnabled = prevInput;
             InTakedown = false;
         }
 

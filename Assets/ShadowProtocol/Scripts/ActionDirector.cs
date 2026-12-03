@@ -126,7 +126,7 @@ namespace ShadowProtocol
         }
 
         /// <summary>등 뒤 제압 연출: 슬로모션·측면 클로즈업·색감. 실제 처리(기절)는 PlayerTools가 한다.</summary>
-        public void Takedown(PlayerController p, GuardAI g)
+        public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false)
         {
             SlowMo(takedownSlowScale, takedownSlowSeconds);
             takedownHold = takedownSlowSeconds + 0.25f;
@@ -144,6 +144,7 @@ namespace ShadowProtocol
                 mid + side * 2.0f - toG * 0.6f,
                 mid - side * 2.0f - toG * 0.6f,
             };
+            if (sideFirst) cands = new[] { cands[2], cands[3], cands[0], cands[1] }; // 클립 암살: 찌르는 동작이 보이게 측면 먼저
             foreach (var pos in cands)
             {
                 if (Blocked(mid, pos - mid)) continue;
