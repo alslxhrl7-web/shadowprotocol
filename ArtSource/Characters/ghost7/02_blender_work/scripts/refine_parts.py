@@ -4,7 +4,8 @@
 import bmesh, math
 from mathutils import Matrix, Vector
 
-ARMOR, DARK, GRAPHITE, CYAN = 0, 1, 2, 3      # 색 칸 번호
+ARMOR, DARK, GRAPHITE, CYAN = 0, 1, 2, 3      # 재질 칸 번호(텍스처의 질감 블록)
+WEAR = 4                                      # +4 = 같은 재질의 모서리 마모 변형(깎인 면에 씀)
 
 def T(x, y, z): return Matrix.Translation((x, y, z))
 def Rx(d): return Matrix.Rotation(math.radians(d), 4, 'X')
@@ -31,7 +32,8 @@ class Kit:
             es = list({e for f in fs for e in f.edges})
             r = bmesh.ops.bevel(bm, geom=es + vs, offset=bevel, offset_type='OFFSET', segments=seg, profile=0.5,
                                 affect='EDGES', clamp_overlap=True)
-            for f in r['faces']: f.material_index = tag
+            wt = tag + WEAR if tag in (ARMOR, DARK, GRAPHITE) else tag   # 깎인 모서리 면 = 마모 칸
+            for f in r['faces']: f.material_index = wt
         return fs
 
     def cyl(self, M, r1, r2, depth, sides, tag):
@@ -99,15 +101,15 @@ def hand(kit, W, half_y, half_z, detail):
         M = M @ T(L, 0, 0)
 
 # ------------------------------------------------------------------ 등 배터리 팩(왼쪽 어깨뼈 뒤, 위가 바깥으로 기욺)
-def back_pack(kit, C, w, h, y_in, depth, tilt, detail, taper=0.8):
+def back_pack(kit, C, w, h, y_in, depth, tilt, detail, taper=0.8, lean=0.0):
     """C=(x,z) 중심, w=아래 폭(x), h=높이(z), y_in=몸 쪽 면의 y, depth=두께(+Y로), tilt=Y축 기울기(도), taper=위 폭/아래 폭"""
     # 로컬 축: x->위(+Z), y->옆(+X), z->뒤(+Y)
     B = Matrix(((0, 1, 0, 0),   # world x = local y
                 (0, 0, 1, 0),   # world y = local z
                 (1, 0, 0, 0),   # world z = local x
                 (0, 0, 0, 1)))
-    M = T(C[0], y_in, C[1]) @ Ry(tilt) @ B
-    bev = (0.016, 0.012, 0.0)[detail]; seg = (3, 1, 1)[detail]
+    M = T(C[0], y_in, C[1]) @ Ry(tilt) @ Rx(-lean) @ B      # lean: 등 기울기(도, +면 위쪽이 뒤로)
+    bev = (0.012, 0.010, 0.0)[detail]; seg = (3, 1, 1)[detail]
     tt = 0.86
     def wd(x): t = (x + h / 2) / h; return w * (1 + (taper - 1) * t)            # 높이 x에서 본체 폭
     def dp(x): t = (x + h / 2) / h; return depth * (1 - (1 - tt) / 2 * t)       # 높이 x에서 바깥 면 높이

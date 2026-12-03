@@ -4,6 +4,11 @@
 #  3) 왼쪽 어깨 뒤 녹은 장비 -> 베벨 배터리 팩(Spine2 rigid)
 #  4) 오른쪽 엉덩이(캡처 앞 화면의 왼쪽)의 녹은 장치 -> 베벨 허리 포드(Hips rigid)
 #  5) 쓰이지 않는 텍셀(지운 부위 포함)에 남은 청록 글자도 지움
+# 2차(2026-12-04 오후):
+#  6) 등·허리 구멍을 매끈한 막으로 메워(경계 고정, 이웃 평균) 팩·포드를 작게
+#  7) 가슴·팔·다리 장갑판의 들쭉날쭉한 어두운 균열선·얼룩 제거, 판 경계를 매끈하게 다시 긋고 일정한 두께의 패널 선(base·normal·ORM)
+#  8) 목 칼라 주름 펴기 + 칼라 마디 선 텍스처
+#  9) 새 부품·막은 단색 칸 대신 몸통 장갑·슈트 텍스처를 복사한 질감 블록(+모서리 마모 변형)을 UV로 씀
 # 입력은 항상 다듬기 전 사본(02_blender_work/ghost7_work_pre_refine.blend + 05_final_export/_backup_20261204/textures)이라
 # 몇 번을 다시 돌려도 결과가 같다. 애니메이션 FBX(ghost7@*.fbx)는 건드리지 않는다(모델 FBX만 내보냄).
 # 출력: 02_blender_work/ghost7_work.blend, 05_final_export/ghost7_final.fbx, 05_final_export/textures/*.png, 02_blender_work/refine_log.json
@@ -31,7 +36,12 @@ def log(k, v):
 
 P = dict(
     hand_cut_x=0.690,                                          # 왼손: x=0.690 평면으로 자름(오른손은 뼈 위치 차만큼 옮긴 거울)
-    back_box=((0.040, 0.122, 1.34), (0.218, 0.30, 1.725)),     # 등 장비 삭제 상자(면 중심, min/max)
+    back_box=((0.040, 0.122, 1.34), (0.218, 0.30, 1.80)),      # 등 장비 삭제 상자(면 중심, min/max)
+    back_upper=((0.035, -0.02, 1.575), (0.23, 0.30, 1.80)),     # 어깨 위 후드 옆 장비 윗부분(Head 무게 0.7 미만 면만 - 후드는 남김)
+    collar_axis=(0.0, -0.02), collar_iters=120,                # 목 칼라 펴기(목 축 x,y / Taubin 반복)
+    panel_th=0.285,                                             # 밝은 장갑판 / 어두운 슈트 경계 밝기
+    pack=dict(w=0.105, h=0.20, depth=0.042, tilt=6.0, dx=0.0, cz=1.50),   # 등 팩(2차: 21x36cm -> 10.5x20cm)
+    pod=dict(w=0.080, h=0.098, depth=0.030),                    # 허리 포드(2차: 16x15x8.5cm -> 8x9.8x3cm)
     waist_c=(-0.180, -0.076, 1.122), waist_r=0.070,             # 허리 장치 삭제 구(면 중심)
     lod0_max=19600, lod1_total=9545, lod2_total=3823,           # 기존 LOD 삼각형 수에 맞춤
     sharp_deg=40.0,
@@ -73,12 +83,16 @@ for side, cut, sg in (("L", cutL, 1.0), ("R", cutR, -1.0)):
     HANDCUT[side] = dict(center=((cv.min(0) + cv.max(0)) / 2), half=((cv.max(0) - cv.min(0)) / 2), n=len(cv))
     log(f"hand{side}_removed_tris", n0 - sum(len(f.verts) - 2 for f in bm.faces))
     log(f"hand{side}_cut", dict(center=HANDCUT[side]["center"].round(4).tolist(), half=HANDCUT[side]["half"].round(4).tolist(), verts=len(cv)))
-# 1b. 등 장비, 허리 장치: 영역 안 면 삭제(장비 밑에 원래 몸 표면이 없어 영역째 지운다 -> 막은 뒤 새 부품이 그 자리를 덮는다)
+# 1b. 등 장비, 허리 장치: 영역 안 면 삭제(장비 밑에 원래 몸 표면이 없어 영역째 지운다)
 (b0, b1) = P["back_box"]; wc = Vector(P["waist_c"])
 SEL = {"back": [], "waist": []}
+hi_ = o.vertex_groups["Head"].index
+(u0, u1) = P["back_upper"]
 for f in bm.faces:
     c = f.calc_center_median()
     if all(b0[k] < c[k] < b1[k] for k in range(3)): SEL["back"].append(f)
+    elif all(u0[k] < c[k] < u1[k] for k in range(3)) and np.mean([v[dl].get(hi_, 0.0) for v in f.verts]) < 0.7:
+        SEL["back"].append(f)     # 어깨 위 후드 옆: 장비의 후드 쪽 면(후드 자신은 Head 무게라 남김)
     elif (c - wc).length < P["waist_r"]: SEL["waist"].append(f)
 INFO = {}
 for k, fs in SEL.items():
@@ -89,6 +103,14 @@ for k, fs in SEL.items():
     log(f"{k}_region", dict(min=INFO[k]["min"].round(3).tolist(), max=INFO[k]["max"].round(3).tolist(), normal=INFO[k]["normal"].round(2).tolist()))
 bmesh.ops.delete(bm, geom=[f for fs in SEL.values() for f in fs], context='FACES')
 bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+# 구멍 가장자리에 매달린 조각(경계 모서리 2개 이상인 면)을 정리 -> 구멍마다 깨끗한 고리 하나
+nsl = 0
+for _ in range(4):
+    sl = [f for f in bm.faces if sum(1 for e in f.edges if e.is_boundary) >= 2]
+    if not sl: break
+    nsl += len(sl)
+    bmesh.ops.delete(bm, geom=sl, context='FACES'); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+log("rim_slivers_removed", nsl)
 
 # 구멍 가장자리(= 몸 표면 위)에 2차 곡면을 맞춘다: 등은 y=f(x,z), 허리는 x=f(y,z). 새 부품 배치(몸에 붙이기)에 쓴다.
 def fit_quad(pts, ax, ua, va):
@@ -103,8 +125,10 @@ rim_w = np.array([v.co[:] for v in bv if (v.co - wc).length < P["waist_r"] + 0.0
 cb, eb = fit_quad(rim_b, 1, 0, 2); cw, ew = fit_quad(rim_w, 0, 1, 2)
 log("rim_fit", dict(back_pts=len(rim_b), back_res_mm=round(eb * 1000, 2), waist_pts=len(rim_w), waist_res_mm=round(ew * 1000, 2)))
 
-# ================================================================== 2. 구멍 막기(경계 고리마다 중심점 부채꼴, 무게는 고리 평균, 안쪽으로 4mm)
-# 손목 절단면은 평평한 부채꼴(손목 베어링이 덮음), 등·허리 구멍은 새 팩·포드가 덮는다. UV는 뒤에서 어두운 색 칸으로 보낸다.
+# ================================================================== 2. 구멍 막기
+# 손목 절단면(평면)은 부채꼴(손목 베어링이 덮음). 등·허리의 큰 구멍은 고리 8겹으로 채우고 경계를 고정한 채 이웃 평균으로 400번 펴서
+# 주변 몸을 잇는 매끈한 막(최소 곡면에 가까움)을 만든다 -> 몸 표면이 생기므로 새 팩·포드는 작게 얹기만 한다.
+# 막 꼭짓점의 뼈 무게는 경계 꼭짓점 무게를 거리 제곱 역수로 보간(몸과 같이 자연스럽게 휨).
 def boundary_loops(bm):
     bnd = {e for e in bm.edges if e.is_boundary}
     loops = []
@@ -115,32 +139,86 @@ def boundary_loops(bm):
             nxt = [x for x in cur.link_edges if x in bnd]
             if not nxt: break
             bnd.discard(nxt[0]); cur = nxt[0].other_vert(cur)
-        loops.append(loop)
+        loops.append((loop, cur is start))
     return loops
-cap_faces = []
-for lp in boundary_loops(bm):
+cap_faces = []; memb_faces = []; MEMB = {}
+for lp, closed in boundary_loops(bm):
     if len(lp) < 3: continue
     c = sum((v.co for v in lp), Vector()) / len(lp)
     planar = max(abs(v.co.x - lp[0].co.x) for v in lp) < 1e-5
-    nsum = Vector()
-    for v in lp:
-        for f in v.link_faces: nsum += f.normal
-    cv = bm.verts.new(c if planar or nsum.length == 0 else c - nsum.normalized() * 0.004)
-    acc = {}
-    for v in lp:
-        for g, w in v[dl].items(): acc[g] = acc.get(g, 0) + w / len(lp)
-    for g, w in acc.items(): cv[dl][g] = w
-    for i in range(len(lp)):
-        try: cap_faces.append(bm.faces.new((lp[(i + 1) % len(lp)], lp[i], cv)))
+    lw = [dict(v[dl].items()) for v in lp]; lco = np.array([v.co[:] for v in lp])
+    def newv(co):
+        nv = bm.verts.new(co)
+        d2 = ((lco - np.array(co[:])) ** 2).sum(1) + 1e-8; wi = 1 / d2; wi /= wi.sum()
+        acc = {}
+        for wj, gw in zip(wi, lw):
+            for g, w in gw.items(): acc[g] = acc.get(g, 0) + wj * w
+        for g, w in acc.items():
+            if w > 1e-4: nv[dl][g] = w
+        return nv
+    if planar or len(lp) < 10 or not closed:
+        cv = newv(c)
+        for i in range(len(lp)):
+            try: cap_faces.append(bm.faces.new((lp[(i + 1) % len(lp)], lp[i], cv)))
+            except ValueError: pass
+        continue
+    R = 8; prev = lp; inner = []; new_f = []
+    for k in range(1, R):
+        cur = [bm.verts.new(v.co.lerp(c, k / R)) for v in lp]; inner += cur
+        for i in range(len(lp)):
+            j = (i + 1) % len(lp)
+            try: new_f.append(bm.faces.new((prev[j], prev[i], cur[i], cur[j])))
+            except ValueError: pass
+        prev = cur
+    cv = bm.verts.new(c); inner.append(cv)
+    for i in range(len(prev)):
+        try: new_f.append(bm.faces.new((prev[(i + 1) % len(prev)], prev[i], cv)))
         except ValueError: pass
+    for _ in range(400):
+        nc = {v: sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges) for v in inner}
+        for v, x in nc.items(): v.co = x
+    # 무게(펴진 위치 기준으로 보간)
+    for v in inner:
+        d2 = ((lco - np.array(v.co[:])) ** 2).sum(1) + 1e-8; wi = 1 / d2; wi /= wi.sum()
+        acc = {}
+        for wj, gw in zip(wi, lw):
+            for g, w in gw.items(): acc[g] = acc.get(g, 0) + wj * w
+        for g, w in acc.items():
+            if w > 1e-4: v[dl][g] = w
+    region = "back" if c.y > 0.05 else "waist"
+    MEMB[region] = dict(loop=len(lp), faces=len(new_f))
+    memb_faces += new_f
+log("membranes", MEMB)
 bm.normal_update()
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 bm.normal_update()
 log("cap_faces", len(cap_faces)); log("boundary_edges_after_cap", sum(1 for e in bm.edges if e.is_boundary))
 bm.faces.index_update()
-cap_idx = [f.index for f in cap_faces]
+cap_idx = [f.index for f in cap_faces + memb_faces]
 CAPSET = set(cap_idx)
 bm.to_mesh(me); bm.free(); me.update()
+
+# 1c. 목 칼라: 후드 안 녹은 주름을 편다(목 축 둘레 원기둥 영역, 가장자리는 서서히 줄임, Taubin이라 부피는 유지)
+def ss_(e0, e1, x): t = np.clip((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t)
+def collar_weight(Pt):
+    r = np.hypot(Pt[..., 0] - P["collar_axis"][0], Pt[..., 1] - P["collar_axis"][1])
+    z = Pt[..., 2]
+    return (1 - ss_(0.09, 0.12, r)) * ss_(1.46, 1.50, z) * (1 - ss_(1.60, 1.635, z)) * (Pt[..., 1] < 0.06)
+nv_ = len(me.vertices)
+Pv = np.empty(nv_ * 3); me.vertices.foreach_get("co", Pv); Pv = Pv.reshape(-1, 3)
+Ev = np.empty(len(me.edges) * 2, np.int64); me.edges.foreach_get("vertices", Ev); Ev = Ev.reshape(-1, 2)
+degv = np.maximum(np.bincount(Ev.ravel(), minlength=nv_), 1).astype(float)
+def lap_(X):
+    acc = np.zeros_like(X); np.add.at(acc, Ev[:, 0], X[Ev[:, 1]]); np.add.at(acc, Ev[:, 1], X[Ev[:, 0]]); return acc / degv[:, None] - X
+cwv = collar_weight(Pv)
+cwv[list({me.loops[l].vertex_index for i in cap_idx for l in me.polygons[i].loop_indices})] = 0
+X_ = Pv.copy()
+for _ in range(P["collar_iters"]):
+    X_ = X_ + 0.5 * cwv[:, None] * lap_(X_)
+    X_ = X_ - 0.52 * cwv[:, None] * lap_(X_)
+log("collar_smoothed_verts", int((cwv > 0.5).sum()))
+log("collar_disp_mm_max", round(float(np.linalg.norm(X_ - Pv, axis=1).max() * 1000), 1))
+me.vertices.foreach_set("co", X_.ravel()); me.update()
 log("body_tris_after_remove", tris(o))
 
 if STAGE == 'select':
@@ -288,40 +366,166 @@ for k, m in NEAR.items():
 TEXT2 = ((B[..., 2] - B[..., 0]) > 0.06) & (B[..., 2] > 0.20) & COV & ~(GLOW > 0.3)
 log("remaining_cyan_texels_by_bone", {BONES[b]: int((TEXT2 & (BON == b)).sum()) for b in range(len(BONES)) if (TEXT2 & (BON == b)).sum() > 0})
 
-# 3b. 새 부품용 색 칸(32px 정사각형 4개, 쓰이지 않는 곳)
-L2 = B.mean(-1)
-met = O[..., 2]
-SW = {
-    RP.ARMOR: (np.median(B[COV & (met > 0.45) & ~TEXT], axis=0), float(np.median(O[COV & (met > 0.45), 1])), float(np.median(met[COV & (met > 0.45)]))),
-    RP.DARK: (DARKC, float(np.median(O[COV & (L2 < 0.16) & ~TEXT, 1])), 0.0),
-    RP.GRAPHITE: (np.median(B[COV & (L2 > 0.18) & (L2 < 0.26) & ~TEXT], axis=0), float(np.median(O[COV & (L2 > 0.18) & (L2 < 0.26), 1])), 0.35),
-    RP.CYAN: (CYANC, 0.3, 0.0),
+# ------------------------------------------------------------------ 3b. 장갑판 선 정리(2차)
+# UV 공간 필터지만 이웃 텍셀은 "덮인 텍셀 + 3D 위치가 가까움"일 때만 쓴다 -> 아틀라스에서 붙어 있는 다른 섬과 섞이지 않는다.
+def shifted(a, dy, dx, fill):
+    """out[y, x] = a[y+dy, x+dx] (밖은 fill)"""
+    out = np.empty_like(a); out[...] = fill
+    H, W_ = a.shape[0], a.shape[1]
+    out[max(0, -dy):H - max(0, dy), max(0, -dx):W_ - max(0, dx)] = a[max(0, dy):H - max(0, -dy), max(0, dx):W_ - max(0, -dx)]
+    return out
+def offsets(r): return [(dy, dx) for dy in range(-r, r + 1) for dx in range(-r, r + 1) if (dy or dx)]
+def near(dy, dx, tol):
+    return shifted(COV, dy, dx, False) & (((POS - shifted(POS, dy, dx, 0.0)) ** 2).sum(-1) < tol * tol)
+NEAR3 = {o_: near(*o_, 0.014) for o_ in offsets(4)}   # 반경 4px(약 4mm) 닫힘/열림
+def morph(a, op):
+    out = a.copy()
+    for o_, v in NEAR3.items():
+        out = np.where(v, op(out, shifted(a, *o_, 0.0)), out)
+    return out
+BODYB = [BONES.index(n) for n in ("Root", "Hips", "Spine", "Spine1", "Spine2", "LeftShoulder", "LeftArm", "LeftForeArm", "RightShoulder", "RightArm",
+                                  "RightForeArm", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg")]
+CW_T = collar_weight(POS) * COV
+RG = COV & np.isin(BON, BODYB) & ~dilate(ERASED | (GLOW > 0.05) | TEXT2, 3) & (CW_T < 0.2)
+Lb = B.mean(-1)
+Lc = morph(morph(Lb, np.maximum), np.minimum)       # 닫힘: 밝은 판 안의 가는 어두운 균열 메움
+Lo = morph(morph(Lb, np.minimum), np.maximum)       # 열림: 어두운 슈트 위 밝은 얼룩 지움
+crack = RG & (Lc - Lb > 0.045) & (Lc > 0.27)
+speck = RG & (Lb - Lo > 0.05) & (Lo < 0.22)
+Mc = morph(morph(O[..., 2], np.maximum), np.minimum); Rc = morph(morph(O[..., 1], np.minimum), np.maximum)
+B[crack] += (Lc - Lb)[crack][:, None]; O[crack, 2] = Mc[crack]; O[crack, 1] = Rc[crack]
+B[speck] += (Lo - Lb)[speck][:, None]
+suit_ro = (float(np.median(O[RG & (Lb < 0.2), 1])), float(np.median(O[RG & (Lb < 0.2), 2])))
+O[speck, 1], O[speck, 2] = suit_ro
+fix = crack | speck
+N[fix] = N[fix] * 0.3 + np.array([0.5, 0.5, 1.0]) * 0.7
+log("panel_cracks_specks_fixed", dict(crack=int(crack.sum()), speck=int(speck.sum()), region=int(RG.sum())))
+# 판 경계: 밝은 판 마스크를 3D 인접 가우시안(σ=2px)으로 흐려 0.5에서 다시 자름 -> 계단·톱니가 없어진 매끈한 경계.
+# 경계 띠 안은 양쪽(판/슈트)의 주변 평균색으로 다시 칠하고(ORM 같이), 경계를 따라 일정한 두께(~2px)의 어두운 패널 선 + 노멀 홈.
+Lb = B.mean(-1)
+m0 = (Lb > P["panel_th"]).astype(np.float32)
+X5 = np.concatenate([B, O[..., 1:3]], -1).astype(np.float32)
+ws = COV.astype(np.float32); msum = m0 * ws
+pl = X5 * (m0 * ws)[..., None]; pw = m0 * ws; su = X5 * ((1 - m0) * ws)[..., None]; sw = (1 - m0) * ws
+for o_ in offsets(5):
+    g = math.exp(-(o_[0] ** 2 + o_[1] ** 2) / (2 * 2.0 ** 2))
+    v = near(*o_, 0.018).astype(np.float32) * g
+    ms_ = shifted(m0, *o_, 0.0); Xs = shifted(X5, *o_, 0.0)
+    ws += v; msum += v * ms_
+    pl += Xs * (v * ms_)[..., None]; pw += v * ms_
+    su += Xs * (v * (1 - ms_))[..., None]; sw += v * (1 - ms_)
+mb = msum / np.maximum(ws, 1e-6)
+band = RG & (mb > 0.02) & (mb < 0.98)
+alpha = sstep(0.4, 0.6, mb)
+plateF = np.where((pw > 1e-3)[..., None], pl / np.maximum(pw, 1e-6)[..., None], X5)
+suitF = np.where((sw > 1e-3)[..., None], su / np.maximum(sw, 1e-6)[..., None], X5)
+Xn = alpha[..., None] * plateF + (1 - alpha[..., None]) * suitF
+X5 = np.where(band[..., None], Xn, X5)
+B = X5[..., :3].copy(); O[..., 1] = X5[..., 3]; O[..., 2] = X5[..., 4]
+def grad(a):
+    vx = near(0, 1, 0.006) & near(0, -1, 0.006); vy = near(1, 0, 0.006) & near(-1, 0, 0.006)
+    gx = np.where(vx, (shifted(a, 0, 1, 0.0) - shifted(a, 0, -1, 0.0)) / 2, 0); gy = np.where(vy, (shifted(a, 1, 0, 0.0) - shifted(a, -1, 0, 0.0)) / 2, 0)
+    return gx, gy, vx & vy
+gx, gy, gv = grad(mb)
+gm = np.hypot(gx, gy)
+dpx = (mb - 0.5) / np.maximum(gm, 0.05)
+GROOVE = np.where(band & gv & (gm > 0.06), 1 - sstep(0.55, 1.35, np.abs(dpx)), 0).astype(np.float32)
+log("panel_boundary", dict(band_texels=int(band.sum()), line_texels=int((GROOVE > 0.5).sum())))
+
+# ------------------------------------------------------------------ 3c. 목 칼라 텍스처(2차): 녹은 주름 무늬를 슈트 색으로 덮고 칼라 마디 선 4줄
+cwt = sstep(0.3, 0.7, CW_T)
+cref = COV & (CW_T > 0.3) & (Lb < 0.25)
+collarC = np.median(B[cref], axis=0) if cref.sum() > 50 else DARKC
+B = B * (1 - cwt[..., None]) + collarC * cwt[..., None]
+N = N * (1 - cwt[..., None]) + np.array([0.5, 0.5, 1.0]) * cwt[..., None]
+O[..., 1] = O[..., 1] * (1 - cwt) + suit_ro[0] * cwt; O[..., 2] = O[..., 2] * (1 - cwt)
+RING = cwt * (1 - sstep(0.07, 0.085, np.hypot(X_ - P["collar_axis"][0], Y_ - P["collar_axis"][1])))   # 마디 선은 목 둘레(반지름 8.5cm 안)만
+for zr in (1.515, 1.545, 1.575):
+    GROOVE = np.maximum(GROOVE, (1 - sstep(0.0007, 0.0015, np.abs(Z_ - zr))) * RING)
+log("collar_texels", int((cwt > 0.5).sum()))
+# 홈(패널 선 + 칼라 마디): 어둡게, 거칠게, 노멀에 홈
+B = B * (1 - 0.5 * GROOVE[..., None])
+O[..., 1] = O[..., 1] * (1 - GROOVE) + 0.75 * GROOVE; O[..., 2] = O[..., 2] * (1 - GROOVE)
+hx, hy, hv = grad(-GROOVE)
+nt = N * 2 - 1
+nt[..., 0] -= 0.6 * hx; nt[..., 1] -= 0.6 * hy
+nt[..., 2] = np.maximum(nt[..., 2], 0.05); nt /= np.linalg.norm(nt, axis=-1, keepdims=True)
+N = nt * 0.5 + 0.5
+
+# ------------------------------------------------------------------ 3d. 새 부품·막용 질감 블록(2차)
+# 몸통의 깨끗한 밝은 장갑판 / 어두운 슈트 창(64px, 한 섬 안, 선 없는 곳)을 찾아 빈 곳에 복사하고, 흑연색·모서리 마모(밝고 덜 거칠고 더 금속) 변형을 만든다.
+BW = 64
+Lb = B.mean(-1); met = O[..., 2]
+jump = np.zeros((TS, TS), bool)
+jump[:, :-1] |= ((POS[:, 1:] - POS[:, :-1]) ** 2).sum(-1) > 0.006 ** 2
+jump[:-1, :] |= ((POS[1:, :] - POS[:-1, :]) ** 2).sum(-1) > 0.006 ** 2
+gxL, gyL, _ = grad(Lb); gL = np.hypot(gxL, gyL)
+def integ(a): return np.pad(a.astype(np.float64), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+def boxsum(I, x, y, w): return I[y + w, x + w] - I[y, x + w] - I[y + w, x] + I[y, x]
+def find_window(cls):
+    bad = integ(~cls | jump | ~COV | dilate(ERASED | (GLOW > 0.05) | TEXT2 | (GROOVE > 0.05), 2) | (cwt > 0.05))
+    eg = integ(gL)
+    best = None
+    for y in range(0, TS - BW, 8):
+        for x in range(0, TS - BW, 8):
+            if boxsum(bad, x, y, BW) == 0:
+                s = boxsum(eg, x, y, BW)
+                if best is None or s < best[0]: best = (s, x, y)
+    return best
+winA = find_window((Lb > 0.33) & (met > 0.45))
+winD = find_window((Lb > 0.08) & (Lb < 0.17))
+assert winA and winD, "no clean armor / suit window"
+log("texture_windows", dict(armor=winA[1:], suit=winD[1:]))
+used = dilate(COV, 8)
+fb = integ(used)
+BLK = {}
+order = [RP.ARMOR, RP.DARK, RP.GRAPHITE, RP.CYAN, RP.ARMOR + RP.WEAR, RP.DARK + RP.WEAR, RP.GRAPHITE + RP.WEAR]
+taken = np.zeros((TS, TS), bool)
+for y in range(8, TS - BW - 8, 16):
+    for x in range(8, TS - BW - 8, 16):
+        if len(BLK) == len(order): break
+        if boxsum(fb, x, y, BW) == 0 and not taken[y:y + BW, x:x + BW].any():
+            BLK[order[len(BLK)]] = (x, y); taken[y - 4:y + BW + 4, x - 4:x + BW + 4] = True
+assert len(BLK) == len(order), "not enough free texture space for part blocks"
+def crop(arr, win): return arr[win[2]:win[2] + BW, win[1]:win[1] + BW].copy()
+dmed = np.median(crop(B, winD).reshape(-1, 3), axis=0)
+gcol = np.median(B[RG & (Lb > 0.18) & (Lb < 0.26)], axis=0)
+SRC = {
+    RP.ARMOR: (crop(B, winA), crop(O, winA)),
+    RP.DARK: (crop(B, winD), crop(O, winD)),
+    RP.GRAPHITE: (np.clip(crop(B, winD) * (gcol / np.maximum(dmed, 1e-3)), 0, 1), crop(O, winD)),
 }
-free = ~dilate(COV, 8)
-blocks = []
-for by in range(8, TS - 40, 32):
-    for bx in range(8, TS - 40, 32):
-        if free[by:by + 32, bx:bx + 32].all(): blocks.append((bx, by))
-assert len(blocks) >= 4, "no free texture space for swatches"
-step = max(1, len(blocks) // 4)
-SWPOS = {}
-for i, tag in enumerate(sorted(SW)):
-    bx, by = blocks[i * step]
-    col, rough, metal = SW[tag]
-    B[by:by + 32, bx:bx + 32] = col
-    O[by:by + 32, bx:bx + 32] = (0.95, rough, metal)
-    N[by:by + 32, bx:bx + 32] = (0.5, 0.5, 1.0)
-    SWPOS[tag] = ((bx + 16) / TS, (by + 16) / TS)
-log("swatches", {k: dict(uv=[round(x, 4) for x in SWPOS[k]], color=SW[k][0].round(3).tolist(), rough=round(SW[k][1], 3), metal=round(SW[k][2], 3)) for k in SW})
-log("free_blocks", len(blocks))
-# 막은 면: 어두운 칸(몸 안쪽 고무색)으로
+SRC[RP.GRAPHITE][1][..., 2] = 0.35
+for t_ in (RP.ARMOR, RP.DARK, RP.GRAPHITE):
+    b_, o_ = SRC[t_]
+    SRC[t_ + RP.WEAR] = (np.clip(b_ * 1.30 + 0.03, 0, 1), np.dstack([o_[..., 0], np.clip(o_[..., 1] - 0.14, 0.2, 1), np.clip(o_[..., 2] + 0.22, 0, 0.95)]))
+SRC[RP.CYAN] = (np.ones((BW, BW, 3)) * CYANC, np.dstack([np.full((BW, BW), 0.95), np.full((BW, BW), 0.3), np.zeros((BW, BW))]))
+for t_, (x, y) in BLK.items():
+    b_, o_ = SRC[t_]
+    B[y:y + BW, x:x + BW] = b_; O[y:y + BW, x:x + BW] = o_; O[y:y + BW, x:x + BW, 0] = 0.95
+    N[y:y + BW, x:x + BW] = (0.5, 0.5, 1.0)
+log("part_blocks", {int(k): v for k, v in BLK.items()})
+# 텍스처 밀도(픽셀/m): 몸통이 덮는 텍셀 수 / 몸통 겉넓이
+body_area = sum(p.area for p in me.polygons if p.index not in CAPSET)
+DENS = math.sqrt(COV.sum() / body_area)
+log("texel_density_px_per_m", round(DENS, 1))
+def face_uv(points, tag, seed):
+    """면 하나의 꼭짓점들 -> 블록 안 UV. 법선 주축 평면에 투영, 몸통과 같은 밀도(블록에 안 들어가면 줄임), 면마다 위치를 조금씩 흩뜨림"""
+    pts = np.array(points); nrm = np.cross(pts[1] - pts[0], pts[-1] - pts[0])
+    ax = int(np.argmax(np.abs(nrm))); u_, v_ = [i for i in range(3) if i != ax]
+    q = pts[:, [u_, v_]]; c = q.mean(0); ext = (q.max(0) - q.min(0)).max()
+    s = min(DENS, (BW - 12) / max(ext, 1e-5))
+    room = max(0.0, (BW - 12 - ext * s) / 2)
+    rng = np.random.default_rng(seed)
+    jx, jy = rng.uniform(-room, room, 2) if room > 0 else (0, 0)
+    x, y = BLK[tag]
+    return [((x + BW / 2 + jx + (p[0] - c[0]) * s) / TS, (y + BW / 2 + jy + (p[1] - c[1]) * s) / TS) for p in q]
+# 막은 면·막: 어두운 슈트 블록
 uvd = me.uv_layers.active.data
-cu, cv_ = SWPOS[RP.DARK]
 for i in cap_idx:
     p = me.polygons[i]
-    for li in p.loop_indices:
-        co_ = me.vertices[me.loops[li].vertex_index].co
-        uvd[li].uv = (cu + max(-0.006, min(0.006, (co_.x + co_.z) * 0.01 % 0.012 - 0.006)), cv_ + max(-0.006, min(0.006, (co_.y + co_.z) * 0.01 % 0.012 - 0.006)))
+    pts = [me.vertices[me.loops[li].vertex_index].co[:] for li in p.loop_indices]
+    for li, uv_ in zip(p.loop_indices, face_uv(pts, RP.DARK, i)): uvd[li].uv = uv_
 os.makedirs(OUT_TEX, exist_ok=True)
 texproc.save_png(B, OUT_TEX + "/ghost7_base_color.png", "base", 'sRGB')
 texproc.save_png(N, OUT_TEX + "/ghost7_normal.png", "nrm", 'Non-Color')
@@ -336,16 +540,12 @@ def part_object(name, bone, build, mirror=False):
     if mirror:
         bmesh.ops.transform(bm, matrix=MIRROR, verts=bm.verts)
         bmesh.ops.reverse_faces(bm, faces=bm.faces)
-    # UV: 면마다 색 칸 중심 + 아주 작은 투영(0이 아닌 넓이)
+    # UV: 면마다 재질 블록(몸통 장갑·슈트 질감, 깎인 모서리는 마모 블록) 안으로 몸통과 같은 밀도로 투영
     uvl = bm.loops.layers.uv.new("map1")
-    cen = sum((v.co for v in bm.verts), Vector()) / len(bm.verts)
-    k = 0.012
+    bm.faces.index_update()
     for f in bm.faces:
-        cu, cv = SWPOS[f.material_index]
-        ax = max(range(3), key=lambda i: abs(f.normal[i])); u_, v_ = [i for i in range(3) if i != ax]
-        for l in f.loops:
-            d = l.vert.co - cen
-            l[uvl].uv = (cu + max(-0.006, min(0.006, d[u_] * k)), cv + max(-0.006, min(0.006, d[v_] * k)))
+        uvs = face_uv([l.vert.co[:] for l in f.loops], f.material_index, hash((name, f.index)) & 0xffffffff)
+        for l, uv_ in zip(f.loops, uvs): l[uvl].uv = uv_
         f.material_index = 0; f.smooth = True
     m = bpy.data.meshes.new(name); bm.to_mesh(m); bm.free()
     ob = bpy.data.objects.new(name, m); sc.collection.objects.link(ob)
@@ -358,38 +558,47 @@ def build_parts(detail):
     WL = Vector(HANDCUT["L"]["center"]); hl = HANDCUT["L"]["half"]
     WR = Vector(HANDCUT["R"]["center"]); WRm = MIRROR.inverted() @ WR       # 오른손 단면 중심을 왼손 좌표로
     WR_half = HANDCUT["R"]["half"]
-    bi, bx = INFO["back"]["min"], INFO["back"]["max"]
-    wi, wx = INFO["waist"]["min"], INFO["waist"]["max"]
-    # 팩: 구멍 가장자리(rim_b)를 모두 덮는 크기. 위가 좁은 사다리꼴(PACK_TAPER), 몸 쪽 면은 덮는 범위의 가장 낮은 등 표면에서 4mm 묻힘
-    m = 0.010
-    pcz = (rim_b[:, 2].min() + rim_b[:, 2].max()) / 2; ph = (rim_b[:, 2].max() - rim_b[:, 2].min()) + 2 * m
-    pcx = (rim_b[:, 0].min() + rim_b[:, 0].max()) / 2
-    tpos = np.clip((rim_b[:, 2] - (pcz - ph / 2)) / ph, 0, 1)
-    pw = float(np.max(2 * (np.abs(rim_b[:, 0] - pcx) + m) / (1 + (PACK_TAPER - 1) * tpos)))
-    py = min(quad(cb, pcx + dx * pw / 2, pcz + dz * ph / 2) for dx in (-1, 0, 1) for dz in (-1, 0, 1)) - 0.004
-    pdepth = max(0.045, float(rim_b[:, 1].max()) - py + 0.022)
-    # 포드: 엉덩이 구멍 가장자리(rim_w)를 덮는 크기, 바깥 법선은 맞춘 곡면 기울기에서
-    wy, wz = (rim_w[:, 1].min() + rim_w[:, 1].max()) / 2, (rim_w[:, 2].min() + rim_w[:, 2].max()) / 2
-    e = 1e-3
-    fy = (quad(cw, wy + e, wz) - quad(cw, wy - e, wz)) / (2 * e); fz = (quad(cw, wy, wz + e) - quad(cw, wy, wz - e)) / (2 * e)
-    wn = Vector((-1, fy, fz)).normalized(); wnh = Vector((wn.x, wn.y, 0)).normalized()
-    wcen = Vector((quad(cw, wy, wz), wy, wz)) - wnh * 0.006
-    side = wnh.cross(Vector((0, 0, 1))).normalized()
-    rel = rim_w - np.array(wcen)
-    s_ = rel @ np.array(side); u_ = rel[:, 2]; hn = rel @ np.array(wnh)
-    wcen = wcen + side * float((s_.max() + s_.min()) / 2) + Vector((0, 0, float((u_.max() + u_.min()) / 2)))
-    ww = float(s_.max() - s_.min()) + 2 * m; wh = float(u_.max() - u_.min()) + 2 * m
-    wdepth = max(0.034, float(hn.max()) + 0.02)
+    if not PLACE: place_parts()
+    pcx, pcz, pw, ph, py, pdepth, plean = (PLACE["pack"][k] for k in ("cx", "cz", "w", "h", "y_in", "depth", "lean"))
+    wcen, wnh, ww, wh, wdepth = (PLACE["pod"][k] for k in ("base", "n", "w", "h", "depth"))
     parts = [
         part_object(f"handL_{detail}", "LeftHand", lambda k: RP.hand(k, WL, hl[1], hl[2], detail)),
         part_object(f"handR_{detail}", "RightHand", lambda k: RP.hand(k, WRm, WR_half[1], WR_half[2], detail), mirror=True),
-        part_object(f"pack_{detail}", "Spine2", lambda k: RP.back_pack(k, (pcx, pcz), pw, ph, py, pdepth, 0.0, detail, taper=PACK_TAPER)),
+        part_object(f"pack_{detail}", "Spine2", lambda k: RP.back_pack(k, (pcx, pcz), pw, ph, py, pdepth, P["pack"]["tilt"], detail,
+                                                                          taper=PACK_TAPER, lean=plean)),
         part_object(f"pod_{detail}", "Hips", lambda k: RP.hip_pod(k, wcen, wnh, ww, wh, wdepth, detail)),
     ]
-    if detail == 0:
-        log("pack_place", dict(center_xz=[round(pcx, 3), round(pcz, 3)], w=round(pw, 3), h=round(ph, 3), y_in=round(py, 3), depth=round(pdepth, 3)))
-        log("pod_place", dict(center=[round(x, 3) for x in wcen], normal=[round(x, 2) for x in wnh], w=round(ww, 3), h=round(wh, 3), depth=round(wdepth, 3)))
     return parts
+
+# 팩·포드 자리(2차): 구멍을 메운 막 위에 작게. 실제 몸 표면(막 포함)을 광선으로 재서 붙인다(LOD0 몸, 부품 붙이기 전 1회).
+PLACE = {}
+def place_parts():
+    from mathutils.bvhtree import BVHTree
+    bmb = bmesh.new(); bmb.from_mesh(o.data); tree = BVHTree.FromBMesh(bmb); bmb.free()
+    pk = P["pack"]; bi, bx = INFO["back"]["min"], INFO["back"]["max"]
+    cx = (bi[0] + bx[0]) / 2 + pk["dx"]; cz = pk["cz"]
+    def back_y(x, z):
+        h = tree.ray_cast(Vector((x, 0.6, z)), Vector((0, -1, 0)))
+        return h[0].y if h[0] else None
+    ys = {(dx, dz): back_y(cx + dx * pk["w"] * 0.4, cz + dz * pk["h"] * 0.4) for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
+    yv = np.array([v for v in ys.values() if v is not None])
+    top = np.mean([ys[(d, 1)] for d in (-1, 0, 1) if ys[(d, 1)] is not None]); bot = np.mean([ys[(d, -1)] for d in (-1, 0, 1) if ys[(d, -1)] is not None])
+    lean = float(np.clip(math.degrees(math.atan2(top - bot, pk["h"] * 0.8)), -12, 12))   # 등 기울기를 따라(어깨 위 광선이 튀지 않게 ±12도)
+    yc = ys[(0, 0)]
+    PLACE["pack"] = dict(cx=cx, cz=cz, w=pk["w"], h=pk["h"], y_in=yc - 0.006, depth=pk["depth"], lean=lean)
+    log("pack_place", dict(center_xz=[round(cx, 3), round(cz, 3)], w=pk["w"], h=pk["h"], y_in=round(yc - 0.006, 3), lean_deg=round(lean, 1),
+                           surface_y_range_mm=round(float(yv.max() - yv.min()) * 1000, 1)))
+    wi, wx = INFO["waist"]["min"], INFO["waist"]["max"]
+    wy, wz = (wi[1] + wx[1]) / 2, (wi[2] + wx[2]) / 2
+    e = 1e-3
+    fy = (quad(cw, wy + e, wz) - quad(cw, wy - e, wz)) / (2 * e)
+    wnh = Vector((-1, fy, 0)).normalized()
+    c0 = Vector((quad(cw, wy, wz), wy, wz))
+    hit = tree.ray_cast(c0 + wnh * 0.3, -wnh)
+    base = (hit[0] if hit[0] else c0) - wnh * 0.004
+    pd = P["pod"]
+    PLACE["pod"] = dict(base=base, n=wnh, w=pd["w"], h=pd["h"], depth=pd["depth"])
+    log("pod_place", dict(base=[round(x, 3) for x in base], normal=[round(x, 2) for x in wnh], **pd))
 
 # ================================================================== 5. LOD (몸 줄이기 + 부품 붙이기)
 def vgroup_weights(obj, names):

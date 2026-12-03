@@ -12,18 +12,23 @@ m["lods"] = {k: dict(tris=x["tris"], verts=x["verts"], max_influences=x["max_inf
 m["height_m"] = v["meshes"]["ghost7_LOD0"]["height"]; m["feet_min_z_m"] = v["meshes"]["ghost7_LOD0"]["min_z"]
 m["material"]["texture_swatches"] = "new hard-surface parts use 4 flat 32px swatches in unused atlas texels (armor / dark rubber / graphite / cyan glow)"
 tag = "2026-12-04 AI-artifact pass (refine_ai_parts.py):"
-m["changes"] = [c for c in m["changes"] if not c.startswith(tag)] + [
+tag2 = "2026-12-04 AI-artifact pass 2:"
+m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswith(tag2))] + [
     f"{tag} melted claw hands removed (wrist cut by plane, capped) -> segmented hard-surface robot hands: palm block + back plate + 4 fingers x 3 segments + thumb 2 segments + metacarpal, joint cylinders, wrist bearing; 100% rigid to LeftHand/RightHand; relaxed half-curl",
     f"{tag} fake glyph text on left forearm (top + underside) and right forearm underside erased; replaced by 3 thin glow lines (left top), 5-segment gauge (left underside), 2 glow lines (right underside); painted from texel 3D positions so lines run straight across UV islands",
-    f"{tag} melted device behind left shoulder -> tapered battery pack (rounded bevel, centre armor plate, 3 cell bands, 1 glow line, 2 terminals), rigid to Spine2, sized to cover the removed area",
-    f"{tag} melted cyan device on the RIGHT hip (character's right; appears on the left of a front view) -> bevelled hip pod (base plate, armor cover, 1 glow line, belt loop), rigid to Hips",
+    f"{tag} melted cyan device on the RIGHT hip (character's right; appears on the left of a front view) removed",
     f"{tag} {r['unused_cyan_texels_cleared']} stray cyan glyph/smear texels in unused atlas space and {r['back_smear_texels_cleared'] + r['waist_smear_texels_cleared']} smear texels around the removed devices cleared",
-    f"{tag} LODs rebuilt (body decimated + per-LOD part detail): LOD0 {v['meshes']['ghost7_LOD0']['tris']}, LOD1 {v['meshes']['ghost7_LOD1']['tris']}, LOD2 {v['meshes']['ghost7_LOD2']['tris']} tris; weights <=4, normalized; bones/rest/export settings unchanged; animation FBX untouched",
+    f"{tag2} back-device and hip-device holes filled with smooth membranes (8 rings, boundary fixed, relaxed; bone weights interpolated from the rim) -> back pack shrunk 21x36 cm -> {r['pack_place']['w']*100:.1f}x{r['pack_place']['h']*100:.0f} cm (Spine2 rigid, follows back slope), hip pod 16x15x8.5 cm -> 8x9.8x3 cm (Hips rigid); upper device remains beside the hood (non-hood faces) removed",
+    f"{tag2} armor plate texture: thin dark cracks closed ({r['panel_cracks_specks_fixed']['crack']} texels) and light specks on the suit opened ({r['panel_cracks_specks_fixed']['speck']}); plate/suit boundary re-cut from a 3D-neighbour Gaussian (no jaggies, no bleeding across UV islands) and redrawn with a constant ~2 px dark panel line + normal-map groove + rougher ORM",
+    f"{tag2} neck collar: melted folds smoothed (Taubin, {r['collar_smoothed_verts']} verts, weights unchanged), collar texture replaced by clean suit colour with 3 segment grooves",
+    f"{tag2} new parts and membranes use 64 px texture blocks copied from clean body armor / suit areas (+ graphite and edge-wear variants: chamfer faces are lighter, more metallic, less rough) instead of flat swatches",
+    f"{tag2} LODs: LOD0 {v['meshes']['ghost7_LOD0']['tris']}, LOD1 {v['meshes']['ghost7_LOD1']['tris']}, LOD2 {v['meshes']['ghost7_LOD2']['tris']} tris; weights <=4, normalized; bones/rest/export settings unchanged; animation FBX untouched",
 ]
-ki = [k for k in m["known_issues"] if not k.startswith("remaining AI texture artifacts")]
+drop = ("remaining AI texture artifacts", "new parts are rigid", "glow lines / visor")
+ki = [k for k in m["known_issues"] if not k.startswith(drop)]
 m["known_issues"] = ki + [
-    "remaining AI texture artifacts: jagged dark lines painted on chest/arm plates, mushy neck collar (hands, forearm text, back device, hip device fixed 2026-12-04)",
-    "new parts are rigid: back pack (Spine2) may clip the left shoulder blade on big arm raises; hip pod (Hips) may touch the right thigh in deep crouch",
+    "remaining AI texture artifacts: a few geometry creases on the chest plates (mesh/normal, not paint); hood inner lining near the left neck is a smooth membrane",
+    "new parts are rigid: back pack (Spine2) / hip pod (Hips) checked on Run, CrouchWalk, CrouchKneelIdle, JumpStab, StandStab sample frames - no visible clipping, not every frame checked; pack terminals peek just above the left shoulder line from the front",
     "glow lines / visor are bright cyan base color only - no emission map; the Unity material has no emission",
 ]
 json.dump(m, open(mp, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
