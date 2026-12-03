@@ -539,13 +539,20 @@ namespace ShadowProtocol
                 if (f.hasPrev) { Vector3 dv = clipPos - f.prevClip; dv.y = 0f; vClip = dv.magnitude / dt; }
                 f.prevClip = clipPos; f.hasPrev = true;
                 f.dbgSole = sole; f.dbgV = vClip;
-                bool clipPlanted = sole < plantEnter + 0.015f && vClip < Mathf.Max(0.8f, vBody * 0.6f);
+                // 발이 바닥 높이(0.5cm 이하)까지 내려왔으면 속도 기준을 넉넉히: 방향을 꺾는 동안 내려온 발이 몸 회전 때문에
+                // 월드에서 초속 0.9~1.5m로 쓸려 고정되지 못하고 4프레임 미끄러졌다(2026-12-04). 공중 휘두름은 몸속도의 2배 안팎이라 안 걸린다.
+                bool clipPlanted = sole < plantEnter + 0.015f && (vClip < Mathf.Max(0.8f, vBody * 0.6f)
+                                   || (sole < 0.005f && vClip < Mathf.Max(1.8f, vBody * 1.1f)));
                 bool clipSwing = sole > plantExit || (sole > plantEnter && vClip > Mathf.Max(1.2f, vBody * 0.9f))
                                  || vClip > Mathf.Max(2.0f, vBody * 1.3f);
                 if (clipSwing) f.armed = true;
+                var other = f == lLock ? rLock : lLock;
+                float yawErr = Mathf.Abs(Mathf.DeltaAngle(f.lockYaw, mover.eulerAngles.y));
                 if (allow)
                 {
-                    if (!f.locked && f.armed && clipPlanted)
+                    // 옮겨 딛는 중(호)에는 다시 고정하지 않는다 — 딛기를 끝까지 보여 준다
+                    bool stepping = f.stepArc && f.w > 0.001f;
+                    if (!f.locked && f.armed && clipPlanted && !stepping)
                     {
                         f.locked = true; f.armed = false;
                         f.lockPos = f.w > 0.001f ? f.lastTarget : clipPos; // 지금 보이는 발 자리에서 고정
@@ -553,11 +560,18 @@ namespace ShadowProtocol
                         f.lockYaw = mover.eulerAngles.y;
                     }
                     // 몸 방향이 디딘 뒤 40° 넘게 바뀌면 놓아 새로 딛게 한다(뒤돌 때 다리가 꼬이던 문제)
-                    else if (f.locked && (clipSwing || (clipPos - f.lockPos).sqrMagnitude > lockRelease * lockRelease
-                             || Mathf.Abs(Mathf.DeltaAngle(f.lockYaw, mover.eulerAngles.y)) > 40f))
+                    // 2026-12-04: 제자리에서 돌며 출발할 때 두 발이 같은 프레임에 풀려 디딘 발이 없어지고 발끝이 쓸렸다(초속 3.4m)
+                    // → 방향 때문에 놓는 것은 다른 발이 확실히 디뎌 있을 때만(한 발씩 옮겨 딛기). 100° 넘게 돌면 그래도 놓는다.
+                    // 높이로 든 것이 아니라 빠르기만으로 휘두름이면(멈추며 대기 동작으로 바뀔 때 클립 발이 한 프레임 크게 움직임)
+                    // 역시 다른 발이 디뎌 있을 때만 놓는다(멈출 때 두 발이 함께 풀려 둘 다 4~7cm 떴다, 2026-12-04)
+                    // (멈추는 중일 때만 — 걷는 중 방향을 꺾을 때 이 규칙이 놓아야 할 발을 붙들어 무릎이 꼬였다)
+                    else if (f.locked && ((clipSwing && (sole > plantEnter || vBody > 0.3f || (other.locked && other.w > 0.9f)))
+                             || (clipPos - f.lockPos).sqrMagnitude > lockRelease * lockRelease
+                             || (yawErr > 40f && ((other.locked && other.w > 0.9f) || yawErr > 100f))))
                     {
                         f.locked = false;
                         f.stepArc = !clipSwing; // 바닥에 있는 채로 놓음 → 들어 옮김
+                        if (f.stepArc) f.armed = true; // 옮겨 딛은 뒤 클립 발이 바닥에 있으면 다시 고정
                     }
                 }
                 else f.locked = false;
@@ -570,6 +584,13 @@ namespace ShadowProtocol
                     footRot = Quaternion.Slerp(clipRot, f.lockRot, f.w);
                     Vector3 lp = f.lockPos; lp.y = clipPos.y; // 높이는 클립(발목 굴림)을 따르고 수평만 고정
                     target = Vector3.Lerp(clipPos, lp, f.w);
+                    // 땅 높이는 실제로 발을 놓을 자리에서 다시 잰다(2026-12-04: 경사에서 돌아설 때 놓은 발은 클립 발보다 0.5m 뒤(오르막 쪽)에
+                    // 있는데 클립 발 아래(내리막, 20cm 넘게 낮음) 땅으로 맞춰 경사면에 묻힌 채 끌렸다)
+                    if (lockAllowed && grounded && (target - clipPos).sqrMagnitude > 0.0004f)
+                    {
+                        float gT = GroundY(target, ground, out Vector3 nT);
+                        if (Mathf.Abs(gT - flatRef) < 0.4f) { offset = gT - flatRef; ground = gT; gNormal = nT; }
+                    }
                 }
                 float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
                 if (f.locked && f.w > 0.5f) lift = -sole;           // 디딘 발은 바닥에 정확히
@@ -583,7 +604,16 @@ namespace ShadowProtocol
                 if (f.stepArc)
                 {
                     if (f.locked || f.w <= 0.001f) f.stepArc = false;
-                    else lift = Mathf.Max(lift, 0.07f * Mathf.Sin(Mathf.PI * f.w));
+                    else lift = Mathf.Max(lift, -sole + 0.07f * Mathf.Sin(Mathf.PI * f.w)); // 바닥 기준 높이(클립 발이 바닥 아래여도)
+                }
+                // 놓은 발이 고정 자리에서 클립 발 자리로 따라잡는 동안도 들어서 옮긴다(2026-12-04: 클립 발이 낮게 휘두르는 출발 걸음에서
+                // 따라잡는 발이 바닥 1~2cm로 초속 5m 쓸려 지나갔다). 따라잡을 거리 5cm부터 최고 6cm 호.
+                else if (lockAllowed && !f.locked && f.w > 0.001f)
+                {
+                    Vector3 gap = f.lockPos - clipPos; gap.y = 0f;
+                    float arc = Mathf.Clamp01((gap.magnitude - 0.05f) / 0.1f) * 0.06f;
+                    // 바닥 기준 높이: 출발 걸음에선 클립 발이 바닥보다 5cm 아래라, 클립 기준으로 더하면 바닥 1cm로 쓸려 지나갔다
+                    if (arc > 0f) lift = Mathf.Max(lift, -sole + arc * Mathf.Sin(Mathf.PI * Mathf.Clamp01(f.w)));
                 }
                 if (lift < 0f && !(f.locked && f.w > 0.5f)) lift = 0f; // 내리는 것은 디딘 발만
                 // 휘두르는 발은 발끝 아래 바닥 기준으로도 최소 높이를 지킨다(경사로 오르막에서 발끝이 경사면을 긁으며 지나갔다)

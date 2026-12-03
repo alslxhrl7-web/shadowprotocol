@@ -85,6 +85,26 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
+        /// <summary>경사로 시험(Ramp_W: z −2.5 바닥 → −9.3 캣워크 3.2m). 시작 RunAt(Ramp(), RampStart, 180f)</summary>
+        public static readonly Vector3 RampStart = new Vector3(-13f, 0.1f, -1.2f);
+        public static List<Act> Ramp()
+        {
+            var N = new Vector2(0f, 1f); var S = new Vector2(0f, -1f);
+            return new List<Act>
+            {
+                new Act { name = "가만히", seconds = 0.6f },
+                new Act { name = "오르막 걷기", seconds = 2.2f, move = S },
+                new Act { name = "경사에서 멈춤", seconds = 0.6f },
+                new Act { name = "경사에서 웅크림", seconds = 0.9f, crouch = true },
+                new Act { name = "경사에서 일어남", seconds = 0.7f },
+                new Act { name = "내리막 걷기", seconds = 2.2f, move = N },
+                new Act { name = "경사 아래 멈춤", seconds = 0.5f },
+                new Act { name = "오르막 달리기", seconds = 1.2f, move = S, run = true },
+                new Act { name = "내리막 달리기", seconds = 1.2f, move = N, run = true },
+                new Act { name = "멈춤", seconds = 0.8f },
+            };
+        }
+
         public static void RunAt(List<Act> seq, Vector3 pos, float yaw) { Run(seq); startPos = pos; startYaw = yaw; }
 
         public static void Run(List<Act> seq = null)
@@ -234,7 +254,7 @@ namespace ShadowProtocol.EditorTools
                 string clips = ""; foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.weight > 0.01f) clips += ci.clip.name + ":" + ci.weight.ToString("0.00") + " ";
                 var stI = anim.GetCurrentAnimatorStateInfo(0);
                 clips += (anim.IsInTransition(0) ? "[전환] " : "") + "Speed=" + anim.GetFloat("Speed").ToString("0.00") + " ";
-                Trace.AppendLine($"F{Frame} {clips} v={speed:0.00} hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
+                Trace.AppendLine($"F{Frame} dt={dt:0.0000} {clips} v={speed:0.00}hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
             }
 
             // 발이 바닥 아래로(발목 기준 3cm보다 낮으면)
@@ -260,7 +280,8 @@ namespace ShadowProtocol.EditorTools
                     if (n < 3) continue;
                     Vector3 d = cur - prev; d.y = 0f;
                     float v = d.magnitude / dt;
-                    if (v > 0.5f && speed > 0.3f) Flag("디딘 발 미끄러짐", v, $"{nm} 몸속도 {speed:0.00}");
+                    // 에디터 한 프레임 진행이 가끔 dt 0.002초로 튀면 0.1cm 움직임이 초속 0.5m로 잡혔다 → 그런 프레임은 거른다
+                    if (v > 0.5f && speed > 0.3f && dt >= 0.01f) Flag("디딘 발 미끄러짐", v, $"{nm} 몸속도 {speed:0.00} 이동 {d.magnitude * 100f:0.0}cm dt {dt:0.000}");
                 }
             }
             lastL = lt; lastR = rt;

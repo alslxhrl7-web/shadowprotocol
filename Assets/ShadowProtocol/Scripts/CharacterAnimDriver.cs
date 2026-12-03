@@ -95,7 +95,7 @@ namespace ShadowProtocol
             {
                 // 2026-12-03: 지수 방식은 첫 프레임에 가장 크게 움직여(18%) 웅크림을 풀 때 골반이 한 프레임 9cm 튀었다
                 // → 처음엔 천천히 출발해 가속했다 멈추는 SmoothDamp(전체 시간은 비슷, 한 프레임 최대 약 3cm)
-                crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.11f, Mathf.Infinity, dt);
+                crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
             }
@@ -120,9 +120,15 @@ namespace ShadowProtocol
                 { animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale); }
                 else if (walkNatural > 0f && v > walkNatural * 0.35f)
                 { animSpeed = walkNatural; scale = Mathf.Clamp(v / walkNatural, 0.55f, maxMoveScale); }
-                // 클립이 바뀌는 순간만 부드럽게(0.08초)
-                anim.SetFloat(HSpeed, animSpeed, paramDamp, dt);
-                anim.SetFloat(HMoveScale, scale, paramDamp, dt);
+                // 클립이 바뀌는 순간만 부드럽게(0.08초). 단 멈춤(대기) 쪽으로 내려갈 때는 0.03초:
+                // 몸은 제동 16 m/s²로 0.1초 만에 서는데 0.08초 감쇠면 선 뒤 2~3프레임 걷기 동작이 남았다(2026-12-04, 발은 발 고정 IK가 붙든다)
+                float curSpeed = anim.GetFloat(HSpeed);
+                bool toIdle = animSpeed < curSpeed - 0.05f && v < Mathf.Max(walkNatural, crouchWalkNatural) * 0.35f;
+                // 웅크려 멈추면 대기 = 한쪽 무릎 꿇기(골반 19cm 내려감)라 빠르면 골반이 프레임당 8cm 떨어졌다 → 0.12초로 천천히 꿇는다
+                // (0.12는 멈춘 뒤 웅크려 걷기 동작이 3~4프레임 남아 0.07로 절충)
+                float dmp = toIdle ? (crouch > 0.5f ? 0.07f : 0.03f) : paramDamp;
+                anim.SetFloat(HSpeed, animSpeed, dmp, dt);
+                anim.SetFloat(HMoveScale, scale, dmp, dt);
             }
             else
             {

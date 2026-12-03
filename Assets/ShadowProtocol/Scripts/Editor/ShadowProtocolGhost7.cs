@@ -187,7 +187,7 @@ namespace ShadowProtocol.EditorTools
                 string p = AssetDatabase.GUIDToAssetPath(guid);
                 string n = Path.GetFileNameWithoutExtension(p).ToLowerInvariant();
                 var t = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
-                if (n.Contains("hdrpmask")) continue;
+                if (n.Contains("hdrpmask") || n.Contains("emissive")) continue;
                 if (n.Contains("base") || n.Contains("color") || n.Contains("albedo")) baseTex = t;
                 else if (n.Contains("normal")) { normal = t; SetNormalMap(p); }
                 else if (n.Contains("orm")) { orm = t; SetLinear(p); }
@@ -205,6 +205,12 @@ namespace ShadowProtocol.EditorTools
             mat.SetFloat("_MetallicRemapMin", 0f); mat.SetFloat("_MetallicRemapMax", 1f);
             mat.SetFloat("_SmoothnessRemapMin", 0f); mat.SetFloat("_SmoothnessRemapMax", 1f);
             mat.SetFloat("_AORemapMin", 0f); mat.SetFloat("_AORemapMax", 1f);
+            // 발광(2026-12-04): 텍스처에 발광 맵이 없어 바이저·팔뚝 발광 선·장비 발광 선(기본색의 청록)이 빛나지 않았다 → 청록 부분만 뽑아 발광 맵으로
+            Texture2D emis = baseTex != null ? BuildEmissive(baseTex, texDir + "/ghost7_emissive.png") : null;
+            mat.SetTexture("_EmissiveColorMap", emis);
+            mat.SetColor("_EmissiveColorLDR", Color.white);
+            mat.SetColor("_EmissiveColor", emis != null ? Color.white * EmissiveNits : Color.black);
+            mat.SetFloat("_UseEmissiveIntensity", 0f);
             HDMaterial.ValidateMaterial(mat);
             EditorUtility.SetDirty(mat);
             sb.AppendLine($"[Ghost7] 재질 {MaterialPath}: 기본색 {(baseTex ? baseTex.name : "없음")}, 노멀 {(normal ? normal.name : "없음")}, 마스크 {(mask ? mask.name : "없음")}");
@@ -219,6 +225,37 @@ namespace ShadowProtocol.EditorTools
         static void SetLinear(string p)
         {
             if (AssetImporter.GetAtPath(p) is TextureImporter ti && ti.sRGBTexture) { ti.sRGBTexture = false; ti.SaveAndReimport(); }
+        }
+
+        public static float EmissiveNits = 6f;
+
+        /// <summary>기본색에서 청록(발광 선·바이저)만 남긴 발광 맵. 나머지는 검정.</summary>
+        static Texture2D BuildEmissive(Texture2D baseTex, string outPath)
+        {
+            int w = baseTex.width, h = baseTex.height;
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            Graphics.Blit(baseTex, rt);
+            var prev = RenderTexture.active; RenderTexture.active = rt;
+            var tmp = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tmp.ReadPixels(new Rect(0, 0, w, h), 0, 0); tmp.Apply();
+            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+            var px = tmp.GetPixels();
+            int lit = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                var c = px[i];
+                // 청록: 파랑·초록이 빨강보다 뚜렷이 밝음. 경계는 부드럽게
+                float k = Mathf.Clamp01((Mathf.Min(c.g, c.b) - c.r - 0.18f) / 0.15f) * Mathf.Clamp01((c.b - 0.35f) / 0.2f);
+                if (k > 0f) lit++;
+                px[i] = new Color(c.r * k, c.g * k, c.b * k, 1f);
+            }
+            tmp.SetPixels(px); tmp.Apply();
+            File.WriteAllBytes(Path.Combine(ProjectRoot, outPath), tmp.EncodeToPNG());
+            Object.DestroyImmediate(tmp);
+            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceUpdate);
+            if (AssetImporter.GetAtPath(outPath) is TextureImporter ti) { ti.sRGBTexture = true; ti.maxTextureSize = 2048; ti.SaveAndReimport(); }
+            Debug.Log($"[Ghost7] 발광 맵 {outPath}: 청록 텍셀 {lit}/{px.Length}");
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(outPath);
         }
 
         static Texture2D PackOrm(Texture2D orm, string outPath)
