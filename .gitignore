@@ -49,4 +49,9 @@ Thumbs.db
 *.log
 
 # VARCO·Blender 원본은 git에 올리지 않음(zip으로 따로 보관: Documents/user/_Archives)
-/ArtSource/
+# 단, 다시 만들 수 있도록 Blender 파이썬 스크립트와 작업 기록(.md)은 추적한다(2026-12-03)
+/ArtSource/**
+!/ArtSource/**/
+!/ArtSource/**/*.py
+!/ArtSource/**/*.md
+/ArtSource/**/__pycache__/
