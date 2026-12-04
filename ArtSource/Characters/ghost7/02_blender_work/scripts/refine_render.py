@@ -65,6 +65,30 @@ SETS = {
         ("back_34_noparts", (0.45, 1.0, 1.75), (0.08, 0.10, 1.50), 50, (800, 800)),
         ("hip_side_noparts", (-0.95, -0.25, 1.18), (-0.14, -0.06, 1.12), 50, (800, 800)),
     ],
+    # 4차: 등 가운데, 후드 안감·왼쪽 어깨, 장갑판 가장자리(가슴·어깨·팔·엉덩이)
+    "4": [
+        ("front", (0, -3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("side", (3.6, 0, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("back", (0, 3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("back_close", (0.05, 1.05, 1.42), (0.0, 0.05, 1.36), 50, (800, 800)),
+        ("hood_shoulder", (0.45, 0.75, 1.88), (0.07, 0.06, 1.58), 50, (800, 800)),
+        ("chest_edge", (-0.25, -0.85, 1.45), (-0.05, 0.0, 1.38), 50, (800, 800)),
+        ("arm_R_edge", (-0.42, -0.70, 1.62), (-0.40, 0.0, 1.47), 50, (800, 800)),
+        ("shoulder_L_edge", (0.55, -0.55, 1.70), (0.20, 0.0, 1.50), 50, (800, 800)),
+        ("hip_edge", (-0.70, -0.60, 1.10), (-0.12, -0.03, 1.05), 50, (800, 800)),
+    ],
+    # 5차 본 묶음: 앞·옆·뒤 / 등 가운데·후드 뒤 왼쪽 어깨·오른쪽 아래팔 / 가슴 가장자리·오른쪽 허벅지 위·왼쪽 칼라
+    "5": [
+        ("front", (0, -3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("side", (3.6, 0, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("back", (0, 3.6, 1.0), (0, 0, 0.93), 50, (800, 1000)),
+        ("back_close", (0.05, 1.05, 1.42), (0.0, 0.05, 1.36), 50, (800, 800)),
+        ("hood_shoulder", (0.45, 0.75, 1.88), (0.07, 0.06, 1.58), 50, (800, 800)),
+        ("forearm_R", (-0.58, -0.55, 1.62), (-0.56, 0.0, 1.47), 50, (800, 800)),
+        ("chest_edge", (-0.25, -0.85, 1.45), (-0.05, 0.0, 1.38), 50, (800, 800)),
+        ("thigh_R", (-0.75, -0.55, 1.05), (-0.14, -0.05, 0.98), 50, (800, 800)),
+        ("collar_L", (0.30, -0.55, 1.70), (0.05, -0.02, 1.55), 50, (800, 800)),
+    ],
     # 자세: (이름, 카메라 오프셋(몸 기준: x=왼쪽, y=뒤, z=위), 목표 높이 오프셋, 렌즈, 해상도, (클립, 구간 비율))
     "pose": [
         ("run_back", (1.1, 1.8, 0.4), 0.2, 45, (800, 800), ("Run", 0.45)),
@@ -78,6 +102,51 @@ SETS = {
         ("crouchwalk_front", (-1.0, -1.9, 0.4), 0.0, 45, (800, 800), ("CrouchWalk", 0.6)),
     ],
 }
+# 5차 검사 묶음: 12각도(30도 간격, 3개는 위·아래에서) + 몸통·팔·다리 클로즈업 9장
+_ang = []
+for k in range(12):
+    t = math.radians(k * 30); r = 3.3; hz = (1.0, 1.0, 1.0, 2.2, 1.0, 1.0, 1.0, 1.0, 2.2, 1.0, 0.35, 1.0)[k]
+    _ang.append((f"ang{k * 30:03d}", (r * math.sin(t), -r * math.cos(t), hz), (0, 0, 0.93), 50, (800, 1000)))
+SETS["5c"] = _ang + [
+    ("torso_front", (0.0, -1.3, 1.35), (0, 0, 1.30), 50, (800, 800)),
+    ("torso_back", (0.0, 1.3, 1.35), (0, 0.05, 1.30), 50, (800, 800)),
+    ("torso_L", (1.2, -0.2, 1.35), (0.05, 0, 1.30), 50, (800, 800)),
+    ("arm_L_top", (0.55, -0.3, 2.05), (0.50, 0.0, 1.46), 50, (800, 800)),
+    ("arm_R_front", (-0.50, -0.95, 1.50), (-0.48, 0.0, 1.46), 50, (800, 800)),
+    ("arm_R_back", (-0.50, 0.95, 1.50), (-0.48, 0.0, 1.46), 50, (800, 800)),
+    ("legs_front", (0.0, -1.6, 0.65), (0, 0, 0.60), 50, (800, 800)),
+    ("legs_back", (0.0, 1.6, 0.65), (0, 0, 0.60), 50, (800, 800)),
+    ("hips_R", (-1.0, -0.4, 1.05), (-0.10, 0, 1.00), 50, (800, 800)),
+]
+# 7차: 손 확인 묶음 - 왼손 클로즈업 4각도(손등·손바닥·엄지 쪽 옆·3/4) + 오른손 3/4, 손이 보이는 동작 포즈
+SETS["hand"] = [
+    ("hand_back", (0.83, -0.02, 1.78), (0.82, -0.02, 1.45), 50, (800, 800)),
+    ("hand_palm", (0.83, -0.05, 1.13), (0.82, -0.02, 1.45), 50, (800, 800)),
+    ("hand_side", (0.84, -0.36, 1.46), (0.82, -0.02, 1.44), 50, (800, 800)),
+    ("hand_34", (1.05, -0.26, 1.66), (0.82, -0.02, 1.44), 50, (800, 800)),
+    ("hand_tip", (1.18, -0.10, 1.50), (0.82, -0.02, 1.44), 50, (800, 800)),
+    ("handR_34", (-1.05, -0.26, 1.66), (-0.82, -0.02, 1.44), 50, (800, 800)),
+]
+SETS["handpose"] = [
+    ("idle_hands", (0.55, -1.05, 0.05), 0.0, 55, (800, 800), ("Idle1", 0.3)),
+    ("idle_hands_b", (-0.55, -1.05, 0.05), 0.0, 55, (800, 800), ("Idle1", 0.6)),
+    ("run_hands", (0.85, -0.95, 0.15), 0.05, 55, (800, 800), ("Run", 0.25)),
+    ("run_hands_b", (-0.85, -0.95, 0.15), 0.05, 55, (800, 800), ("Run", 0.75)),
+    ("crouch_hands", (0.8, -0.9, -0.05), -0.1, 55, (800, 800), ("CrouchWalk", 0.4)),
+    ("crouch_hands_b", (-0.8, -0.9, -0.05), -0.1, 55, (800, 800), ("CrouchWalk", 0.8)),
+]
+# 9차: 걷기·웅크림·찌르기에서 손이 어떻게 읽히는지. 목표 자리에 뼈 이름을 쓰면 그 뼈를 기준으로 확대한다.
+SETS["handpose9"] = [
+    ("walk_body", (0.9, -2.3, 0.25), 0.1, 50, (800, 800), ("Walk", 0.25)),
+    ("walk_handL", (0.45, -0.45, 0.10), "LeftHand", 60, (800, 800), ("Walk", 0.25)),
+    ("walk_handR", (-0.45, -0.45, 0.10), "RightHand", 60, (800, 800), ("Walk", 0.75)),
+    ("crouch_body", (-1.0, -2.1, 0.3), 0.0, 50, (800, 800), ("CrouchWalk", 0.4)),
+    ("crouch_handR", (-0.40, -0.50, 0.15), "RightHand", 60, (800, 800), ("CrouchWalk", 0.4)),
+    ("kneel_handL", (0.40, -0.50, 0.15), "LeftHand", 60, (800, 800), ("CrouchKneelIdle", 0.5)),
+    ("standstab_body", (-1.3, -1.8, 0.4), 0.2, 50, (800, 800), ("StandStab", 0.45)),
+    ("standstab_handR", (-0.40, -0.50, 0.15), "RightHand", 60, (800, 800), ("StandStab", 0.45)),
+    ("jumpstab_handR", (-0.40, -0.50, 0.15), "RightHand", 60, (800, 800), ("JumpStab", 0.55)),
+]
 VIEWS = SETS[SET]
 ACT = {}
 def clip_action(clip):
@@ -99,7 +168,7 @@ os.makedirs(tmp, exist_ok=True)
 for v in VIEWS:
     name = v[0]
     if only and name not in only: continue
-    if SET == "pose":
+    if len(v) == 6:   # 동작 포즈 뷰(pose·handpose 묶음)
         _, off, tz, lens, res, (clip, frac) = v
         act = clip_action(clip)
         reset_pose(); arm.animation_data_create()
@@ -110,8 +179,9 @@ for v in VIEWS:
         hip = mw @ arm.pose.bones["Hips"].head
         left = (mw @ arm.pose.bones["LeftUpLeg"].head) - (mw @ arm.pose.bones["RightUpLeg"].head); left.z = 0; left.normalize()
         back = Vector((0, 0, 1)).cross(left)   # 몸 기준 뒤(+Y in rest: left=+X -> up x left = +Y)
-        loc = hip + left * off[0] + back * off[1] + Vector((0, 0, off[2]))
-        tgt = hip + Vector((0, 0, tz))
+        base = mw @ arm.pose.bones[tz].head if isinstance(tz, str) else hip
+        loc = base + left * off[0] + back * off[1] + Vector((0, 0, off[2]))
+        tgt = base + Vector((0, 0, 0 if isinstance(tz, str) else tz))
         add_camera(sc, loc, tgt, lens=lens, name="cam_" + name)
     else:
         _, loc, tgt, lens, res = v
@@ -151,6 +221,9 @@ for v in VIEWS:
                         for e in x.link_edges:
                             y = e.other_vert(x)
                             if y.index not in seen: seen.add(y.index); comp.append(y); st.append(y)
+                    if "ghost7_part" in ob.data.attributes:
+                        if ob.data.attributes["ghost7_part"].data[comp[0].index].value: kill += comp
+                        continue
                     if len(comp) < 4000 and all(len(v[dl_]) == 1 and gi[list(v[dl_].keys())[0]] in ("Spine2", "Hips", "LeftHand", "RightHand")
                                                  and abs(list(v[dl_].values())[0] - 1) < 1e-4 for v in comp):
                         kill += comp

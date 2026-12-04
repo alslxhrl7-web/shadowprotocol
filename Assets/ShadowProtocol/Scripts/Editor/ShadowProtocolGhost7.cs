@@ -65,6 +65,7 @@ namespace ShadowProtocol.EditorTools
             imp.animationType = ModelImporterAnimationType.Human;
             imp.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             imp.importAnimation = false;
+            imp.isReadable = true; // 손이 몸을 파고들지 않게 몸 단면을 메시 꼭짓점에서 잰다(CharacterProceduralPose.BuildTubes)
             imp.importCameras = false; imp.importLights = false; imp.importBlendShapes = false;
             imp.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
             imp.SaveAndReimport();

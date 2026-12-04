@@ -49,56 +49,138 @@ class Kit:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         return bm
 
-# ------------------------------------------------------------------ 손(왼손 기준, 오른손은 거울)
-# 손목 기준점 W(팔뚝 자른 단면 중심)에서 +X가 손가락 방향, -Y가 엄지 쪽(손바닥이 아래, T자세)
-FINGERS = [  # (y, 폭, 두께, 마디 길이 3개, 굽힘 3개(도), 벌림(도))
-    (-0.0320, 0.0190, 0.0170, (0.040, 0.026, 0.021), (12, 20, 15), -6),
-    (-0.0105, 0.0200, 0.0178, (0.044, 0.028, 0.022), (15, 23, 17), -1.5),
-    (0.0110, 0.0190, 0.0170, (0.041, 0.026, 0.021), (19, 27, 19), 3),
-    (0.0315, 0.0160, 0.0150, (0.032, 0.021, 0.018), (24, 31, 21), 7.5),
+# ------------------------------------------------------------------ 손(왼손 기준, 오른손은 거울) - 7차 재설계
+# 손목 기준점 W(팔뚝 자른 단면 중심)에서 +X가 손가락 방향, -Y가 엄지 쪽, +Z가 손등(손바닥이 아래, T자세). Ry(+)는 손바닥 쪽으로 굽힘.
+# 해부학 비율: 가운데 손가락 기준 검지·약지 93%, 새끼 75%, 마디 길이 1 : 0.65 : 0.5, 관절 줄은 새끼 쪽으로 갈수록 낮게.
+# 10차 이완 자세: 힘 뺀 반쯤 쥔 손. 손가락 뼈가 없어 이 모양이 모든 동작에 그대로 보인다.
+# 손가락은 거의 붙이되 서로 0.5mm 이상 띄우고, 엄지는 숙이지 않고 검지 옆에 둔다(숙이면 집게로 읽힌다).
+MID_LEN = 0.090
+FINGERS = [  # (이름, y, 관절 줄 x, z, 폭, 두께, 길이 비, 굽힘 3개(도), 벌림(도), 비틀림(도))
+    ("index",  -0.0270, 0.104, 0.0015, 0.0186, 0.0166, 0.93, (25, 25, 10), -2.5, -2.0),
+    ("middle", -0.0075, 0.107, 0.0025, 0.0194, 0.0172, 1.00, (30, 30, 12), -0.8, 0.0),
+    ("ring",    0.0118, 0.103, 0.0010, 0.0182, 0.0163, 0.93, (35, 35, 14), 0.8, 1.5),
+    ("pinky",   0.0295, 0.095, -0.0025, 0.0157, 0.0140, 0.75, (35, 35, 15), 2.5, 3.5),
 ]
+THUMB = dict(open=-20, drop=10, roll=55, curl=(10, 15))   # 벌림, 숙임, 돌림, 마디 굽힘(도)
+THUMB_ROOT, THUMB_LEN, THUMB_W = (0.032, -0.028, -0.010), (0.040, 0.030, 0.025), (0.0215, 0.0190)   # 엄지 뿌리(W 기준), 손허리·두 마디 길이, 폭·두께
+JCAP = 0.48   # 관절 캡 반지름 / 손가락 두께. 0.5를 넘으면 마디가 불거져 로봇 관절로 읽힌다.
+SEG_RATIO = (1.0, 0.65, 0.5)
+SEG_GAP = 0.0015            # 마디 통이 관절에서 떨어진 거리(관절 캡이 메운다)
+SEG_TAPER = (0.90, 0.80)    # 마디 끝 폭 / 시작 폭(첫·둘째 마디, 끝마디)
+SEG_STEP = 0.97             # 다음 마디 시작 폭 / 앞 마디 끝 폭
 
-def hand(kit, W, half_y, half_z, detail):
+def _seg(kit, M, L, w0, w1, flat, sides, tag, tip, detail):
+    """M의 +X 방향으로 길이 L인 둥근 단면 마디(시작 폭 w0 -> 끝 폭 w1, 두께 = 폭 x flat). tip이면 둥근 끝 캡."""
+    R = M @ T(L / 2, 0, 0) @ Ry(90) @ S(flat, 1, 1)
+    kit.cyl(R, w0 / 2, w1 / 2, L, sides, tag)
+    if tip:
+        bm = kit.bm
+        if detail < 2:
+            r = bmesh.ops.create_uvsphere(bm, u_segments=sides, v_segments=max(4, sides // 2 + 1), radius=w1 / 2,
+                                          matrix=M @ T(L, 0, 0) @ Ry(90) @ S(flat, 1, 1))
+            for f in {f for v in r['verts'] for f in v.link_faces}: f.material_index = tag + WEAR if tag in (ARMOR, DARK, GRAPHITE) else tag
+
+def rounded_slab(kit, M, x0, x1, w0, w1, r, nx, ny, ztop, zbot, tag, side_tag=None):
+    """8차: 둥근 사다리꼴 판(위에서 본 모양: 길이 x0..x1, 폭 w0 -> w1, 네 모서리 반지름 r).
+    격자(nx 줄 x ny 칸, 가장자리로 갈수록 촘촘)로 윗면·아랫면을 만들고 둘레를 옆면으로 잇는다.
+    ztop(u, y, e), zbot(u, y, e): 윗면·아랫면 높이(u = 길이 비율 0..1, y = 가로 위치, e = 둘레까지 거리)."""
+    bm = kit.bm
+    us = [0.5 - 0.5 * math.cos(math.pi * i / (nx - 1)) for i in range(nx)]
+    vs = [-math.cos(math.pi * j / (ny - 1)) for j in range(ny)]
+    top, bot = [], []
+    for u in us:
+        x = x0 + (x1 - x0) * u
+        hw = (w0 + (w1 - w0) * u) / 2
+        d = min(x - x0, x1 - x)
+        hwe = hw - r + math.sqrt(max(r * r - (r - d) ** 2, 0.0)) if d < r else hw
+        rt, rb = [], []
+        for v in vs:
+            y = v * hwe
+            e = min(hwe - abs(y), d)
+            rt.append(bm.verts.new(M @ Vector((x, y, ztop(u, y, e)))))
+            rb.append(bm.verts.new(M @ Vector((x, y, zbot(u, y, e)))))
+        top.append(rt); bot.append(rb)
+    fs = []
+    for i in range(nx - 1):
+        for j in range(ny - 1):
+            fs.append(bm.faces.new((top[i][j], top[i + 1][j], top[i + 1][j + 1], top[i][j + 1])))
+            fs.append(bm.faces.new((bot[i][j], bot[i][j + 1], bot[i + 1][j + 1], bot[i + 1][j])))
+    for f in fs: f.material_index = tag
+    ring = [(0, j) for j in range(ny)] + [(i, ny - 1) for i in range(1, nx)] + [(nx - 1, j) for j in range(ny - 2, -1, -1)] + [(i, 0) for i in range(nx - 2, 0, -1)]
+    st = side_tag if side_tag is not None else (tag + WEAR if tag in (ARMOR, DARK, GRAPHITE) else tag)
+    for k in range(len(ring)):
+        a, b = ring[k], ring[(k + 1) % len(ring)]
+        try:
+            f = bm.faces.new((top[a[0]][a[1]], top[b[0]][b[1]], bot[b[0]][b[1]], bot[a[0]][a[1]])); f.material_index = st
+        except ValueError:
+            pass
+
+def hand(kit, W, half_y, half_z, detail, fingers=None, thumb=None):
+    """fingers·thumb: 손가락 표·엄지 값(기본 = 이완 손 FINGERS·THUMB). 주먹 손(make_stab_props.py)이 굽힘만 바꿔 넣는다."""
+    fingers = FINGERS if fingers is None else fingers; THUMB_ = THUMB if thumb is None else thumb
     M0 = T(*W)
-    bev = (0.0028, 0.0, 0.0)[detail]
     bev_big = 0.006 if detail == 0 else (0.005 if detail == 1 else 0.0)
-    seg = 1
-    jsides = (10, 6, 0)[detail]
-    # 손목 베어링(팔뚝 커프 안으로 1.2cm 들어감): 납작한 타원 원기둥
+    sides = (10, 7, 5)[detail]
+    jsides = (8, 6, 0)[detail]
+    # 손목 베어링(팔뚝 커프 안으로 들어감)
     sides_w = (16, 10, 8)[detail]
     kit.cyl(M0 @ T(0.006, 0, 0) @ Ry(90) @ S(half_z * 0.78, half_y * 0.80, 1), 1, 1, 0.034, sides_w, DARK)
-    # 손바닥 덩어리(손목 쪽이 좁고 손가락 쪽이 넓은 판)
-    kit.box(M0 @ T(0, -0.001, -0.001), 0.020, 0.106, 0.074, 0.034, GRAPHITE, bevel=bev_big, seg=seg, taper=1.19, taper_t=0.88)
-    # 손등 장갑판(밝은 얇은 판, 손바닥 덩어리 위에 얹힘)
-    kit.box(M0 @ T(0, -0.001, 0.0158) @ Ry(-2.5), 0.032, 0.098, 0.058, 0.006, ARMOR, bevel=(0.002, 0.0015, 0)[detail], seg=1, taper=1.13)
+    # 8차: 손바닥 덩어리 = 모서리를 크게 둥글린 손바닥 모양(위에서 본 둥근 사다리꼴, 둘레는 베개처럼 둥글게).
+    # 손등 쪽 윗면은 가로로 살짝 볼록(손등 곡률), 손바닥 쪽 아랫면은 가운데가 살짝 오목(아치).
+    PN = ((10, 8), (6, 5), (3, 3))[detail]
+    CURV = 3.2                                    # 손등 가로 곡률(높이 = -CURV * y^2)
+    def th_(u): return 0.0160 - 0.0020 * u          # 반두께(손목 0.032 -> 손가락 쪽 0.028)
+    def prof_(e, er=0.009): t_ = min(max(e / er, 0.0), 1.0); return 0.35 + 0.65 * math.sqrt(1 - (1 - t_) ** 2)
+    def pal_top(u, y, e): return th_(u) * prof_(e) - CURV * y * y
+    def pal_bot(u, y, e): return -th_(u) * prof_(e) + 0.0050 * max(0.0, 1 - (y / 0.036) ** 2) * prof_(e)
+    MP = M0 @ T(0, -0.002, -0.001) @ Rz(-2.0)
+    rounded_slab(kit, MP, 0.018, 0.105, 0.070, 0.084, 0.014, PN[0], PN[1], pal_top, pal_bot, GRAPHITE)
+    # 손바닥 아치: 가운데가 살짝 오목하게 보이도록 손바닥 양 가장자리 두덩(엄지 두덩·새끼 두덩)
+    if detail < 2:
+        bm = kit.bm
+        for (cx, cy, cz, sx, sy, sz) in ((0.050, -0.030, -0.012, 0.034, 0.022, 0.014), (0.066, 0.027, -0.012, 0.032, 0.013, 0.010)):
+            r = bmesh.ops.create_uvsphere(bm, u_segments=sides, v_segments=max(4, sides // 2), radius=1.0, matrix=M0 @ T(cx, cy, cz) @ S(sx, sy, sz))
+            for f in {f for v in r['verts'] for f in v.link_faces}: f.material_index = GRAPHITE
+    # 8차: 손등 장갑판 = 손등 곡률을 따르는 얇은 판(두께 3mm, 이전의 절반), 손가락 쪽으로 좁아지는 둥근 사다리꼴,
+    # 손목 쪽이 1.5mm 높은 경사. 손바닥 윗면(같은 곡률)에 0.5mm 묻혀 얹힘.
+    QN = ((8, 6), (3, 3), (2, 2))[detail]
+    xa, xb = 0.034, 0.097
+    def pl_bot(u, y, e):
+        x = xa + (xb - xa) * u; uu = (x - 0.018) / (0.105 - 0.018)
+        return th_(uu) - 0.0005 - CURV * y * y + 0.0015 * (1 - u)
+    def pl_top(u, y, e): return pl_bot(u, y, e) + 0.0030 * (0.55 + 0.45 * min(e / 0.003, 1.0))
+    rounded_slab(kit, MP @ Rz(-1.5), xa, xb, 0.054, 0.046, 0.009, QN[0], QN[1], pl_top, pl_bot, ARMOR)
     # 손가락
-    for (y, w, t, Ls, curl, splay) in FINGERS:
-        M = M0 @ T(0.106, y, 0.002) @ Rz(splay)
+    for (_, y, x0, z0, w, t, lr, curl, splay, twist) in fingers:
+        Ls = [MID_LEN * lr * s / sum(SEG_RATIO) for s in SEG_RATIO]
+        M = M0 @ T(x0, y, z0) @ Rz(splay) @ Rx(twist)
+        # 손허리 관절(너클) 캡
+        if jsides: kit.cyl(M @ Rx(90), t * JCAP, t * JCAP, w * 0.98, jsides, DARK)
+        ww = w
         for k in range(3):
             M = M @ Ry(curl[k])
-            r = t * 0.44
-            if jsides:   # 관절 원기둥(축 = 손가락 폭 방향)
-                kit.cyl(M @ Rx(90), r, r, w * 0.84, jsides, DARK)
             L = Ls[k]
+            w0 = ww; w1 = ww * SEG_TAPER[k == 2]
             tip = (k == 2)
-            kit.box(M, r * 0.55 if jsides else 0.0, L - (0.0 if tip else r * 0.35), w * (1 - 0.06 * k), t * (1 - 0.06 * k), ARMOR,
-                    bevel=(bev * (1.5 if tip else 1.0)), seg=seg, taper=(0.72 if tip else 0.92), taper_t=(0.62 if tip else 0.95))
+            _seg(kit, M @ T(SEG_GAP, 0, 0), L - (0.0 if tip else 2 * SEG_GAP), w0, w1, t / w, sides, ARMOR, tip, detail)
             M = M @ T(L, 0, 0)
-    # 엄지: 손바닥 앞쪽(-Y) 손목 가까이에서 앞·아래로
-    # 앞(-Y)·손가락 쪽(+X)으로 뻗고 조금만 내려가며, 마디는 손바닥 아래(+Y·아래)로 감긴다
-    M = M0 @ T(0.036, -0.034, -0.006) @ Rz(-48) @ Ry(10) @ Rx(50)
-    tw, tt = 0.021, 0.019
-    if jsides: kit.cyl(M @ Rx(90), tt * 0.5, tt * 0.5, tw * 0.9, jsides, DARK)
-    kit.box(M, 0.004, 0.034, tw, tt, GRAPHITE, bevel=bev, seg=seg, taper=0.92)
-    M = M @ T(0.034, 0, 0)
-    for k, (L, c) in enumerate(((0.028, 14), (0.024, 18))):
+            ww = w1 * SEG_STEP
+            if jsides and not tip:   # 손가락 관절 캡(조금 굵고 어두운 마디)
+                kit.cyl(M @ Rx(90), ww * t / w * JCAP, ww * t / w * JCAP, ww * 0.98, jsides, DARK)
+    # 엄지: 손바닥 엄지 쪽 손목 가까이에서 시작, 손바닥 쪽으로 돌아 검지와 마주 봄. 손허리 + 2마디.
+    M = M0 @ T(*THUMB_ROOT) @ Rz(THUMB_["open"]) @ Ry(THUMB_["drop"]) @ Rx(THUMB_["roll"])
+    tw, tt = THUMB_W
+    _seg(kit, M, THUMB_LEN[0], tw * 1.15, tw, tt / tw, sides, GRAPHITE, False, detail)   # 손허리(두덩 속으로 이어짐)
+    M = M @ T(THUMB_LEN[0], 0, 0)
+    if jsides: kit.cyl(M @ Rx(90), tt * JCAP, tt * JCAP, tw * 0.98, jsides, DARK)
+    ww = tw
+    for k, (L, c) in enumerate(zip(THUMB_LEN[1:], THUMB_["curl"])):
         M = M @ Ry(c)
-        r = tt * 0.42
-        if jsides: kit.cyl(M @ Rx(90), r, r, tw * 0.82, jsides, DARK)
         tip = (k == 1)
-        kit.box(M, r * 0.55 if jsides else 0.0, L, tw * (0.94 - 0.05 * k), tt * (0.92 - 0.05 * k), ARMOR,
-                bevel=bev * (1.5 if tip else 1.0), seg=seg, taper=(0.72 if tip else 0.92), taper_t=(0.62 if tip else 0.95))
+        _seg(kit, M @ T(0.0015, 0, 0), L - (0.0 if tip else 0.003), ww, ww * (0.9 if not tip else 0.8), tt / tw, sides, ARMOR, tip, detail)
         M = M @ T(L, 0, 0)
+        ww *= 0.88
+        if jsides and not tip: kit.cyl(M @ Rx(90), ww * tt / tw * JCAP, ww * tt / tw * JCAP, ww * 0.98, jsides, DARK)
 
 # ------------------------------------------------------------------ 등 배터리 팩(왼쪽 어깨뼈 뒤, 위가 바깥으로 기욺)
 def back_pack(kit, C, w, h, y_in, depth, tilt, detail, taper=0.8, lean=0.0):

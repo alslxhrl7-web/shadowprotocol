@@ -20,6 +20,8 @@ namespace ShadowProtocol.EditorTools
         public static string Report { get; private set; } = "";
         public static int Frame { get; private set; }
         public static int PauseAtFrame = -1;
+        /// <summary>손이 이 깊이(m)보다 깊이 파고든 프레임에서 한 번 멈춘다(확인 캡처용). 음수면 끔</summary>
+        public static float PauseIfHandPen = -1f;
         /// <summary>이 프레임 구간에서 두 발(발끝) 위치·높이와 발 고정 상태를 Trace에 기록</summary>
         public static int TraceFrom = -1, TraceTo = -1;
         public static readonly StringBuilder Trace = new StringBuilder();
@@ -115,7 +117,7 @@ namespace ShadowProtocol.EditorTools
             lastHipsY = float.NaN; lastYaw = float.NaN; stuckTime = 0f; lContact = rContact = 0; ankleH = -1f;
             Issues.Clear(); counts.Clear(); worst.Clear(); Trace.Clear();
             log = new StringBuilder();
-            player = null; anim = null;
+            player = null; anim = null; handSmr = null; vertClass = null; bodyTris = null;
             Running = true;
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
@@ -212,6 +214,111 @@ namespace ShadowProtocol.EditorTools
                 if (!mine && hit.collider.GetComponentInParent<GuardAI>() == null && hit.point.y > best) best = hit.point.y;
             }
             return float.IsNegativeInfinity(best) ? fallback : best;
+        }
+
+        public static string DbgHandPen = "";
+        static int[] bodyTris;
+        static Mesh bakeBuf;
+
+        static Vector3 ClosestOnTri(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 ab = b - a, ac = c - a, ap = p - a;
+            float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) return a;
+            Vector3 bp = p - b; float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) return b;
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / (d1 - d3));
+            Vector3 cpv = p - c; float d5 = Vector3.Dot(ab, cpv), d6 = Vector3.Dot(ac, cpv);
+            if (d6 >= 0f && d5 <= d6) return c;
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / (d2 - d6));
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+            float den = 1f / (va + vb + vc);
+            return a + ab * (vb * den) + ac * (vc * den);
+        }
+        static int[] vertClass; // 0 몸, 1 손, 2 제외(팔)
+        static SkinnedMeshRenderer handSmr;
+
+        /// <summary>손 꼭짓점이 몸(팔 제외) 표면 안으로 들어간 최대 깊이(m). 가장 가까운 몸 꼭짓점의 법선 기준.</summary>
+        public static float HandPenetration(PlayerController pc)
+        {
+            var an = pc.GetComponentInChildren<Animator>();
+            if (handSmr == null || vertClass == null)
+            {
+                handSmr = null;
+                foreach (var s in pc.GetComponentsInChildren<SkinnedMeshRenderer>()) if (s.enabled && s.gameObject.activeInHierarchy && s.sharedMesh != null && s.sharedMesh.isReadable) { handSmr = s; break; }
+                if (handSmr == null || an == null) return 0f;
+                var bones = handSmr.bones; var bw = handSmr.sharedMesh.boneWeights;
+                int Idx(HumanBodyBones h) { var t = an.GetBoneTransform(h); return t == null ? -2 : System.Array.IndexOf(bones, t); }
+                var hand = new HashSet<int> { Idx(HumanBodyBones.LeftHand), Idx(HumanBodyBones.RightHand) };
+                var arm = new HashSet<int> { Idx(HumanBodyBones.LeftUpperArm), Idx(HumanBodyBones.RightUpperArm), Idx(HumanBodyBones.LeftLowerArm), Idx(HumanBodyBones.RightLowerArm),
+                                             Idx(HumanBodyBones.LeftShoulder), Idx(HumanBodyBones.RightShoulder) };
+                vertClass = new int[bw.Length];
+                for (int i = 0; i < bw.Length; i++)
+                {
+                    int b = bw[i].boneIndex0;
+                    bool anyArm = arm.Contains(b) || hand.Contains(b) || (bw[i].weight1 > 0.2f && (arm.Contains(bw[i].boneIndex1) || hand.Contains(bw[i].boneIndex1)));
+                    vertClass[i] = hand.Contains(b) && bw[i].weight0 > 0.9f ? 1 : anyArm ? 2 : 0;
+                }
+            }
+            if (bakeBuf == null) bakeBuf = new Mesh();
+            handSmr.BakeMesh(bakeBuf, true);
+            var v = bakeBuf.vertices; var n = bakeBuf.normals;
+            if (v.Length != vertClass.Length) return 0f;
+            // 몸 꼭짓점 3cm 격자
+            const float cell = 0.03f;
+            var grid = new Dictionary<long, List<int>>();
+            long Key(int x, int y, int z) => ((long)(x + 4096) << 26) | ((long)(y + 4096) << 13) | (long)(z + 4096);
+            for (int i = 0; i < v.Length; i++)
+            {
+                if (vertClass[i] != 0) continue;
+                long k = Key(Mathf.FloorToInt(v[i].x / cell), Mathf.FloorToInt(v[i].y / cell), Mathf.FloorToInt(v[i].z / cell));
+                if (!grid.TryGetValue(k, out var l)) grid[k] = l = new List<int>();
+                l.Add(i);
+            }
+            // 몸 삼각형(세 꼭짓점 모두 몸)을 무게중심 격자에 — 가장 가까운 "면"과 그 면 법선으로 안팎을 정한다
+            // (꼭짓점 법선 방식은 줄인 메시의 넓은 꼭짓점 간격 때문에 1~3cm 오판이 났다)
+            if (bodyTris == null)
+            {
+                var tri = handSmr.sharedMesh.triangles; var list = new List<int>();
+                for (int t = 0; t < tri.Length; t += 3) if (vertClass[tri[t]] == 0 && vertClass[tri[t + 1]] == 0 && vertClass[tri[t + 2]] == 0) { list.Add(tri[t]); list.Add(tri[t + 1]); list.Add(tri[t + 2]); }
+                bodyTris = list.ToArray();
+            }
+            var tgrid = new Dictionary<long, List<int>>();
+            for (int t = 0; t < bodyTris.Length; t += 3)
+            {
+                Vector3 c = (v[bodyTris[t]] + v[bodyTris[t + 1]] + v[bodyTris[t + 2]]) / 3f;
+                long k = Key(Mathf.FloorToInt(c.x / cell), Mathf.FloorToInt(c.y / cell), Mathf.FloorToInt(c.z / cell));
+                if (!tgrid.TryGetValue(k, out var l)) tgrid[k] = l = new List<int>();
+                l.Add(t);
+            }
+            float worst = 0f;
+            for (int i = 0; i < v.Length; i++)
+            {
+                if (vertClass[i] != 1) continue;
+                int cx = Mathf.FloorToInt(v[i].x / cell), cy = Mathf.FloorToInt(v[i].y / cell), cz = Mathf.FloorToInt(v[i].z / cell);
+                float best = float.MaxValue; Vector3 bestP = Vector3.zero, bestN = Vector3.zero; int bestT = 0;
+                for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++)
+                    if (tgrid.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var l))
+                        foreach (int t in l)
+                        {
+                            Vector3 a = v[bodyTris[t]], b = v[bodyTris[t + 1]], c = v[bodyTris[t + 2]];
+                            Vector3 cp = ClosestOnTri(v[i], a, b, c);
+                            float d = (v[i] - cp).sqrMagnitude;
+                            if (d < best) { best = d; bestP = cp; bestN = Vector3.Cross(b - a, c - a).normalized; bestT = t; }
+                        }
+                if (best > 0.03f * 0.03f) continue; // 표면 3cm 안만
+                float depth = -Vector3.Dot(v[i] - bestP, bestN);
+                if (depth > worst)
+                {
+                    worst = depth;
+                    var bwA = handSmr.sharedMesh.boneWeights;
+                    DbgHandPen = $"손 v{i}({handSmr.bones[bwA[i].boneIndex0].name}) ↔ 몸 면({handSmr.bones[bwA[bodyTris[bestT]].boneIndex0].name}) 법선 {bestN:F2} 거리 {Mathf.Sqrt(best) * 100f:0.0}cm";
+                }
+            }
+            return worst;
         }
 
         static void Check(Vector2 mv)
@@ -312,6 +419,13 @@ namespace ShadowProtocol.EditorTools
             float yaw = Mathf.Atan2(hipLine.x, hipLine.z) * Mathf.Rad2Deg; // 양쪽 엉덩이를 잇는 선의 방향
             if (!float.IsNaN(lastYaw) && Mathf.Abs(Mathf.DeltaAngle(lastYaw, yaw)) > 25f && !busy) Flag("몸 방향 튐", Mathf.Abs(Mathf.DeltaAngle(lastYaw, yaw)), "");
             lastYaw = yaw;
+
+            // 손이 자기 몸을 파고듦(2026-12-04): 실제 스킨 메시를 구워 손 꼭짓점이 몸 표면(법선 기준) 안으로 1cm 넘게 들어가면 기록
+            {
+                float hp = HandPenetration(player);
+                if (hp > 0.01f) Flag("손이 몸 파고듦", hp, $"{hp * 100f:0.0}cm {DbgHandPen}");
+                if (PauseIfHandPen > 0f && hp > PauseIfHandPen) { holding = true; PauseIfHandPen = -1f; }
+            }
 
             // 동작과 속도 불일치
             if (!busy && anim.GetCurrentAnimatorStateInfo(0).IsName("Locomotion"))
