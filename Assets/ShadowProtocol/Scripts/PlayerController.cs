@@ -64,6 +64,7 @@ namespace ShadowProtocol
         [System.NonSerialized] public bool VirtualCrouch;
         /// <summary>켜면 VirtualMove를 카메라가 아닌 월드 XZ 방향으로 해석(봇용)</summary>
         [System.NonSerialized] public bool VirtualMoveIsWorld;
+        bool crouchToggle; // 2026-12-04 사용자 지시: 웅크리기는 누르고 있기가 아니라 한 번 눌러 켜고 끄기. 달리기를 누르면 풀린다
 
         /// <summary>현재 위치의 밝기(LightZone). 경비병 시야 거리 보정에 쓴다.</summary>
         public float Brightness { get; private set; } = LightZone.DefaultBrightness;
@@ -132,8 +133,10 @@ namespace ShadowProtocol
             else if (InputEnabled)
             {
                 input = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
-                wantCrouch = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.C);
-                wantRun = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && !wantCrouch;
+                if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl) || Input.GetKeyDown(KeyCode.C)) crouchToggle = !crouchToggle;
+                wantRun = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (wantRun) crouchToggle = false;
+                wantCrouch = crouchToggle;
             }
 
             if (ForceStand) wantCrouch = false;

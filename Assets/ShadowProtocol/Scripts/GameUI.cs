@@ -693,7 +693,7 @@ namespace ShadowProtocol
                 "  환기구·하역문(정면)·사무동 출입문·캣워크·덕트 중 최소 3곳은 항상 열려 있다.\n" +
                 "· 구역(홀·사무동·서버실)에 들어가면 자동 저장. 실패하면 마지막 체크포인트에서 다시.\n\n" +
                 "<b><color=#59D9FF>조작</color></b>\n" +
-                "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Ctrl/C 웅크리기 · Space 뛰어넘기(낮은 장애물)/슬라이딩(달리는 중)\n" +
+                "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Ctrl/C 웅크리기(누를 때마다 켜고 끔) · Space 뛰어넘기(낮은 장애물)/슬라이딩(달리는 중)\n" +
                 "우클릭 조준 + 좌클릭 던지기 · G 빠른 던지기 · E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
                 "Tab/V 전술 시점 · P/Esc 일시정지 · R 체크포인트 재시작",
                 23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 680f));
