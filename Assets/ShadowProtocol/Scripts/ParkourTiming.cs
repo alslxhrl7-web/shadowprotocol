@@ -23,6 +23,26 @@ namespace ShadowProtocol
         public static float ToImpact(float startFrame, float s) => (ImpactFrame - startFrame) / Fps / s;
         /// <summary>시작 프레임에서 이동 동작으로 넘어가기까지(초, 배율 s)</summary>
         public static float ToExit(float startFrame, float s) => (ExitFrame - startFrame) / Fps / s;
+
+        // 2026-12-04: 칼·주먹을 이보다 일찍 켜면 Blender 27·38프레임에 허벅지를 뚫는다(refine_ai_parts.md 소켓 표, Blender 39 = 클립 38)
+        public const float PropsFrame = 38f;
+        /// <summary>시작 프레임에서 칼·주먹을 켤 때까지(초, 배율 s). 이미 지났으면 0</summary>
+        public static float ToProps(float startFrame, float s) => UnityEngine.Mathf.Max(0f, (PropsFrame - startFrame) / Fps / s);
+
+        // 공중 암살 맞춤(2026-12-04). 경비 쓰러짐 heavyguard_v2·supervisor_v2@HitFall(30fps, 첫 키부터, Blender 5.2 실측, Spine2):
+        // 0~18 비틀거림, 18~30 무너짐, 30 가슴이 바닥 0.3m, 40~ 누운 채 0.2m. 골반은 수평으로 안 움직이고
+        // 몸은 경비 오른쪽 뒤로 눕는다(가슴 오른쪽 0.39/0.31·뒤 0.19/0.17 heavy/supervisor, 머리 오른쪽 0.63). 다리는 왼쪽 앞.
+        /// <summary>쓰러짐 시작 → 가슴이 바닥에 닿기까지(초)</summary>
+        public const float GuardFallToChestDown = 1.0f;
+        /// <summary>누운 경비 가슴의 수평 위치(경비 기준 m, 두 경비 평균)</summary>
+        public const float GuardChestRight = 0.35f, GuardChestBack = 0.18f;
+        /// <summary>칼끝(칼 메시 최저 꼭짓점), 플레이어 transform 기준 앞·오른쪽(m). ghost7@JumpStab 9차-2, Unity 공중 암살 시험 F190 실측(2026-12-04): 앞 0.248, 오른쪽 −0.265, 높이 0.159.
+        /// Blender의 "골반에서 앞 0.5·오른쪽 0.06"과 다른 것은 이 자세에서 골반이 Unity 루트(transform)에서 수평으로 어긋나 있기 때문(Humanoid 루트는 무게중심 기준).</summary>
+        public const float KnifeForward = 0.25f, KnifeRight = -0.265f;
+        /// <summary>공중 암살 때 경비가 볼 방향 = 플레이어 진행 방향을 왼쪽으로 70° 돌린 쪽(도).
+        /// 누운 몸(Unity 실측 F190, 경비 기준 골반→가슴 오른쪽 0.39·뒤 0.18, 골반→머리 오른쪽 0.63·뒤 0.19)과 위 칼끝으로 계산하면
+        /// 플레이어에게서 머리 0.53m(앞쪽), 골반 0.55m(왼쪽), 다리는 왼쪽 뒤로 더 멀리. 0°(등 보이기)는 머리 0.24m로 무릎 밑에 겹쳤다.</summary>
+        public const float GuardYaw = -70f;
     }
 
     /// <summary>

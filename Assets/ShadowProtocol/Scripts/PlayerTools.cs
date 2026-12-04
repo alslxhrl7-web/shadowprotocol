@@ -71,6 +71,7 @@ namespace ShadowProtocol
             if (cam == null) cam = FindAnyObjectByType<ThirdPersonCamera>();
             if (anim == null) anim = GetComponentInChildren<CharacterAnimDriver>();
             if (pose == null) pose = GetComponentInChildren<CharacterProceduralPose>();
+            stabProps = GetComponentInChildren<StabProps>();
             var a = GetComponentInChildren<Animator>();
             if (a != null && a.isHuman) hand = a.GetBoneTransform(HumanBodyBones.RightHand);
             if (hand == null) foreach (var t in GetComponentsInChildren<Transform>()) if (t.name == "RightHand") { hand = t; break; } // Generic 플레이어
@@ -315,6 +316,7 @@ namespace ShadowProtocol
         static readonly int HAssassinSpeed = Animator.StringToHash("AssassinSpeed");
         static readonly int HAssassinStand = Animator.StringToHash("AssassinStand");
         Animator assassinAnim;
+        StabProps stabProps;
         bool assassinChecked, hasAssassinClip, hasStandStab;
 
         bool HasAssassinClip()
@@ -421,7 +423,15 @@ namespace ShadowProtocol
             f.y = 0f;
             if (f.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(f.normalized, Vector3.up);
             // 판정(기절)은 바로, 쓰러지는 모습은 찌르는 순간에 맞춘다
-            if (air) { float dur = AirDuration(-(g.transform.position.y - transform.position.y)); g.FallDelay = dur; g.KnockOut(); StartCoroutine(AirAssassinRoutine(g, dur)); }
+            if (air)
+            {
+                // 쓰러짐 클립은 가슴이 바닥에 닿기까지 1초 → 칼 꽂는 순간(착지)에 가슴이 바닥에 오게
+                // 체공이 길면 늦게 시작, 짧으면 바로 시작하고 빨리 재생(AssassinRoutine 끝에 1로 되돌림)
+                float dur = AirDuration(-(g.transform.position.y - transform.position.y));
+                g.FallDelay = Mathf.Max(0f, dur - ShadowProtocolAssassinTiming.GuardFallToChestDown);
+                SetGuardAnimSpeed(g, Mathf.Max(1f, ShadowProtocolAssassinTiming.GuardFallToChestDown / dur));
+                g.KnockOut(); StartCoroutine(AirAssassinRoutine(g, dur));
+            }
             else if (HasAssassinClip())
             {
                 g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f // 찔린 뒤 잠깐 붙잡혀 있다가 쓰러짐
@@ -504,13 +514,13 @@ namespace ShadowProtocol
             {
                 // 서서 찌르기(2026-12-03): 처음부터 재생, 한 걸음 들어가며(클립 0~8) 경비 중심 0.67m 뒤로 붙고 13프레임에 찌른다
                 Vector3 at = g.transform.position - g.transform.forward * ShadowProtocolStandStabTiming.GuardDistance;
-                return AssassinRoutine(g, HAssassinGround, ShadowProtocolStandStabTiming.Speed, ShadowProtocolStandStabTiming.ToImpact, ShadowProtocolStandStabTiming.ToExit, at, 0f);
+                return AssassinRoutine(g, HAssassinGround, ShadowProtocolStandStabTiming.Speed, ShadowProtocolStandStabTiming.ToImpact, ShadowProtocolStandStabTiming.ToExit, at, 0f, 0f);
             }
             float s = ShadowProtocolAssassinTiming.Speed;
             float impact = ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, s);
             float exit = ShadowProtocolAssassinTiming.ToExit(ShadowProtocolAssassinTiming.GroundStartFrame, s);
             Vector3 dest = g.transform.position - g.transform.forward * 0.55f;
-            return AssassinRoutine(g, HAssassinGround, s, impact, exit, dest, 0f);
+            return AssassinRoutine(g, HAssassinGround, s, impact, exit, dest, 0f, ShadowProtocolAssassinTiming.ToProps(ShadowProtocolAssassinTiming.GroundStartFrame, s));
         }
 
         /// <summary>
@@ -522,16 +532,22 @@ namespace ShadowProtocol
             float clipToImpact = (ShadowProtocolAssassinTiming.ImpactFrame - ShadowProtocolAssassinTiming.AirStartFrame) / ShadowProtocolAssassinTiming.Fps;
             float s = clipToImpact / dur;
             float exit = ShadowProtocolAssassinTiming.ToExit(ShadowProtocolAssassinTiming.AirStartFrame, s);
-            Vector3 toG = g.transform.position - transform.position; toG.y = 0f;
-            Vector3 dest = g.transform.position - (toG.sqrMagnitude > 0.01f ? toG.normalized : transform.forward) * 0.35f;
-            dest.y = g.transform.position.y;
+            // 경비를 플레이어 진행 방향(fwd)에서 GuardYaw만큼 돌려 세워 머리·골반이 플레이어에게서 멀리 눕게 하고,
+            // 누운 가슴이 칼끝 아래 오는 자리에 플레이어를 내린다(플레이어는 fwd를 본다).
+            Vector3 fwd = g.transform.position - transform.position; fwd.y = 0f;
+            fwd = fwd.sqrMagnitude > 0.01f ? fwd.normalized : transform.forward;
+            Transform gt = g.transform;
+            gt.rotation = Quaternion.LookRotation(Quaternion.AngleAxis(ShadowProtocolAssassinTiming.GuardYaw, Vector3.up) * fwd, Vector3.up);
+            Vector3 chest = gt.position + gt.right * ShadowProtocolAssassinTiming.GuardChestRight - gt.forward * ShadowProtocolAssassinTiming.GuardChestBack;
+            Vector3 dest = chest - fwd * ShadowProtocolAssassinTiming.KnifeForward - Vector3.Cross(Vector3.up, fwd) * ShadowProtocolAssassinTiming.KnifeRight;
             if (!HasAssassinClip())
-                return AssassinRoutine(g, 0, 1f, dur, dur + 0.5f, dest, 0.6f);
-            return AssassinRoutine(g, HAssassinAir, s, dur, exit, dest, 0.6f);
+                return AssassinRoutine(g, 0, 1f, dur, dur + 0.5f, dest, 0.6f, -1f, fwd);
+            return AssassinRoutine(g, HAssassinAir, s, dur, exit, dest, 0.6f, ShadowProtocolAssassinTiming.ToProps(ShadowProtocolAssassinTiming.AirStartFrame, s), fwd);
         }
 
-        /// <summary>암살 공통: 슬로모션·클로즈업, 클립 재생, 목표 지점으로 이동(hop = 포물선 높이), 찌르는 순간 타격, 클립이 끝나면 조작 복귀.</summary>
-        System.Collections.IEnumerator AssassinRoutine(GuardAI g, int trigger, float speed, float impact, float exit, Vector3 dest, float hop)
+        /// <summary>암살 공통: 슬로모션·클로즈업, 클립 재생, 목표 지점으로 이동(hop = 포물선 높이), 찌르는 순간 타격, 클립이 끝나면 조작 복귀.
+        /// propsAt = 시작부터 칼·주먹을 켤 때까지(초, 음수면 켜지 않음). face = 바라볼 방향(없으면 경비 쪽).</summary>
+        System.Collections.IEnumerator AssassinRoutine(GuardAI g, int trigger, float speed, float impact, float exit, Vector3 dest, float hop, float propsAt = -1f, Vector3? face = null)
         {
             InTakedown = true;
             bool prevInput = player.InputEnabled;
@@ -554,14 +570,16 @@ namespace ShadowProtocol
             while (t < impact && g != null)
             {
                 t += Time.deltaTime;
+                if (propsAt >= 0f && t >= propsAt) ShowStabProps(true);
                 float k = Mathf.Clamp01(t / impact);
                 transform.position = hop > 0f ? AirArc(start, dest, k) : Vector3.Lerp(start, dest, Mathf.SmoothStep(0f, 1f, k));
-                Vector3 look = g.transform.position - transform.position; look.y = 0f;
+                Vector3 look = face ?? g.transform.position - transform.position; look.y = 0f;
                 if (look.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
                 yield return null;
             }
             transform.position = dest;
             if (cc != null) cc.enabled = ccWas;
+            if (propsAt >= 0f) ShowStabProps(true);
 
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
@@ -579,12 +597,22 @@ namespace ShadowProtocol
 
             float rest = Mathf.Max(0.2f, exit - impact);
             yield return new WaitForSeconds(rest);
+            ShowStabProps(false);
             if (pose != null) pose.overlaySuppressed = false;
             player.MotionLocked = false;
             player.ResetMotion();
             if (GameManager.GameplayActive) player.InputEnabled = prevInput;
+            SetGuardAnimSpeed(g, 1f);
             InTakedown = false;
         }
+
+        static void SetGuardAnimSpeed(GuardAI g, float s)
+        {
+            var a = g != null ? g.GetComponentInChildren<Animator>() : null;
+            if (a != null) a.speed = s;
+        }
+
+        void ShowStabProps(bool on) { if (stabProps != null) stabProps.Show(on); }
 
         // ---------------- 끌기 ----------------
 

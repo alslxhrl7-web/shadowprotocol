@@ -23,6 +23,27 @@ def fcurves_of(action, slot=None):
                         out += list(cb.fcurves)
         return out
 
+def hand_r_mask(me):
+    """오른손 정점(ghost7_part = 3, x < 0) 표시. 작업본 메시에만 있는 속성이다."""
+    import numpy as np
+    n = len(me.vertices); part = np.zeros(n, np.int32); co = np.empty(n * 3)
+    me.attributes["ghost7_part"].data.foreach_get("value", part); me.vertices.foreach_get("co", co)
+    return (part == 3) & (co[0::3] < 0)
+
+def split_hand_r(obj):
+    """obj(ghost7_LODn)에서 오른손을 떼어 새 오브젝트 ghost7_handR_LODn으로 돌려준다(찌르기 때 Unity에서 끄는 손).
+    사본에서 서로 반대쪽 정점을 지우는 방식이라 아마추어·가중치·재질·UV·정점 순서가 그대로다.
+    손은 몸과 정점을 나누지 않는 따로 떨어진 껍데기여야 한다(그래야 법선이 안 바뀐다)."""
+    import bmesh, numpy as np
+    hand = hand_r_mask(obj.data)
+    assert all(len({hand[v] for v in p.vertices}) == 1 for p in obj.data.polygons), "오른손과 몸이 면을 나눠 씀"
+    new = obj.copy(); new.data = obj.data.copy(); new.name = new.data.name = obj.name.replace("_LOD", "_handR_LOD")
+    for c in obj.users_collection: c.objects.link(new)
+    for o, kill in ((obj, hand), (new, ~hand)):
+        bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.nonzero(kill)[0]], context='VERTS'); bm.to_mesh(o.data); bm.free()
+    return new
+
 def setup_render(scene, res=(1200,1500), samples=96, world_gray=0.22):
     scene.render.engine = 'CYCLES'
     prefs = bpy.context.preferences.addons['cycles'].preferences

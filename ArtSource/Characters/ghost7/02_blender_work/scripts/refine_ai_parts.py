@@ -1485,7 +1485,7 @@ if DO_EXPORT:
         pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0); pb.rotation_euler = (0, 0, 0); pb.scale = (1, 1, 1)
     sc.frame_set(1)
     bpy.ops.object.select_all(action='DESELECT')
-    for ob in [arm] + [bodies[i] for i in (0, 1, 2)]: ob.select_set(True)
+    for ob in [arm] + [bodies[i] for i in (0, 1, 2)] + [split_hand_r(bodies[i]) for i in (0, 1, 2)]: ob.select_set(True)   # 오른손은 따로(저장한 작업본은 합쳐진 채)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.export_scene.fbx(filepath=EXP + "/ghost7_final.fbx", bake_anim=False, **COMMON)
     print("EXPORTED ghost7_final.fbx")

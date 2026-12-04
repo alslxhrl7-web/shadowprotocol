@@ -17,6 +17,25 @@ for _, clip in CLIPS:
         sc.frame_set(f); d[f] = {pb.name: (arm.matrix_world @ pb.head).copy() for pb in arm.pose.bones}
     REF[clip] = (f0, f1, d)
 
+def geo(m):
+    """정점마다 [월드 좌표 3, 뼈 가중치 23], 루프마다 [정점 번호, 법선 3, UV 2]"""
+    me = m.data; n = len(me.vertices); L = len(me.loops); M = np.array(m.matrix_world)
+    co = np.empty(n * 3); me.vertices.foreach_get("co", co); co = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+    w = np.zeros((n, len(BONES))); gi = {g.index: BONES.index(g.name) for g in m.vertex_groups if g.name in BONES}
+    for v in me.vertices:
+        for g in v.groups:
+            if g.group in gi: w[v.index, gi[g.group]] = g.weight
+    vi = np.empty(L, np.int32); me.loops.foreach_get("vertex_index", vi)
+    nr = np.empty(L * 3); me.corner_normals.foreach_get("vector", nr)
+    uv = np.empty(L * 2); me.uv_layers[0].data.foreach_get("uv", uv)
+    return np.hstack([co, w]), np.hstack([vi[:, None], nr.reshape(-1, 3) @ M[:3, :3].T, uv.reshape(-1, 2)])
+
+# 오른손 떼기(common.split_hand_r) 기준값: 작업본 메시를 오른손 / 나머지로 갈라 둔다(정점·루프 순서는 그대로)
+SPLIT = {}
+for i in range(3):
+    o = bpy.data.objects[f"ghost7_LOD{i}"]; V, Lp = geo(o); hand = hand_r_mask(o.data); lh = hand[Lp[:, 0].astype(int)]
+    SPLIT[f"ghost7_LOD{i}"] = (V[~hand], Lp[~lh]); SPLIT[f"ghost7_handR_LOD{i}"] = (V[hand], Lp[lh])
+
 def imp(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=path)
@@ -40,6 +59,18 @@ for m in ms:
                           max_influences=infl, armature_mod=any(md.type == 'ARMATURE' for md in m.modifiers),
                           materials=[x.name for x in m.data.materials])
 info["meshes"] = meshes
+# 떼어 낸 오른손 + 몸 = 작업본 메시인지(같은 순서로 정점 좌표·가중치, 루프 법선·UV를 뺀 최대 차)
+by = {m.name: m for m in ms}; split = {}
+for nm, (V0, L0) in SPLIT.items():
+    if nm not in by: continue
+    V, Lp = geo(by[nm]); same = V.shape == V0.shape and Lp.shape == L0.shape
+    split[nm] = dict(verts=len(V), loops=len(Lp), same_counts=same)
+    if same:
+        split[nm].update(pos_max_mm=float(np.abs(V - V0)[:, :3].max() * 1000), weight_max=float(np.abs(V - V0)[:, 3:].max()),
+                         normal_max=float(np.abs(Lp - L0)[:, 1:4].max()), uv_max=float(np.abs(Lp - L0)[:, 4:].max()),
+                         righthand_weight_min=float(V[:, 3 + BONES.index("RightHand")].min()))
+info["hand_split"] = split
+info["hand_split_tris_sum"] = {i: sum(meshes[n]["tris"] for n in (f"ghost7_LOD{i}", f"ghost7_handR_LOD{i}") if n in meshes) for i in range(3)}
 info["images"] = {i.name: [list(i.size), i.filepath] for i in bpy.data.images}
 info["actions"] = [x.name for x in bpy.data.actions]
 R["ghost7_final.fbx"] = info

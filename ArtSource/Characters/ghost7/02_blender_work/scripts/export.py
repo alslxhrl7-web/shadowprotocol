@@ -1,4 +1,7 @@
 # export GHOST-7 final FBX files from ghost7_work.blend
+# 사용: blender -b --factory-startup --python export.py -- [--model-only] [--no-split-hand]
+#  --model-only: 모델 FBX만 쓴다. 이 인자 없이 돌리면 VARCO 클립 4개도 작업본에서 다시 써서, 뒤에 고친 클립(fix_arm_*.py)을 덮어쓴다.
+#  --no-split-hand: 오른손을 떼지 않는다(기본은 ghost7_handR_LOD0~2로 뗀다. common.split_hand_r)
 import bpy, sys
 sys.path.insert(0, "C:/Users/mbc/Documents/user/ShadowProtocol/ArtSource/Characters/ghost7/02_blender_work/scripts")
 from common import *
@@ -6,6 +9,9 @@ bpy.ops.wm.open_mainfile(filepath=WORK + "/ghost7_work.blend")
 sc = bpy.context.scene
 arm = bpy.data.objects["Armature"]
 lods = [bpy.data.objects[f"ghost7_LOD{i}"] for i in range(3)]
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+hands = [] if "--no-split-hand" in ARGS else [split_hand_r(o) for o in lods]   # 작업본은 저장하지 않는다(손이 합쳐진 채로 둔다)
+if "--model-only" in ARGS: CLIPS = []
 
 def reset_pose():
     for pb in arm.pose.bones:
@@ -24,7 +30,7 @@ COMMON = dict(use_selection=True, object_types={'ARMATURE', 'MESH'}, apply_unit_
 
 # model
 arm.animation_data.action = None; reset_pose(); sc.frame_set(1)
-select([arm] + lods)
+select([arm] + lods + hands)
 bpy.ops.export_scene.fbx(filepath=EXP + "/ghost7_final.fbx", bake_anim=False, **COMMON)
 print("EXPORTED ghost7_final.fbx")
 
@@ -42,7 +48,7 @@ for srcname, clip in CLIPS:
     sc.frame_start, sc.frame_end = int(src_act.frame_start) - 1, int(src_act.frame_end) - 1
     sc.name = clip
     sc.frame_set(sc.frame_start)
-    select([arm, lods[0]])
+    select([arm, lods[0]] + hands[:1])
     bpy.ops.export_scene.fbx(filepath=f"{EXP}/ghost7@{clip}.fbx", bake_anim=True, bake_anim_use_all_bones=True,
                              bake_anim_use_nla_strips=False, bake_anim_use_all_actions=False,
                              bake_anim_force_startend_keying=True, bake_anim_step=1.0, bake_anim_simplify_factor=0.0, **COMMON)

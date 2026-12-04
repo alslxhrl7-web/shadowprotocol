@@ -309,7 +309,7 @@ ModelImporter:
       parentName: Armature
       position: {x: 0.002917739, y: 0.0049619335, z: 0.90136683}
       rotation: {x: -0, y: -0, z: -0, w: 1}
-      scale: {x: 1, y: 0.99999964, z: 0.99999964}
+      scale: {x: 1, y: 0.9999993, z: 0.9999993}
     - name: Hips
       parentName: Root
       position: {x: -0.006433364, y: -0.015508816, z: 0.20605499}

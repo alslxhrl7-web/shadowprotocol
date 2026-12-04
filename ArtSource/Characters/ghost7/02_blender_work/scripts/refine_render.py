@@ -15,9 +15,8 @@ SET = os.environ.get("GH_SET", "1")
 bpy.ops.wm.open_mainfile(filepath=blend)
 sc = bpy.context.scene
 LOD = int(os.environ.get("GH_LOD", "0"))
-for i in range(3):
-    ob = bpy.data.objects.get(f"ghost7_LOD{i}")
-    if ob: ob.hide_render = (i != LOD)
+for ob in bpy.data.objects:   # ghost7_LODn과 떼어 낸 오른손 ghost7_handR_LODn(FBX를 불러온 blend)
+    if ob.type == "MESH" and "_LOD" in ob.name: ob.hide_render = not ob.name.endswith(f"_LOD{LOD}")
 if os.environ.get("GH_TEXDIR"):
     for im in bpy.data.images:
         if im.filepath:

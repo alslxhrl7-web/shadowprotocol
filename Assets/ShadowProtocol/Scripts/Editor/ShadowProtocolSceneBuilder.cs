@@ -481,6 +481,8 @@ namespace ShadowProtocol.EditorTools
             pose.mover = owner;
             pose.player = pc;
             SetupAnimator(inst, owner, pc);
+            if (pc != null && path == ShadowProtocolGhost7.ModelPath)
+                inst.AddComponent<StabProps>().prefabs = ShadowProtocolGhost7.Props.Select(n => AssetDatabase.LoadAssetAtPath<GameObject>(ShadowProtocolGhost7.PropPrefabPath(n))).Where(p => p != null).ToArray();
             return inst;
         }
 

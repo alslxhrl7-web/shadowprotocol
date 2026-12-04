@@ -43,6 +43,37 @@ namespace ShadowProtocol.EditorTools
         };
 
         public static string ClipPath(string name) => AnimDir + "ghost7@" + name + ".fbx";
+
+        /// <summary>찌르기 소품(주먹 쥔 오른손, 칼). StabProps가 RightHand 뼈 아래에 붙인다.</summary>
+        public static readonly string[] Props = { "ghost7_prop_fist_R", "ghost7_prop_knife" };
+        public static string PropPrefabPath(string name) => ModelDir + name + ".prefab";
+
+        /// <summary>
+        /// 2026-12-04: Unity가 자식 하나뿐인 빈 루트를 없애거나 축 변환 회전(−90,0,0)을 루트에 남길 수 있어,
+        /// 가져온 계층을 쓰지 않고 루트를 새로 만들어 LOD0 메시만 로컬 0/0/1로 붙인다(refine_ai_parts.md "소켓 규약").
+        /// </summary>
+        static void BuildProp(string name, Material mat, StringBuilder sb)
+        {
+            string fbx = ModelDir + name + ".fbx";
+            if (AssetImporter.GetAtPath(fbx) is ModelImporter mi)
+            {
+                mi.animationType = ModelImporterAnimationType.None;
+                mi.importAnimation = false;
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                mi.SaveAndReimport();
+            }
+            var src = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
+            var mf = src != null ? src.GetComponentsInChildren<MeshFilter>(true).OrderBy(f => f.name.Contains("LOD0") ? 0 : 1).FirstOrDefault() : null;
+            if (mf == null) { sb.AppendLine("[Ghost7] 소품 메시 없음 " + fbx); return; }
+            var root = new GameObject(name);
+            var mesh = new GameObject(mf.name);
+            mesh.transform.SetParent(root.transform, false);
+            mesh.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            mesh.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            PrefabUtility.SaveAsPrefabAsset(root, PropPrefabPath(name));
+            Object.DestroyImmediate(root);
+            sb.AppendLine($"[Ghost7] 소품 {PropPrefabPath(name)}: 메시 {mf.sharedMesh.name} 정점 {mf.sharedMesh.vertexCount}");
+        }
         public static bool Present => AssetImporter.GetAtPath(ModelPath) != null;
 
         static string ProjectRoot => Directory.GetParent(Application.dataPath).FullName;
@@ -57,6 +88,7 @@ namespace ShadowProtocol.EditorTools
             EnsureFolder(AnimDir.TrimEnd('/'));
             if (!CopyIn(SrcDir + "ghost7_final.fbx", ModelPath)) return "[Ghost7] 원본 모델 없음: " + SrcDir + "ghost7_final.fbx";
             foreach (var c in Clips) CopyIn(SrcDir + c.src, ClipPath(c.name));
+            foreach (var p in Props) CopyIn(SrcDir + p + ".fbx", ModelDir + p + ".fbx");
             AssetDatabase.Refresh();
 
             // ---- 모델: Humanoid(아바타는 이 모델), 텍스처 꺼내기 → HDRP 재질
@@ -82,6 +114,7 @@ namespace ShadowProtocol.EditorTools
             imp.SaveAndReimport();
             var avatar = AssetDatabase.LoadAllAssetsAtPath(ModelPath).OfType<Avatar>().FirstOrDefault();
             sb.AppendLine($"[Ghost7] 모델 {ModelPath}: 아바타 {(avatar != null ? avatar.name + " human=" + avatar.isHuman + " valid=" + avatar.isValid : "없음")}");
+            foreach (var p in Props) BuildProp(p, mat, sb);
 
             // ---- 클립: Humanoid, 뼈 대응·기준 자세는 모델과 같게, 수평 이동은 루트 모션(재생 때 버림) → 제자리
             imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);

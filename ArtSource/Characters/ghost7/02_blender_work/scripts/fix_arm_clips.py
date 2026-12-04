@@ -1,5 +1,5 @@
 # 2026-12-04: 클립의 팔 사슬(Arm·ForeArm 회전)만 고쳐 손이 몸을 파고들지 않고 팔 벌림이 게임 상한 안에 들게 한다.
-# 사용: blender -b --factory-startup --python fix_arm_clips.py -- <base.blend> <src_dir> <out_dir> [Clip,Clip,...]
+# 사용: blender -b --factory-startup --python fix_arm_clips.py -- <base.blend> <src_dir> <out_dir> [Clip,Clip,...] [--lift-only]
 #   base.blend: 뼈대·LOD0 작업본 사본(읽기만, 저장 안 함). src_dir: 원래 ghost7@*.fbx. out_dir: 고친 FBX를 쓸 곳.
 # 방법(프레임·좌우마다, 아마추어 공간):
 #   1) 몸 좌표계: forward = 클립 평균 몸 방향, up = Head-Hips(정면 평면 투영), out = 그 팔의 바깥쪽.
@@ -16,6 +16,8 @@
 #   - Run·CrouchWalk 는 Unity 루프 구간(check_hands.TRIM) 안을 원형으로 펴고, 밖 8프레임은 서서히 섞는다(이음매 유지).
 #   - 팔꿈치는 굽힘 축 기준 부호 있는 각의 "변화량"으로 돌린다(거의 펴졌을 때 아래팔이 반대로 넘어가 튀던 문제, 보정 0 이면 원래 그대로).
 #   반드시 원본 클립(_backup_clips_20261204)을 src 로 쓴다.
+# 칼 높이(2026-12-04 밤): STAB_LIFT 에 있는 클립(JumpStab)은 위 단계 뒤에 StabLift 가 칼끝을 표적 높이에서 멈추게 고친다.
+#   --lift-only 는 위 단계를 건너뛴다(src 가 이미 팔을 고친 클립일 때). 원본에서 전부 돌린 결과와 같다(JumpStab 으로 확인).
 import bpy, sys, os, json, math, numpy as np
 from mathutils import Vector, Matrix, Quaternion
 sys.path.insert(0, "C:/Users/mbc/Documents/user/ShadowProtocol/ArtSource/Characters/ghost7/02_blender_work/scripts")
@@ -41,6 +43,33 @@ HAND_OK = 0.0012     # 탐색 단계 손 허용 깊이(m) - 최종 목표 5mm �
 #   StandStab·JumpStab·Roll 은 1차 기준(파고듦 ≤ 5mm) 그대로.
 CLEAR = {"Run": 0.0425, "Walk": 0.0425, "CrouchWalk": 0.0425, "CrouchKneelIdle": 0.0425, "Idle1": 0.0425, "Idle2": 0.0425}
 FORE_OK = 0.008      # 아래팔은 되도록(필수 아님)
+# 칼 높이(2026-12-04): 손을 바닥까지 내려찍는 클립은 쥔 칼(ghost7_prop_knife.fbx)이 바닥에 묻힌다 → 칼끝을 표적(쓰러진 경비 가슴)에서 멈춘다. StabLift 참고
+#   win: 가중이 0→1(내려찍기), 1(꽂은 채), 1→0(뽑기)로 바뀌는 프레임 4개. 둘째 값이 내려찍는 순간(이벤트 시점)이고 표적도 그 프레임에서 정한다.
+#     뽑기는 상체가 돌아 일어서기 시작하는 프레임부터 길게 잡는다(늦게 짧게 뽑으면 팔이 갑자기 펴지고 그 전에 위팔이 어깨 높이로 뜬다)
+#   ease_in·ease_out: 내려찍기·뽑기 가중 곡선(EASE의 이름). 내려찍기는 끝에서 가장 빨라야 찌르기로 읽힌다(smooth는 내려놓는 동작이 된다).
+#     내려찍는 동안 칼은 시작 프레임의 치켜든 자세(어깨 기준)에서 표적으로 이 가중만큼 간다
+#   arc: 내려찍는 손목 길(0 = 직선: 손이 어깨 앞을 스쳐 팔꿈치가 접혔다 펴진다, 1 = 어깨 둘레 호: 팔꿈치 굽힘이 고르다)
+#   fwd·side·height: 표적 = 내려찍는 순간 골반에서 진행 방향 앞, 오른쪽(m), 바닥 위(m)
+#   push·push_frames: 꽂은 뒤 칼끝을 더 밀어 넣는 깊이(m)와 그 프레임 수 - 밀고 멈춘다(박았다 되돌리면 칼이 빠지는 것처럼 보인다)
+#   shoulder_drop·punch_lean·punch_frames: 내려찍는 순간 오른 어깨를 내리는 거리(m), 상체를 더 숙이는 각(도), 그것을 되돌리는 프레임 수
+#     - 충격은 몸으로 준다. 숙임을 키우면 머리가 올라온 오른팔을 덮으므로 어깨(쇄골)를 내린다
+#   pull·pull_lean: 뽑을 때 칼을 제 축 방향으로 빼는 거리(m), 상체를 뒤로 젖히는 각(도, 뽑기 중간에 가장 크다) - 뒤로 당겨 뽑는다
+#   down: 꽂힌 칼이 수평에서 내려간 각(도). 기운 쪽(몸 안쪽)은 원본 그대로
+#   swivel: 쥔 손을 칼 축 둘레로 돌리는 각(도). 칼끝과 칼 방향은 그대로이고 아래팔과 팔꿈치가 손을 따라 돈다. 0이면 팔꿈치가 어깨 위로 솟아
+#     숙인 머리를 가린다. 팔꿈치만 어깨-손목 축으로 돌리면 손목이 60°까지 꺾이고 위팔이 옆으로 수평하게 벌어진다(닭날개).
+#     손목 꺾임은 원본 그대로 둔다(날을 아래팔 쪽으로 더 꺾으면 팔꿈치가 올라간다)
+#   lean_keep·turn_keep: 원본 상체 숙임, 오른 어깨를 앞으로 내민 비틀림을 남기는 비율 - 손이 올라온 만큼 어깨를 표적에서 뗀다(원본의 움직임은 비율대로 남는다)
+#   lean_soft: 줄인 숙임이 이 각(도)부터 눌려 둘째 값에 가까워진다 - 가장 깊이 숙이는 프레임에 머리가 올라온 오른 아래팔을 덮지 않게
+#   look·look_turn: 세운 각, 푼 비틀림 중 목이 되돌리는 비율. 머리는 가슴을 따라 돌므로 조금 되돌려 표적을 보게 한다
+#     (look이 크면 후드가 가슴에 박힌다. look_turn이 0이면 얼굴이 표적보다 오른쪽을 봐 후드 자락이 오른 어깨 덮개에 닿는다)
+STAB_LIFT = {"JumpStab": dict(win=(67, 76, 126, 150), ease_in="cubic", ease_out="smooth", arc=1.0, fwd=0.60, side=0.15, height=0.20,
+                              push=0.015, push_frames=2, shoulder_drop=0.025, punch_lean=1.5, punch_frames=3, pull=0.20, pull_lean=3.0,
+                              down=55.0, swivel=-90.0, lean_keep=0.6, lean_soft=(30.0, 38.0), turn_keep=0.15, look=0.1, look_turn=0.2)}
+LIFT_BONES = ("Spine", "Spine1", "Spine2", "Neck", "LeftArm", "RightShoulder", "RightArm", "RightForeArm", "RightHand")
+SPINE_SHARE = (("Spine", 0.4), ("Spine1", 0.3), ("Spine2", 0.3))   # 상체 회전을 척추 마디에 나누는 비율(한 마디에 몰면 허리가 꺾인다)
+EASE = dict(linear=lambda t: t, quad=lambda t: t * t, cubic=lambda t: t ** 3, quart=lambda t: t ** 4, smooth=lambda t: t * t * (3 - 2 * t))
+REACH_SOFT, REACH_MAX = 0.80, 0.93   # 어깨-손목 거리가 팔 길이의 이 비율부터 눌려 이 비율에 가까워진다(다 펴져 굳지 않게)
+UP = Vector((0, 0, 1))
 
 
 def soft_cap(phi, cap, knee):
@@ -349,7 +378,6 @@ class ClipFix:
     def write(self):
         """Arm·ForeArm 회전 키를 새 값으로(원래 액션을 고친다)"""
         arm = self.rig.arm
-        fcs = {(fc.data_path, fc.array_index): fc for fc in fcurves_of(self.act, self.act.slots[0])}
         stats = {}
         for s in SIDES:
             pa = arm.pose.bones[s + "Arm"].bone; pf = arm.pose.bones[s + "ForeArm"].bone; ps = arm.pose.bones[s + "Shoulder"].bone
@@ -364,21 +392,218 @@ class ClipFix:
                 if qa and a_.dot(qa[-1]) < 0: a_.negate()
                 if qf and f_.dot(qf[-1]) < 0: f_.negate()
                 qa.append(a_); qf.append(f_)
-            for bn, qs in ((s + "Arm", qa), (s + "ForeArm", qf)):
-                dp = f'pose.bones["{bn}"].rotation_quaternion'
-                for k in range(4):
-                    fc = fcs.get((dp, k))
-                    if fc is None:
-                        raise RuntimeError("no fcurve " + dp)
-                    fc.keyframe_points.clear()
-                    fc.keyframe_points.add(len(self.frames))
-                    co = []
-                    for f, q in zip(self.frames, qs): co += [f, q[k]]
-                    fc.keyframe_points.foreach_set("co", co)
-                    for kp in fc.keyframe_points: kp.interpolation = 'LINEAR'
-                    fc.update()
+            set_quat_keys(self.act, s + "Arm", self.frames, qa); set_quat_keys(self.act, s + "ForeArm", self.frames, qf)
             stats[s] = dict(abd_max=round(max(abds), 1), off_max=[round(float(x), 1) for x in np.abs(self.off[s]).max(axis=0)])
         return stats
+
+
+def set_quat_keys(act, bone, frames, qs):
+    """뼈의 rotation_quaternion 키를 프레임마다 새 값으로 바꾼다(선형)"""
+    fcs = {fc.array_index: fc for fc in fcurves_of(act, act.slots[0]) if fc.data_path == f'pose.bones["{bone}"].rotation_quaternion'}
+    if len(fcs) != 4: raise RuntimeError("no fcurve " + bone)
+    for k, fc in fcs.items():
+        fc.keyframe_points.clear(); fc.keyframe_points.add(len(frames))
+        fc.keyframe_points.foreach_set("co", [x for f, q in zip(frames, qs) for x in (f, q[k])])
+        for kp in fc.keyframe_points: kp.interpolation = 'LINEAR'
+        fc.update()
+
+
+def knife_local():
+    """칼 소품 정점(RightHand 뼈 로컬)과 칼끝·폼멜. 칼끝 = 손목에서 가장 먼 정점"""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=EXP + "/ghost7_prop_knife.fbx")
+    new = [o for o in bpy.data.objects if o not in before]
+    bpy.context.view_layer.update()
+    ob = next(o for o in new if o.name.startswith("ghost7_knife_LOD0"))
+    P = [ob.matrix_world @ v.co for v in ob.data.vertices]
+    for o in new:
+        bpy.data.objects.remove(o)
+    tip = max(P, key=lambda p: p.length)
+    return P, tip, max(P, key=lambda p: (p - tip).length)
+
+
+class StabLift:
+    """칼끝이 바닥 아래로 가는 내려찍기를 표적 높이에서 멈추게 고친다. 프레임마다 상체(torso) → 손목 목표(wrist_goal) → 오른팔(arm) 순서.
+    LIFT_BONES의 회전 키만 다시 쓴다(다리·골반·루트와 나머지 뼈의 키는 그대로)."""
+
+    def __init__(self, rig, act, cfg):
+        self.rig, self.act, self.cfg = rig, act, cfg
+        self.pb = rig.arm.pose.bones
+        assert np.allclose(np.array(rig.arm.matrix_world), np.eye(4), atol=1e-6)   # 아래 계산은 아마추어 공간 = 월드, 바닥 z = 0
+        self.verts, self.tip, self.pom = knife_local()
+        rig.use(act)
+        self.frames = list(range(int(act.frame_range[0]), int(act.frame_range[1]) + 1))
+        a0, a1 = cfg["win"][:2]
+        hips = [self.at(f)["Hips"].head.copy() for f in (self.frames[0], self.frames[-1])]
+        self.fwd = hips[1] - hips[0]
+        self.fwd.z = 0
+        self.fwd.normalize()
+        self.right = self.fwd.cross(UP)
+        # 치켜든 자세: 내려찍기를 시작할 때 어깨에서 본 손목 자리와 칼 방향. 낙하하는 동안 이 자세로 버티다 끝에서 내리꽂는다
+        pb = self.at(a0)
+        self.hold_dir = self.knife(pb["RightHand"].matrix)[1]
+        self.hold_wrist = pb["RightHand"].head - pb["RightArm"].head
+        # 표적과 꽂힌 칼 방향: 내려찍는 순간의 원본 자세에서 정한 월드 고정값(꽂힌 칼이 미끄러지지 않게)
+        pb = self.at(a1)
+        d0 = self.knife(pb["RightHand"].matrix)[1]
+        dn = math.radians(cfg["down"])
+        self.target = pb["Hips"].head + self.fwd * cfg["fwd"] + self.right * cfg["side"]
+        self.target.z = cfg["height"]
+        self.stuck_dir = Vector((d0.x, d0.y, 0)).normalized() * math.cos(dn) - UP * math.sin(dn)
+        self.lean_cap = math.pi   # 뽑는 동안 넘지 않을 숙임(꽂은 채 마지막 프레임의 값)
+
+    def at(self, f):
+        self.rig.sc.frame_set(f)
+        return self.pb
+
+    def knife(self, M):
+        """손 행렬에서 (칼끝, 칼 방향, 칼의 가장 낮은 높이)"""
+        tip = M @ self.tip
+        return tip, (tip - M @ self.pom).normalized(), min((M @ p).z for p in self.verts)
+
+    def turn(self, name, q):
+        """뼈를 자기 머리 중심으로 돌린다(자식은 따라간다)"""
+        b = self.pb[name]
+        b.matrix = rot_about(b.head.copy(), q) @ b.matrix
+        bpy.context.view_layer.update()
+
+    def weight(self, f):
+        """(가중, 충격 세기). 충격은 내려찍는 동안 가중과 함께 커졌다가 punch_frames 동안 0으로 돌아간다"""
+        a0, a1, b0, b1 = self.cfg["win"]
+        if f <= a0 or f >= b1:
+            return 0.0, 0.0
+        if f <= a1:
+            w = EASE[self.cfg["ease_in"]]((f - a0) / (a1 - a0))
+            return w, w
+        punch = 1.0 - EASE["smooth"](min((f - a1) / self.cfg["punch_frames"], 1.0))
+        if f <= b0:
+            return 1.0, punch
+        return 1.0 - EASE[self.cfg["ease_out"]]((f - b0) / (b1 - b0)), punch
+
+    def torso(self, f, w, punch):
+        """상체: 원본 숙임·비틀림을 keep 비율로 줄여 척추 세 마디에 나눠 준다(마디마다 중심이 달라 되풀이해 맞춘다).
+        뽑는 동안은 꽂고 있던 때보다 더 숙이지 않고 조금 젖힌다(앞으로 숙이며 뽑으면 밀어 넣는 것처럼 보인다).
+        목은 세운 각과 푼 비틀림의 일부를 되돌리고, 왼팔은 원래 방향을 지킨다(뒤로 뻗어 균형 잡는 모양). 충격만큼 오른 쇄골을 내린다."""
+        pb, cfg = self.pb, self.cfg
+        left = pb["LeftArm"].matrix.to_quaternion()
+
+        def lean():
+            return (pb["Neck"].head - pb["Spine"].head).angle(UP)
+
+        def yaw():   # 0 = 어깨선이 진행 방향과 직각, + = 오른 어깨가 앞
+            sv = pb["RightArm"].head - pb["LeftArm"].head
+            return math.atan2(sv.dot(self.fwd), sv.dot(self.right))
+
+        kept = math.degrees(lean()) * cfg["lean_keep"]
+        kept = math.radians(soft_cap(kept, cfg["lean_soft"][1], cfg["lean_soft"][0]))
+        goal_lean = lean() + w * (kept - lean()) + math.radians(cfg["punch_lean"]) * punch
+        goal_yaw = yaw() * (1 - w * (1 - cfg["turn_keep"]))
+        if f == cfg["win"][2]:
+            self.lean_cap = goal_lean
+        elif f > cfg["win"][2]:
+            goal_lean = min(goal_lean, self.lean_cap) - math.radians(cfg["pull_lean"]) * 4 * w * (1 - w)
+        raised = turned = 0.0
+        for _ in range(3):
+            cut, dyaw = lean() - goal_lean, yaw() - goal_yaw
+            ax = (pb["Neck"].head - pb["Spine"].head).cross(UP).normalized()
+            for name, share in SPINE_SHARE:
+                self.turn(name, Quaternion(-UP, dyaw * share) @ Quaternion(ax, cut * share))
+            raised += cut
+            turned += dyaw
+        self.turn("Neck", Quaternion(UP, turned * cfg["look_turn"]) @ Quaternion(ax, -raised * cfg["look"]))
+        collar = pb["RightArm"].head - pb["RightShoulder"].head
+        self.turn("RightShoulder", Quaternion(collar.cross(-UP), cfg["shoulder_drop"] * punch / collar.length))
+        b = pb["LeftArm"]
+        b.matrix = Matrix.LocRotScale(b.head.copy(), left, b.matrix.to_scale())
+        bpy.context.view_layer.update()
+
+    def wrist_goal(self, f, w, reach0, hand_rot, stuck_rot):
+        """손목 목표. reach0 = 원본 자세에서 어깨→칼끝. 원본 팔 자세는 늘 어깨 기준으로 가져온다(상체를 세워도 팔이 다 펴지지 않는다).
+        내려찍기: 치켜든 자세에서 꽂은 자세로 가중만큼 간다(직선과 어깨 둘레 호 사이, arc) - 가속 곡선이면 끝에서 가장 빠르다.
+        꽂은 채: 칼끝이 표적(처음 몇 프레임은 더 밀어 넣는다). 뽑기: 칼 축 방향으로 빼면서 원본 자세로 돌아간다."""
+        _, a1, b0, _ = self.cfg["win"]
+        S = self.pb["RightArm"].head
+        pushed = EASE["smooth"](min(max((f - a1) / self.cfg["push_frames"], 0.0), 1.0))
+        stuck = self.target - UP * (self.cfg["push"] * pushed)
+        if f <= a1:
+            start, end = self.hold_wrist, stuck - stuck_rot @ self.tip - S   # 끝점은 다 꽂은 손 회전으로 잡는다(프레임마다 달라지면 손목 길이 출렁인다)
+            arc = start.normalized().slerp(end.normalized(), w) * (start.length + (end.length - start.length) * w)
+            return S + start.lerp(end, w).lerp(arc, self.cfg["arc"])
+        if f <= b0:
+            return stuck - hand_rot @ self.tip
+        return (S + reach0).lerp(stuck - self.stuck_dir * (self.cfg["pull"] * (1 - w)), w) - hand_rot @ self.tip
+
+    def arm(self, wrist, hand_rot, fore, w):
+        """오른팔 2관절 풀이. 팔꿈치는 아래팔이 fore(손목 꺾임이 목표와 같아지는 방향)에 가장 가까운 쪽.
+        위팔은 제 축으로 돌려 팔꿈치 굽힘 축을 원본대로 둔다(안 맞추면 팔꿈치가 옆으로 굽고 어깨 덮개가 돌아간다).
+        손이 더 돌아야 하는 회전 중 아래팔 축 성분은 아래팔이 돈다."""
+        pb = self.pb
+        H = pb["RightHand"]
+        S, E = pb["RightArm"].head.copy(), pb["RightForeArm"].head.copy()
+        la, lb = (E - S).length, (H.head - E).length
+        ax = wrist - S
+        d, L = ax.length, la + lb
+        if d > REACH_SOFT * L:   # 가중이 작을 때는 덜 누른다(가중 0에서 원본과 이어지게)
+            soft = L * (REACH_SOFT + (REACH_MAX - REACH_SOFT) * math.tanh((d / L - REACH_SOFT) / (REACH_MAX - REACH_SOFT)))
+            d = min(d + min(1.0, 4 * w) * (soft - d), L * 0.985)
+        ax.normalize()
+        pole = wrist - fore - S
+        pole = (pole - ax * pole.dot(ax)).normalized()
+        ca = (la * la + d * d - lb * lb) / (2 * la * d)
+        E2 = S + ax * (la * ca) + pole * (la * math.sqrt(max(0.0, 1 - ca * ca)))
+        swing = (E - S).rotation_difference(E2 - S)
+        bend0 = swing @ (E - S).cross(H.head - E)   # 팔꿈치 굽힘 평면의 법선: 옮긴 위팔이 가진 것
+        bend1 = (E2 - S).cross(S + ax * d - E2)     # 새 자세의 것
+        v = (E2 - S).normalized()
+        self.turn("RightArm", Quaternion(v, math.atan2(bend0.cross(bend1).dot(v), bend0.dot(bend1))) @ swing)
+        self.turn("RightForeArm", (H.head - E2).rotation_difference(S + ax * d - E2))
+        v = (H.head - E2).normalized()
+        q = hand_rot @ H.matrix.to_quaternion().inverted()
+        twist = (2 * math.atan2(Vector(q[1:]).dot(v), q.w) + math.pi) % (2 * math.pi) - math.pi
+        self.turn("RightForeArm", Quaternion(v, twist))
+        H.matrix = Matrix.LocRotScale(H.head.copy(), hand_rot, H.matrix.to_scale())
+        bpy.context.view_layer.update()
+
+    def frame(self, f):
+        """한 프레임을 고치고 측정값을 돌려준다"""
+        pb, cfg = self.at(f), self.cfg
+        H = pb["RightHand"]
+        w, punch = self.weight(f)
+        if w > 0:
+            tip0, d0, _ = self.knife(H.matrix)
+            rot0 = H.matrix.to_quaternion()
+            D = (self.hold_dir if f <= cfg["win"][1] else d0).slerp(self.stuck_dir, w)
+            hand_rot = Quaternion(D, math.radians(cfg["swivel"]) * w) @ d0.rotation_difference(D) @ rot0
+            fore = hand_rot @ (rot0.inverted() @ (H.head - pb["RightForeArm"].head))   # 손목 꺾임이 원본과 같아지는 아래팔(팔꿈치→손목)
+            reach0 = tip0 - pb["RightArm"].head
+            self.torso(f, w, punch)
+            stuck_rot = Quaternion(self.stuck_dir, math.radians(cfg["swivel"])) @ d0.rotation_difference(self.stuck_dir) @ rot0
+            self.arm(self.wrist_goal(f, w, reach0, hand_rot, stuck_rot), hand_rot, fore, w)
+        h = {n: pb[n].head.copy() for n in ("RightArm", "RightForeArm", "RightHand", "Hips", "Spine", "Neck", "RightLeg")}
+        tip, dk, zmin = self.knife(H.matrix)
+        u, v = h["RightForeArm"] - h["RightArm"], h["RightHand"] - h["RightForeArm"]
+        knee = tip - h["RightLeg"]
+        deg = lambda x: round(math.degrees(x), 1)
+        cm = lambda x: round(x * 100, 1)
+        return dict(f=f, w=round(w, 3), knife_min_cm=cm(zmin), tip_cm=cm(tip.z), tip_fwd_cm=cm((tip - h["Hips"]).dot(self.fwd)),
+                    tip_right_cm=cm((tip - h["Hips"]).dot(self.right)), shoulder_cm=cm(h["RightArm"].z),
+                    tip_knee_cm=cm(math.hypot(knee.x, knee.y)), down=deg(math.asin(-dk.z)), elbow=deg(u.angle(v)), blade_fore=deg(dk.angle(v)),
+                    wrist=deg(H.rotation_quaternion.angle), reach_cm=cm((h["RightHand"] - h["RightArm"]).length),
+                    elbow_up_cm=cm(h["RightForeArm"].z - h["RightArm"].z), lean=deg((h["Neck"] - h["Spine"]).angle(UP)))
+
+    def run(self):
+        Q = {n: [] for n in LIFT_BONES}
+        rows = []
+        for f in self.frames:
+            rows.append(self.frame(f))
+            for n in LIFT_BONES:
+                q = self.pb[n].rotation_quaternion.copy()
+                if Q[n] and q.dot(Q[n][-1]) < 0:
+                    q.negate()
+                Q[n].append(q)
+        for n in LIFT_BONES:
+            set_quat_keys(self.act, n, self.frames, Q[n])
+        return rows
 
 
 COMMON = dict(use_selection=True, object_types={'ARMATURE', 'MESH'}, apply_unit_scale=True, apply_scale_options='FBX_SCALE_ALL',
@@ -410,22 +635,25 @@ def export(rig, act, clip, out_dir):
 
 if __name__ == "__main__":
     a = sys.argv[sys.argv.index('--') + 1:]
+    lift_only = "--lift-only" in a; a = [x for x in a if not x.startswith("--")]   # --lift-only: 이미 팔을 고친 클립에 칼 높이만(STAB_LIFT) 다시 준다
     base, src, out = a[0], a[1], a[2]
     only = a[3].split(",") if len(a) > 3 else CLIPS_ALL
     os.makedirs(out, exist_ok=True)
     rig = Rig(base)
-    for o in bpy.data.objects:   # 내보낼 것만 보이게(다른 LOD는 선택 안 함)
-        pass
     R = {}
     for clip in only:
-        act = rig.import_clip(f"{src}/ghost7@{clip}.fbx")
-        cf = ClipFix(rig, clip, act)
-        log = cf.run()
-        st = cf.write()
+        act = rig.import_clip(f"{src}/ghost7@{clip}.fbx"); R[clip] = {}
+        if not lift_only:
+            cf = ClipFix(rig, clip, act)
+            log = cf.run()
+            st = cf.write()
+            R[clip] = dict(iters=log, fwd=[round(x, 3) for x in cf.fwd], dup_end=cf.dup_end, theta_mean=round(cf.theta_mean, 1), sides=st)
+        if clip in STAB_LIFT:
+            R[clip]["stab_lift"] = StabLift(rig, act, STAB_LIFT[clip]).run()
+            for r in R[clip]["stab_lift"]: print("LIFT", json.dumps(r))
         rig.reset()
         export(rig, act, clip, out)
-        R[clip] = dict(iters=log, fwd=[round(x, 3) for x in cf.fwd], dup_end=cf.dup_end, theta_mean=round(cf.theta_mean, 1), sides=st)
-        print("FIXED", clip, json.dumps(R[clip]), flush=True)
+        print("FIXED", clip, json.dumps({k: v for k, v in R[clip].items() if k != "stab_lift"}), flush=True)
         rig.reset(); bpy.data.actions.remove(act)
     json.dump(R, open(f"{out}/fix_log.json", "w"), indent=1)
     print("FIX DONE")

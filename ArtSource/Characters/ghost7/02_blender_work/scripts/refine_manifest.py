@@ -19,8 +19,10 @@ tag5 = "2026-12-05 AI-artifact pass 5:"
 tag6 = "2026-12-05 AI-artifact pass 6:"
 tag7 = "2026-12-05 AI-artifact pass 7:"
 tag9 = "2026-12-04 hand pass 9:"
+tagS = "2026-12-04 right-hand split:"
+TS = v["hand_split_tris_sum"]   # LOD별 몸 + 떼어 낸 오른손 삼각형 합(verify.py)
 P_ = json.load(open(root + "/02_blender_work/refine_log.json", encoding="utf-8"))["params"]
-m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswith(tag2) or c.startswith(tag3) or c.startswith(tag4) or c.startswith(tag5) or c.startswith(tag6) or c.startswith(tag7) or c.startswith(tag9))] + [
+m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswith(tag2) or c.startswith(tag3) or c.startswith(tag4) or c.startswith(tag5) or c.startswith(tag6) or c.startswith(tag7) or c.startswith(tag9) or c.startswith(tagS))] + [
     f"{tag} melted claw hands removed (wrist cut by plane, capped) -> segmented hard-surface robot hands: palm block + back plate + 4 fingers x 3 segments + thumb 2 segments + metacarpal, joint cylinders, wrist bearing; 100% rigid to LeftHand/RightHand; relaxed half-curl",
     f"{tag} fake glyph text on left forearm (top + underside) and right forearm underside erased; replaced by 3 thin glow lines (left top), 5-segment gauge (left underside), 2 glow lines (right underside); painted from texel 3D positions so lines run straight across UV islands",
     f"{tag} melted cyan device on the RIGHT hip (character's right; appears on the left of a front view) removed",
@@ -29,7 +31,7 @@ m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswit
     f"{tag2} armor plate texture: thin dark cracks closed ({r['panel_cracks_specks_fixed']['crack']} texels) and light specks on the suit opened ({r['panel_cracks_specks_fixed']['speck']}); plate/suit boundary re-cut from a 3D-neighbour Gaussian (no jaggies, no bleeding across UV islands) and redrawn with a constant ~2 px dark panel line + normal-map groove + rougher ORM",
     f"{tag2} neck collar: melted folds smoothed (Taubin, {r['collar_smoothed_verts']} verts, weights unchanged), collar texture replaced by clean suit colour with 3 segment grooves",
     f"{tag2} new parts and membranes use 64 px texture blocks copied from clean body armor / suit areas (+ graphite and edge-wear variants: chamfer faces are lighter, more metallic, less rough) instead of flat swatches",
-    f"{tag2} LODs: LOD0 {v['meshes']['ghost7_LOD0']['tris']}, LOD1 {v['meshes']['ghost7_LOD1']['tris']}, LOD2 {v['meshes']['ghost7_LOD2']['tris']} tris; weights <=4, normalized; bones/rest/export settings unchanged; animation FBX untouched",
+    f"{tag2} LODs: LOD0 {TS['0']}, LOD1 {TS['1']}, LOD2 {TS['2']} tris (body + separate right hand); weights <=4, normalized; bones/rest/export settings unchanged; animation FBX untouched",
     f"{tag3} armor plate creases: diagnosed as normal-map (clay render had almost none) -> inside light plates the normal map is reduced to a 3D-neighbour low-pass ({r['plate_normal_creases_removed_texels']} texels, {P_['plate_nrm_keep']} of the low-frequency volume kept); plate-interior mesh vertices Taubin-smoothed ({r['plate_mesh_smoothed']['verts']} verts, normal-direction <=3 mm, plate borders / >45 deg edges fixed) - abs/chest volume kept",
     f"{tag3} back and hip membranes: shape taken from the mirrored (x -> -x) body side by ray cast, rim mismatch blended in harmonically (back) / faded in over 0.5-3 cm (hip); UVs taken from the mirrored side so armor/suit/belt patterns continue; hip removal radius 7 -> 8.5 cm so the rim sits on the real hip; hip pod re-seated on the waist side",
     f"{tag4} torn plate edges / scattered light chips / dark dots / back-centre drip marks: plate-vs-suit is now decided in 3D (texels voted into 6 mm voxels, 3D Gaussian ~9 mm, trilinear read-back; ~18 mm in the back-centre drip box) so plate shapes agree across UV-island seams; {r['plate_mask_cleanup']['light_chips_removed']} chip texels turned to suit and {r['plate_mask_cleanup']['dark_holes_filled']} hole/dot texels to plate (filled from same-material neighbours), then the smooth boundary + constant panel line are redrawn",
@@ -46,8 +48,9 @@ m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswit
     f"{tag7} texture: faces with degenerate / misplaced / edge-of-island UVs (sampled stray texels: dark diamond on the left thigh, cyan fleck on the left forearm) remapped to an interior texel at the same 3D spot; 4 px edge padding around every body UV island (base / normal / ORM) so filtering and mipmaps never pull old atlas leftovers",
     f"{tag7} geometry: faces with reversed winding after decimation (flat but normal opposite to the surroundings - the dark vertical crease under the front band) re-flipped after normals_make_consistent; right-thigh diagonal fold relaxed",
     f"{tag9} hand rest shape changed from a spread claw to a relaxed half-closed hand (no finger bones, so this shape shows in every clip): finger curl index 25/25/10, middle 30/30/12, ring 35/35/14, little 35/35/15 deg, splay 5 deg total, fingers 7% slimmer with >= 0.5 mm gaps, thumb lies beside the index (open 20, drop 10 deg) growing out of an enlarged thenar pad, slimmer joint caps (pass 10); palm block rounded (pillow edge), back-of-hand plate is a thin 3 mm rounded plate following the knuckle curvature; size, wrist bearing, rigid weights, mirror unchanged",
+    f"{tagS} right-hand faces exported as separate skinned meshes ghost7_handR_LOD0/1/2 (same armature, RightHand 100% rigid, ghost7_mat, UV map1) so Unity can hide the relaxed hand while the fist + knife props are attached to RightHand; ghost7_LOD0/1/2 no longer contain it; vertices / normals / UVs / weights identical, per-LOD triangle sums unchanged ({TS['0']} / {TS['1']} / {TS['2']}); the work blend keeps the hand merged (common.split_hand_r, export.py --model-only)",
 ]
-drop = ("remaining", "new parts are rigid", "glow lines / visor")
+drop = ("remaining", "new parts are rigid", "glow lines / visor", "robot hands touch")   # 아래에서 다시 넣는 줄(안 지우면 돌릴 때마다 쌓인다)
 ki = [k for k in m["known_issues"] if not k.startswith(drop)]
 ov = json.load(open(root + "/02_blender_work/overlap_log.json"))
 hands_max = max(c["hands"]["max_mm"] for c in ov.values())
