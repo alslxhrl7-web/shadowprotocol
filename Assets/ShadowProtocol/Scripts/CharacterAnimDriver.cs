@@ -22,6 +22,8 @@ namespace ShadowProtocol
         public float maxMoveScale = 1.8f;
         [Tooltip("플레이어 Speed·MoveScale 파라미터 감쇠 시간(초)")]
         public float paramDamp = 0.08f;
+        [Tooltip("감속 중일 때 이만큼(초) 뒤의 속도로 동작을 고른다(애니메이터 1프레임 지연·감쇠를 메워 멈춘 몸에 걷기 동작이 남지 않게)")]
+        public float stopLead = 0.03f;
 
         [Header("던지기")]
         public float throwDuration = 1.15f;
@@ -39,7 +41,7 @@ namespace ShadowProtocol
 
         Animator anim;
         Vector3 last;
-        float speed, crouch, crouchVel, layerW, throwTimer, talkTimer;
+        float speed, crouch, crouchVel, layerW, throwTimer, talkTimer, lastV;
         bool hasCrouch, hasThrow, hasSearch, hasDown;
 
         public Animator Animator => anim;
@@ -110,6 +112,11 @@ namespace ShadowProtocol
                 // - 걸을 땐 걷기 클립만, 달릴 땐 달리기 클립만 재생하고 보폭은 재생 속도로 맞춘다 — 둘을 섞는 구간(1.4~5.9 m/s)에서
                 //   다리 자세가 평균나 발이 바닥을 15cm 파고들고, 섞기를 켜고 끄는 순간 골반이 16~18cm 튀었다
                 float v = player.PlanarVelocity.magnitude;
+                // 2026-12-07: 대기로 넘어가는 것이 몸이 거의 선 뒤(웅크림 0.5 m/s 미만, 그 뒤 0.03초면 정지)에야 시작해
+                // 멈춘 몸에 걷기 가중치 0.64~0.85가 1~2프레임 남았다 → 감속 중이면 stopLead초 뒤 속도로 고른다
+                float vNow = v;
+                if (v < lastV) v = Mathf.Max(0f, v - (lastV - v) / dt * stopLead);
+                lastV = vNow;
                 animSpeed = v;
                 scale = 1f;
                 if (crouch > 0.5f)

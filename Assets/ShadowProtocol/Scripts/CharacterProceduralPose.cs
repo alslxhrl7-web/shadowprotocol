@@ -541,9 +541,10 @@ namespace ShadowProtocol
                 f.dbgSole = sole; f.dbgV = vClip;
                 // 발이 바닥 높이(0.5cm 이하)까지 내려왔으면 속도 기준을 넉넉히: 방향을 꺾는 동안 내려온 발이 몸 회전 때문에
                 // 월드에서 초속 0.9~1.5m로 쓸려 고정되지 못하고 4프레임 미끄러졌다(2026-12-04). 공중 휘두름은 몸속도의 2배 안팎이라 안 걸린다.
-                bool clipPlanted = sole < plantEnter + 0.015f && (vClip < Mathf.Max(0.8f, vBody * 0.6f)
+                float plantV = Mathf.Max(0.8f, vBody * 0.6f), swingV = Mathf.Max(1.2f, vBody * 0.9f); // 디딤·휘두름 속도 기준(한 곳)
+                bool clipPlanted = sole < plantEnter + 0.015f && (vClip < plantV
                                    || (sole < 0.005f && vClip < Mathf.Max(1.8f, vBody * 1.1f)));
-                bool clipSwing = sole > plantExit || (sole > plantEnter && vClip > Mathf.Max(1.2f, vBody * 0.9f))
+                bool clipSwing = sole > plantExit || (sole > plantEnter && vClip > swingV)
                                  || vClip > Mathf.Max(2.0f, vBody * 1.3f);
                 if (clipSwing) f.armed = true;
                 var other = f == lLock ? rLock : lLock;
@@ -595,11 +596,15 @@ namespace ShadowProtocol
                 float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
                 if (f.locked && f.w > 0.5f) lift = -sole;           // 디딘 발은 바닥에 정확히
                 // 휘두르는 발은 최소 높이까지(VARCO 걷기는 내딛는 발 뒤꿈치가 바닥을 긁으며 지나간다)
-                if (lockAllowed && !f.locked && vClip > Mathf.Max(1.5f, vBody * 1.1f))
-                {
-                    float k = Mathf.InverseLerp(Mathf.Max(1.5f, vBody * 1.1f), Mathf.Max(2.5f, vBody * 1.6f), vClip);
-                    lift = Mathf.Max(lift, (swingClearance - sole) * k);
-                }
+                // 2026-12-07: 들기가 몸속도×1.1에서 시작해 ×1.6에서야 다 들려, 디딤 기준(×0.6)과의 사이에서 발이 바닥 2cm 안으로
+                // 초속 1.4~2.8m 쓸려 지나갔다(사람처럼 조작 시험 "디딘 발 미끄러짐" 274프레임) → 디딤 기준에서 들기 시작해 휘두름 기준에서 다 든다
+                // 속도는 클립 발과 실제 보이는 발(놓은 뒤 따라잡는 중엔 클립보다 빠름) 중 빠른 쪽. 몸이 거의 서 있으면(0.1~0.3 m/s) 들지 않는다:
+                // 멈추며 대기 동작으로 바뀔 때 클립 발이 빨리 움직여 웅크려 멈춘 발이 9cm 떴다(2026-12-07 시험)
+                Vector3 dT = target - f.lastTarget; dT.y = 0f;
+                float vOut = f.lastTarget != Vector3.zero ? dT.magnitude / dt : 0f;
+                float swingK = lockAllowed && !f.locked
+                    ? Mathf.InverseLerp(plantV, swingV, Mathf.Max(vClip, vOut)) * Mathf.InverseLerp(0.1f, 0.3f, vBody) : 0f;
+                if (swingK > 0f) lift = Mathf.Max(lift, (swingClearance - sole) * swingK);
                 // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다
                 if (f.stepArc)
                 {
@@ -617,12 +622,11 @@ namespace ShadowProtocol
                 }
                 if (lift < 0f && !(f.locked && f.w > 0.5f)) lift = 0f; // 내리는 것은 디딘 발만
                 // 휘두르는 발은 발끝 아래 바닥 기준으로도 최소 높이를 지킨다(경사로 오르막에서 발끝이 경사면을 긁으며 지나갔다)
-                if (lockAllowed && f.toe != null && !f.locked && vClip > Mathf.Max(1.5f, vBody * 1.1f))
+                if (f.toe != null && swingK > 0f)
                 {
-                    float k = Mathf.InverseLerp(Mathf.Max(1.5f, vBody * 1.1f), Mathf.Max(2.5f, vBody * 1.6f), vClip);
                     Vector3 toeNow = f.toe.position;
                     float toeAfter = toeNow.y + offset + lift;
-                    float need = GroundY(toeNow, ground) + swingClearance * k - toeAfter;
+                    float need = GroundY(toeNow, ground) + swingClearance * swingK - toeAfter;
                     if (need > 0f) lift += need;
                 }
                 target.y += offset + lift;
