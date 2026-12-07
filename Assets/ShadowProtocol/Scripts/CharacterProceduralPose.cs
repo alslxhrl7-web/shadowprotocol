@@ -382,6 +382,51 @@ namespace ShadowProtocol
         public float armSpreadMax = 26f;
         public float crouchArmSpreadMax = 34f;
 
+        // 상황별 팔(2026-12-07, 사용자 지시): 평소엔 대기 클립의 곧게 편 팔, 경계하면 굽혀 든 준비 자세, 숨으면 몸에 붙임
+        [Header("상황별 팔(2026-12-07)")]
+        [Tooltip("경계: 이 거리 안의 경비가 의심·경보·수색 중이면(전투 중 제외) 준비 자세")]
+        public float alertRange = 30f;
+        [Tooltip("경계: 팔꿈치를 더 굽히는 각 / 위팔을 앞으로 드는 각 / 아래팔을 몸 앞쪽으로 모으는 각(도)")]
+        public float alertElbow = 30f, alertArmForward = 10f, alertHandsIn = 12f;
+        [Tooltip("숨기: 웅크리거나 이 밝기보다 어두우면 팔을 몸에 붙임")]
+        public float hiddenBrightness = 0.5f;
+        [Tooltip("숨기: 팔 벌림 상한(서 있음 / 웅크림, 도)과 위팔을 뒤로 붙이는 각")]
+        public float hiddenArmSpread = 12f, hiddenCrouchArmSpread = 9f, hiddenArmBack = 6f; // 서 있을 때 11° 이하면 Idle2 손이 허벅지에 9mm 안으로 붙음
+        float alertW, hiddenW;
+
+        /// <summary>경계·숨기 가중을 갱신하고 팔을 덧입힌 뒤, 팔 벌림 상한을 돌려준다(숨을수록 낮아짐)</summary>
+        float ApplySituationArms(float dt, Vector3 right)
+        {
+            bool fighting = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat;
+            bool hidden = player.IsCrouching || player.Brightness < hiddenBrightness;
+            alertW = Mathf.MoveTowards(alertW, !fighting && GuardAlertNear() ? 1f : 0f, dt * 2f);
+            hiddenW = Mathf.MoveTowards(hiddenW, hidden ? 1f : 0f, dt * 2f);
+            float a = Mathf.SmoothStep(0f, 1f, alertW) * (player.IsRunning ? 0f : 1f - crouch); // 웅크리면 무릎에 손이 걸려 서 있을 때만
+            float h = Mathf.SmoothStep(0f, 1f, hiddenW);
+            // 오른쪽 축 기준: 아래를 향한 팔은 음의 회전이 앞으로(위팔 들기·팔꿈치 굽힘), 양의 회전이 뒤로
+            // 걸을 땐 손 모으기를 절반으로: 12° 그대로면 팔 흔들 때 손이 허벅지에 4.5mm까지 붙음
+            float handsIn = alertHandsIn * a * (1f - 0.5f * Mathf.Clamp01(player.PlanarVelocity.magnitude / Mathf.Max(0.1f, player.walkSpeed)));
+            ArmOffset(lUpperArm, rUpperArm, lLowerArm, rLowerArm, mover.forward, right, -alertArmForward * a + hiddenArmBack * h, -alertElbow * a, handsIn);
+            float normal = Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch);
+            return Mathf.Lerp(normal, Mathf.Lerp(hiddenArmSpread, hiddenCrouchArmSpread, crouch), h);
+        }
+
+        bool GuardAlertNear()
+        {
+            foreach (var g in GuardAI.All)
+                if (g != null && !g.IsKnockedOut && g.State != GuardState.Patrol &&
+                    (g.transform.position - mover.position).sqrMagnitude < alertRange * alertRange) return true;
+            return false;
+        }
+
+        /// <summary>양팔 위팔·아래팔을 몸 오른쪽 축으로 돌리고, 아래팔을 앞 축으로 몸 중심 쪽에 모은다</summary>
+        static void ArmOffset(Transform lu, Transform ru, Transform ll, Transform rl, Vector3 fwd, Vector3 right, float upper, float elbow, float handsIn)
+        {
+            Rotate(lu, right, upper); Rotate(ru, right, upper);
+            Rotate(ll, right, elbow); Rotate(rl, right, elbow);
+            Rotate(ll, fwd, handsIn); Rotate(rl, fwd, -handsIn);
+        }
+
         /// <summary>위팔을 정면 평면에 투영해 몸 아래 방향과의 각이 상한을 넘으면 넘는 만큼만 몸 쪽으로(앞뒤 흔들림은 그대로)</summary>
         void ClampArmSpread(Vector3 fwd, float max)
         {
@@ -683,7 +728,7 @@ namespace ShadowProtocol
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
                 if (crouch < 0.99f && !parkour && assassinT < 0f) ApplyStandingStyle(right, 1f - crouch);
-                if (!parkour && assassinT < 0f) ClampArmSpread(fwd, Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch));
+                if (!parkour && assassinT < 0f) ClampArmSpread(fwd, ApplySituationArms(dt, right));
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
             }
