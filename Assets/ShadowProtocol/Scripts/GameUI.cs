@@ -38,6 +38,10 @@ namespace ShadowProtocol
 
         Image gaugeFill;
         RectTransform gaugeFillRect;
+        Image hpFill;
+        GameObject hpFrame;
+        const float HpBarWidth = 296f;
+        Text hpLabel;
         Text gaugeLabel, objectiveText, statusText, throwText, promptText, bannerText, radioText, tutorialText;
         CanvasGroup bannerGroup, radioGroup, tutorialGroup;
         RawImage minimap;
@@ -191,11 +195,22 @@ namespace ShadowProtocol
             {
                 int n = tools.Throwables;
                 string kind = n > 0 ? ThrowablePickup.KindName(tools.NextKind) : "-";
-                throwText.text = n > 0
+                throwText.text = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat
+                    ? "<color=#FF8A70>전투 중</color>   좌클릭 공격 · Space 구르기 · 우클릭 막기(직전에 누르면 반격)"
+                    : n > 0
                     ? $"던질 물건 <b>{n}/{tools.maxThrowables}</b> ({kind})   <color=#9FC>우클릭 조준 · 좌클릭 던지기 · G</color>"
                     : $"던질 물건 <b>0/{tools.maxThrowables}</b>   <color=#889>바닥의 병·캔을 주울 수 있다</color>";
                 if (parkour == null) parkour = tools.GetComponent<ParkourController>();
                 promptText.text = tools.Prompt ?? (parkour != null ? parkour.Prompt : null) ?? "";
+            }
+
+            var pc = PlayerCombat.Instance;
+            SetActive(hpFrame, pc != null && (pc.InCombat || pc.Health01 < 0.999f));
+            if (pc != null)
+            {
+                hpFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * pc.Health01, hpFill.rectTransform.sizeDelta.y);
+                hpFill.color =Color.Lerp(new Color(1f, 0.3f, 0.25f), new Color(0.4f, 1f, 0.6f), pc.Health01);
+                hpLabel.text = pc.InCombat ? "<color=#FF6050>전투</color>" : "체력";
             }
 
             string banner = gm.Banner;
@@ -203,6 +218,7 @@ namespace ShadowProtocol
             if (!string.IsNullOrEmpty(banner)) bannerText.text = banner;
 
             if (tutorialTimer > 0f) tutorialTimer -= dt;
+            if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = Mathf.Min(tutorialTimer, 0.5f); // 전투 중엔 잠입 도움말을 걷는다
             tutorialGroup.alpha = Mathf.Clamp01(tutorialTimer / 0.5f);
 
             UpdateSeen(dt);
@@ -325,8 +341,9 @@ namespace ShadowProtocol
                 $"시간            <b>{FormatTime(gm.Elapsed)}</b>\n" +
                 $"발각 횟수       <b>{gm.Detections}</b>\n" +
                 $"기절시킨 경비   <b>{gm.Knockouts}</b>\n" +
+                $"전투로 쓰러뜨림 <b>{gm.CombatKnockouts}</b>\n" +
                 $"미발각          <b>{undetected}</b>\n" +
-                (won ? $"점수            <b>{gm.Score}</b>" : $"사유            <b>{gm.CaughtBy}에게 붙잡힘</b>");
+                (won ? $"점수            <b>{gm.Score}</b>" : $"사유            <b>{gm.CaughtBy}에게 {gm.LostReason}</b>");
             var hist = PlayerBehaviorLog.History;
             var lines = new List<string>();
             for (int i = Mathf.Max(0, hist.Count - 5); i < hist.Count; i++) lines.Add(hist[i]);
@@ -618,6 +635,13 @@ namespace ShadowProtocol
             statusText = Label(stBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -8f), new Vector2(740f, 30f));
             throwText = Label(stBg.transform, "", 20, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -42f), new Vector2(740f, 30f));
 
+            // 체력(상태 위, 전투 중이거나 다쳤을 때만)
+            var hpBg = Panel("HealthFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 104f), new Vector2(420f, 44f), PanelColor);
+            hpFrame = hpBg.gameObject;
+            Panel("HealthBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(1f, 1f, 1f, 0.12f));
+            hpFill = Panel("HealthFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(0.4f, 1f, 0.6f));
+            hpLabel = Label(hpBg.transform, "", 20, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 40f), FontStyle.Bold);
+
             // 안내 문구·무전 자막(아래 가운데)
             promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 230f), new Vector2(900f, 44f), FontStyle.Bold);
             var radioBg = Panel("Radio", h, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 140f), new Vector2(1100f, 64f), new Color(0.02f, 0.04f, 0.03f, 0.85f));
@@ -695,8 +719,9 @@ namespace ShadowProtocol
                 "<b><color=#59D9FF>조작</color></b>\n" +
                 "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Ctrl/C 웅크리기(누를 때마다 켜고 끔) · Space 뛰어넘기(낮은 장애물)/슬라이딩(달리는 중)\n" +
                 "우클릭 조준 + 좌클릭 던지기 · G 빠른 던지기 · E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
+                "<color=#FF8A70>들키면 전투</color>: 좌클릭 공격(3연타) · Space 구르기 · 우클릭 막기(맞기 직전에 누르면 반격) · 경비 머리 위 !!가 공격 신호\n" +
                 "Tab/V 전술 시점 · P/Esc 일시정지 · R 체크포인트 재시작",
-                23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 680f));
+                23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 745f)); // 전투 조작 한 줄 추가(680 → 745)
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
             var mapRt = NewRect("BriefingMap", f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-50f, -120f), new Vector2(mw, mh));
             var ri = mapRt.gameObject.AddComponent<RawImage>();

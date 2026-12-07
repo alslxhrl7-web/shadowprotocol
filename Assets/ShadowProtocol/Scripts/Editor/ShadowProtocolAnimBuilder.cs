@@ -42,7 +42,8 @@ namespace ShadowProtocol.EditorTools
         /// <summary>게임에 쓰는 주인공 모델</summary>
         public static string PlayerGameModelPath => PlayerIsGhost7 ? ShadowProtocolGhost7.ModelPath : ModelPath(Player);
         public static float PlayerGameHeight => PlayerIsGhost7 ? ShadowProtocolGhost7.TargetHeight : 1.705f;
-        static readonly string[] Ghost7Clips = { "Run", "CrouchWalk", "Roll", "JumpStab", "StandStab", "Walk", "Idle", "CrouchIdle" };
+        static readonly string[] Ghost7Clips = { "Run", "CrouchWalk", "Roll", "JumpStab", "StandStab", "Walk", "Idle", "CrouchIdle",
+            "Attack1", "Attack2", "Attack3", "HitReact", "Block" }; // 전투(2026-12-07, VARCO 제작 중): ghost7@<이름>.fbx가 생기면 저절로 쓴다
         /// <summary>게임 클립 이름 → 로봇 클립 이름(웅크린 대기 = VARCO crouch_kneel_idle, 한쪽 무릎 꿇고 경계)</summary>
         static string Ghost7Name(string name) => name == "CrouchIdle" ? "CrouchKneelIdle" : name;
         static AnimationClip Ghost7Clip(string name)
@@ -100,6 +101,22 @@ namespace ShadowProtocol.EditorTools
             new ClipDef(Captain, "FastWalk", true),
         };
 
+        /// <summary>경비 전투 클립(2026-12-07, VARCO 제작 중): Final/&lt;모델&gt;@Attack·HitReact.fbx가 있으면 Defs처럼 설정·사용, 없으면 대체 클립(Talk·HitFall).</summary>
+        static readonly ClipDef[] CombatDefs =
+        {
+            new ClipDef(Heavy, "Attack", false), new ClipDef(Heavy, "HitReact", false),
+            new ClipDef(Captain, "Attack", false), new ClipDef(Captain, "HitReact", false),
+        };
+
+        static System.Collections.Generic.IEnumerable<ClipDef> AllDefs
+        {
+            get
+            {
+                foreach (var d in Defs) yield return d;
+                foreach (var d in CombatDefs) if (AssetImporter.GetAtPath(d.File) != null) yield return d;
+            }
+        }
+
         [MenuItem("ShadowProtocol/Setup Animations")]
         public static void Setup()
         {
@@ -119,7 +136,7 @@ namespace ShadowProtocol.EditorTools
 
         public static void ConfigureImporters()
         {
-            foreach (var d in Defs)
+            foreach (var d in AllDefs)
             {
                 string p = d.File;
                 var imp = AssetImporter.GetAtPath(p) as ModelImporter;
@@ -306,7 +323,7 @@ namespace ShadowProtocol.EditorTools
         public static AnimationClip Clip(string who, string name)
         {
             if (who == Player) { var g7 = Ghost7Clip(name); if (g7 != null) return g7; }
-            foreach (var d in Defs)
+            foreach (var d in AllDefs)
             {
                 if (d.name != name || d.who != who) continue;
                 if (PlayerGeneric && who == Player)
@@ -409,10 +426,20 @@ namespace ShadowProtocol.EditorTools
             AssetDatabase.SaveAssets();
         }
 
+        /// <summary>
+        /// 빈 컨트롤러. 2026-12-07: 예전에는 지우고 새로 만들어 GUID가 바뀌었고, 열린 씬의 Animator 7개가 None이 됐다
+        /// → 있으면 같은 에셋(GUID 유지)의 파라미터·레이어·하위 에셋(상태 머신·상태·블렌드 트리·전환)을 비우고 기본 레이어만 다시 둔다.
+        /// </summary>
         static AnimatorController NewController(string path)
         {
-            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(path) != null) AssetDatabase.DeleteAsset(path);
-            return AnimatorController.CreateAnimatorControllerAtPath(path);
+            var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(path);
+            if (ctrl == null) return AnimatorController.CreateAnimatorControllerAtPath(path);
+            ctrl.parameters = new AnimatorControllerParameter[0];
+            ctrl.layers = new AnimatorControllerLayer[0];
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (o != ctrl) Object.DestroyImmediate(o, true);
+            ctrl.AddLayer("Base Layer");
+            return ctrl;
         }
 
         static void BuildPlayer(AvatarMask mask)
@@ -503,6 +530,7 @@ namespace ShadowProtocol.EditorTools
                 outT.exitTime = pk == "Vault" ? ShadowProtocolParkourTiming.VaultEnd : ShadowProtocolParkourTiming.SlideEnd;
                 outT.duration = 0.15f;
             }
+            ShadowProtocolCombatAnim.AddPlayer(ctrl, state, Clip);
 
             // 상체 레이어: 던지기(가중치는 스크립트가 던질 때만 올린다)
             ctrl.AddLayer("UpperBody");
@@ -533,6 +561,7 @@ namespace ShadowProtocol.EditorTools
             t2.hasExitTime = true;
             t2.exitTime = 0.9f;
             t2.duration = 0.2f;
+            ShadowProtocolCombatAnim.AddPlayerBlock(sm, empty, Clip(Player, "Block"));
             EditorUtility.SetDirty(ctrl);
         }
 
@@ -585,6 +614,7 @@ namespace ShadowProtocol.EditorTools
             var up = fall.AddTransition(loco);
             up.AddCondition(AnimatorConditionMode.IfNot, 0f, "Down");
             up.hasExitTime = false; up.duration = 0.4f;
+            ShadowProtocolCombatAnim.AddGuard(ctrl, loco, who, Clip);
 
             // 무전 몸짓(상체). 가중치는 스크립트가 무전할 때만 올린다.
             ctrl.AddLayer("Radio");

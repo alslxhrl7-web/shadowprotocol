@@ -52,13 +52,14 @@ namespace ShadowProtocol
         public static int Throwables = 1;
         public static bool Extract;
         public static float Elapsed;
-        public static int Detections, Knockouts;
+        public static int Detections, Knockouts, CombatKnockouts;
+        public static float CombatDamage;
         public static readonly HashSet<int> SavedKeys = new HashSet<int>();
 
         public static void Clear()
         {
             Has = false; Index = -1; Label = null; Throwables = 1; Extract = false;
-            Elapsed = 0f; Detections = 0; Knockouts = 0;
+            Elapsed = 0f; Detections = 0; Knockouts = 0; CombatKnockouts = 0; CombatDamage = 0f;
             SavedKeys.Clear();
             PuzzleState.NewRun();
         }

@@ -6,8 +6,8 @@ mp = root + "/05_final_export/ghost7.manifest.json"
 m = json.load(open(mp, encoding="utf-8"))
 v = json.load(open(root + "/02_blender_work/verify_log.json"))["ghost7_final.fbx"]
 r = json.load(open(root + "/02_blender_work/refine_log.json", encoding="utf-8"))["log"]
-assert v["bone_names_ok"] and v["hierarchy_ok"] and v["bones"] == 23
-m["date"] = "2026-12-04"
+assert v["bone_names_ok"] and v["hierarchy_ok"] and v["bones"] == 53   # 몸 23 + 손가락 30(fingers.py)
+m["date"] = "2026-12-07"; m["bones"] = v["bones"]
 m["lods"] = {k: dict(tris=x["tris"], verts=x["verts"], max_influences=x["max_influences"]) for k, x in v["meshes"].items()}
 m["height_m"] = v["meshes"]["ghost7_LOD0"]["height"]; m["feet_min_z_m"] = v["meshes"]["ghost7_LOD0"]["min_z"]
 m["material"]["texture_swatches"] = "new hard-surface parts use 4 flat 32px swatches in unused atlas texels (armor / dark rubber / graphite / cyan glow)"
@@ -20,9 +20,10 @@ tag6 = "2026-12-05 AI-artifact pass 6:"
 tag7 = "2026-12-05 AI-artifact pass 7:"
 tag9 = "2026-12-04 hand pass 9:"
 tagS = "2026-12-04 right-hand split:"
+tagF = "2026-12-07 finger bones:"
 TS = v["hand_split_tris_sum"]   # LOD별 몸 + 떼어 낸 오른손 삼각형 합(verify.py)
 P_ = json.load(open(root + "/02_blender_work/refine_log.json", encoding="utf-8"))["params"]
-m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswith(tag2) or c.startswith(tag3) or c.startswith(tag4) or c.startswith(tag5) or c.startswith(tag6) or c.startswith(tag7) or c.startswith(tag9) or c.startswith(tagS))] + [
+m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswith(tag2) or c.startswith(tag3) or c.startswith(tag4) or c.startswith(tag5) or c.startswith(tag6) or c.startswith(tag7) or c.startswith(tag9) or c.startswith(tagS) or c.startswith(tagF))] + [
     f"{tag} melted claw hands removed (wrist cut by plane, capped) -> segmented hard-surface robot hands: palm block + back plate + 4 fingers x 3 segments + thumb 2 segments + metacarpal, joint cylinders, wrist bearing; 100% rigid to LeftHand/RightHand; relaxed half-curl",
     f"{tag} fake glyph text on left forearm (top + underside) and right forearm underside erased; replaced by 3 thin glow lines (left top), 5-segment gauge (left underside), 2 glow lines (right underside); painted from texel 3D positions so lines run straight across UV islands",
     f"{tag} melted cyan device on the RIGHT hip (character's right; appears on the left of a front view) removed",
@@ -49,6 +50,7 @@ m["changes"] = [c for c in m["changes"] if not (c.startswith(tag) or c.startswit
     f"{tag7} geometry: faces with reversed winding after decimation (flat but normal opposite to the surroundings - the dark vertical crease under the front band) re-flipped after normals_make_consistent; right-thigh diagonal fold relaxed",
     f"{tag9} hand rest shape changed from a spread claw to a relaxed half-closed hand (no finger bones, so this shape shows in every clip): finger curl index 25/25/10, middle 30/30/12, ring 35/35/14, little 35/35/15 deg, splay 5 deg total, fingers 7% slimmer with >= 0.5 mm gaps, thumb lies beside the index (open 20, drop 10 deg) growing out of an enlarged thenar pad, slimmer joint caps (pass 10); palm block rounded (pillow edge), back-of-hand plate is a thin 3 mm rounded plate following the knuckle curvature; size, wrist bearing, rigid weights, mirror unchanged",
     f"{tagS} right-hand faces exported as separate skinned meshes ghost7_handR_LOD0/1/2 (same armature, RightHand 100% rigid, ghost7_mat, UV map1) so Unity can hide the relaxed hand while the fist + knife props are attached to RightHand; ghost7_LOD0/1/2 no longer contain it; vertices / normals / UVs / weights identical, per-LOD triangle sums unchanged ({TS['0']} / {TS['1']} / {TS['2']}); the work blend keeps the hand merged (common.split_hand_r, export.py --model-only)",
+    f"{tagF} 30 finger bones added (<Left|Right>Hand<Thumb|Index|Middle|Ring|Pinky><1-3>, Mixamo naming; thumb = metacarpal + 2 phalanges), children of LeftHand/RightHand; the 23 body bones keep name / hierarchy / rest; bone Y = phalanx direction, +X rotation = curl on both hands; rest pose = the relaxed hand; every finger segment is 100% rigid to its bone (joint caps are cylinders on the joint axis, so they fill the gap at any curl); all 9 clips carry finger rotation keys (relax + breathing, half-closed run, open planting hands in Roll, knife grip on the right hand in StandStab / JumpStab) - body keys unchanged (fingers.py, POSES / CLIP_HANDS tables)",
 ]
 drop = ("remaining", "new parts are rigid", "glow lines / visor", "robot hands touch")   # 아래에서 다시 넣는 줄(안 지우면 돌릴 때마다 쌓인다)
 ki = [k for k in m["known_issues"] if not k.startswith(drop)]

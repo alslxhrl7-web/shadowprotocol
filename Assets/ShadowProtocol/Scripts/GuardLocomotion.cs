@@ -33,6 +33,9 @@ namespace ShadowProtocol
 
         public float Speed => speed;
 
+        /// <summary>근접전에서 서야 할 때: 감속 거리 없이 걷기 끝 속도로 줄인다(추격 속도로 미끄러져 플레이어를 밀었다, 2026-12-07)</summary>
+        public void Halt() => speed = Mathf.Min(speed, 0.5f);
+
         void Awake()
         {
             agent = GetComponent<NavMeshAgent>();

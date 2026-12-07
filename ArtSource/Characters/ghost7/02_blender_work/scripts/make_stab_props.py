@@ -28,8 +28,11 @@ HS0, HS1, HTAPER = -0.050, 0.062, 0.88   # 자루 구간(축 좌표 s, +가 날 
 BLADE_L, BLADE_T = 0.180, 0.0045
 SPLAY, GAP = 5.0, 0.001          # 주먹 손가락 벌림(도, 네 손가락 같음), 자루와 손가락 안쪽 틈
 LIMIT, GRID = (80.0, 100.0, 80.0), 5.0   # 마디 굽힘 한계(도), 첫·둘째 마디를 훑는 간격(도)
+# 2026-12-07 검수 지정: 네 손가락 모두 풀이(wrap) 대신 정한 값을 쓴다. 새끼 쪽으로 갈수록 첫마디가 더 감기고 끝마디는 48~52도.
+# (굽힘 3개, 벌림). 둘째·끝마디는 검수 권장값 근처, 첫마디·벌림은 칼 틈 0.8mm 이상에 맞춘 값이다
+FIST_SET = {"index": ((48, 95, 50), -2.0), "middle": ((53, 95, 52), -1.0), "ring": ((55, 95, 50), 2.0), "pinky": ((62, 92, 48), 6.0)}
 PALM_Z = -0.024                  # 손가락이 넘지 않을 손바닥 높이(W 기준, 두덩 바닥)
-FIST_THUMB = dict(open=-30, drop=44.8, roll=140, curl=(40, 20.1))   # fit_thumb() 결과 캐시(--fit-thumb으로 다시 찾는다)
+FIST_THUMB = dict(open=-18, drop=35.8, roll=65, curl=(33, 20.1))   # 2026-12-07 fit_pose.py -- thumb grip 1.5 55 65 (grip 손가락 3차 뒤). roll을 rest(55) 가까이 두어 Humanoid가 못 담는 비틀림을 줄였다
 THUMB_GAP = 0.001                # 엄지 끝마디와 검지 둘째마디 사이 캡슐 틈 목표
 THUMB_LO, THUMB_HI = (-60, 0, 0, 0, 0), (10, 70, 180, 60, 60)   # 엄지 탐색 범위(벌림, 숙임, 돌림, 마디 굽힘 2개). 굽힘 60도 초과는 관절이 혹처럼 튀어 뺀다
 # 손바닥 덩어리의 타원체 근사(중심, 반축): 엄지 두덩, 새끼 두덩, 손바닥 판. hand()의 두덩 구·판 치수에서 옮긴 값이고 엄지 탐색에만 쓴다
@@ -100,9 +103,12 @@ def wrap(row, F2H):
     return best[1]
 
 def fist_fingers():
-    """이완 손 FINGERS에서 굽힘·벌림·비틀림만 바꾼 표. 굽힘은 손가락마다 자루에 맞춰 푼다."""
+    """이완 손 FINGERS에서 굽힘·벌림·비틀림만 바꾼 표. 굽힘은 손가락마다 자루에 맞춰 푼다(FIST_SET에 있는 손가락은 정한 값을 쓴다)."""
     H = grip_frame((0, 0, 0)).inverted()
-    return [r[:7] + (wrap(r, H @ T(r[2], r[1], r[3]) @ Rz(SPLAY)), SPLAY, 0.0) for r in RP.FINGERS]
+    def row(r):
+        if r[0] in FIST_SET: return r[:7] + (*FIST_SET[r[0]], 0.0)
+        return r[:7] + (wrap(r, H @ T(r[2], r[1], r[3]) @ Rz(SPLAY)), SPLAY, 0.0)
+    return [row(r) for r in RP.FINGERS]
 
 def fit_thumb(FF):
     """엄지 값 탐색(마디를 캡슐로 근사, 반지름 = 마디 시작 두께의 절반): 굵은 격자 -> 좋은 후보 8개를 좌표 하강.
@@ -355,7 +361,8 @@ def export(C):
             dt = o.data; bpy.data.objects.remove(o)
             if isinstance(dt, bpy.types.Mesh): bpy.data.meshes.remove(dt)
     fin = load_fbx("ghost7_final.fbx")
-    farm = next(o for o in fin if o.type == 'ARMATURE'); fl0 = next(o for o in fin if o.name.startswith("ghost7_LOD0"))
+    farm = next(o for o in fin if o.type == 'ARMATURE')
+    fl0 = next(o for o in fin if o.name.startswith("ghost7_handR_LOD0"))   # 오른손은 몸에서 떼어 낸 메시다(common.split_hand_r)
     FB = farm.matrix_world @ farm.data.bones[BONE].matrix_local
     gi = fl0.vertex_groups[BONE].index
     rigid = [fl0.matrix_world @ v.co for v in fl0.data.vertices if len(v.groups) == 1 and v.groups[0].group == gi]

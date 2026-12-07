@@ -31,6 +31,8 @@ namespace ShadowProtocol
         public float throwReleaseDelay = 0.6f;
 
         public float ThrowReleaseDelay => throwReleaseDelay;
+        /// <summary>상체 레이어를 계속 켠다(전투 막기). 상체 레이어에 Block 상태(클립)가 있을 때만 효과가 있다.</summary>
+        [System.NonSerialized] public bool HoldUpperLayer;
 
         static readonly int HSpeed = Animator.StringToHash("Speed");
         static readonly int HCrouch = Animator.StringToHash("Crouch");
@@ -38,6 +40,7 @@ namespace ShadowProtocol
         static readonly int HThrow = Animator.StringToHash("Throw");
         static readonly int HSearching = Animator.StringToHash("Searching");
         static readonly int HDown = Animator.StringToHash("Down");
+        static readonly int HBlockState = Animator.StringToHash("Block"), HBlockPath = Animator.StringToHash("UpperBody.Block");
 
         Animator anim;
         Vector3 last;
@@ -46,6 +49,9 @@ namespace ShadowProtocol
 
         public Animator Animator => anim;
         public float Speed => speed;
+
+        /// <summary>걸음이 아닌 이동(전투에서 밀려남)은 속도에 넣지 않는다 — 밀려나며 앞으로 걷는 동작이 나왔다(2026-12-07)</summary>
+        public void IgnoreMove(Vector3 d) => last += d;
 
         void Awake()
         {
@@ -155,6 +161,7 @@ namespace ShadowProtocol
                 throwTimer -= dt;
                 talkTimer -= dt;
                 float target = (throwTimer > 0f || (talkTimer > 0f && !down)) ? (throwTimer > 0f ? 1f : 0.85f) : 0f;
+                if (HoldUpperLayer && (anim.HasState(1, HBlockState) || anim.HasState(1, HBlockPath))) target = 1f;
                 layerW = Mathf.MoveTowards(layerW, target, dt * 5f);
                 anim.SetLayerWeight(1, layerW);
             }

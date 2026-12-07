@@ -40,12 +40,15 @@ namespace ShadowProtocol.EditorTools
             ("ghost7@Idle1.fbx", "Idle", true),
             ("ghost7@Idle2.fbx", "Idle2", true),
             ("ghost7@CrouchKneelIdle.fbx", "CrouchKneelIdle", true),
+            // 전투(2026-12-07, VARCO 제작 중): 원본이 05_final_export에 생기면 가져온다(없으면 건너뜀)
+            ("ghost7@Attack1.fbx", "Attack1", false), ("ghost7@Attack2.fbx", "Attack2", false), ("ghost7@Attack3.fbx", "Attack3", false),
+            ("ghost7@HitReact.fbx", "HitReact", false), ("ghost7@Block.fbx", "Block", true),
         };
 
         public static string ClipPath(string name) => AnimDir + "ghost7@" + name + ".fbx";
 
-        /// <summary>찌르기 소품(주먹 쥔 오른손, 칼). StabProps가 RightHand 뼈 아래에 붙인다.</summary>
-        public static readonly string[] Props = { "ghost7_prop_fist_R", "ghost7_prop_knife" };
+        /// <summary>찌르기 소품(칼). StabProps가 RightHand 뼈 아래에 붙인다. 2026-12-07: 손가락 뼈로 칼을 쥐므로 주먹 쥔 손 소품은 뺐다.</summary>
+        public static readonly string[] Props = { "ghost7_prop_knife" };
         public static string PropPrefabPath(string name) => ModelDir + name + ".prefab";
 
         /// <summary>
@@ -185,6 +188,8 @@ namespace ShadowProtocol.EditorTools
                 // Blender 최종본은 첫 키가 2프레임(FBX 시간은 원본과 같음) → 원본처럼 0부터 잡아 ShadowProtocolAssassinTiming 프레임 번호를 그대로 쓴다
                 case "JumpStab": return (0f, 152f);
                 case "Roll": return (0f, 62f);
+                // 막기는 누르는 동안 반복된다 → 든 자세 유지 구간만(전체를 돌리면 2초마다 팔이 내려갔다 올라왔다, 2026-12-07)
+                case "Block": return (16f, 44f);
                 default: return (-1f, -1f);
             }
         }

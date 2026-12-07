@@ -9,6 +9,9 @@ TARGET_H = 1.80
 BONES = ["Root","Hips","Spine","Spine1","Spine2","Neck","Head","LeftShoulder","LeftArm","LeftForeArm","LeftHand",
          "RightShoulder","RightArm","RightForeArm","RightHand","LeftUpLeg","LeftLeg","LeftFoot","LeftToeBase",
          "RightUpLeg","RightLeg","RightFoot","RightToeBase"]
+# 손가락 뼈 30개(fingers.py가 넣는다): <Left|Right>Hand<Thumb|Index|Middle|Ring|Pinky><1~3>. BONES는 몸 23개 그대로 둔다
+FINGER_BONES = [f"{s}Hand{f}{k}" for s in ("Left", "Right") for f in ("Thumb", "Index", "Middle", "Ring", "Pinky") for k in (1, 2, 3)]
+BONES_ALL = BONES + FINGER_BONES
 CLIPS = [("run","Run"),("crouch_forward_walk","CrouchWalk"),("forward_roll","Roll"),("jump_stab_land","JumpStab")]
 
 def fcurves_of(action, slot=None):

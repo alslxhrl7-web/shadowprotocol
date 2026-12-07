@@ -32,7 +32,8 @@ class Rig:
         gi = {g.index: g.name for g in self.o.vertex_groups}
         dom = []
         for v in me.vertices:
-            dom.append(gi[max(v.groups, key=lambda g: g.weight).group] if v.groups else "")
+            d = gi[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
+            dom.append(d[:d.index("Hand") + 4] if "Hand" in d else d)   # 손가락 뼈(LeftHandIndex1 ...)는 손으로 센다
         self.dom = dom
         self.hand = {s: np.array([i for i, d in enumerate(dom) if d == s + "Hand"]) for s in ("Left", "Right")}
         self.fore = {s: np.array([i for i, d in enumerate(dom) if d == s + "ForeArm"]) for s in ("Left", "Right")}

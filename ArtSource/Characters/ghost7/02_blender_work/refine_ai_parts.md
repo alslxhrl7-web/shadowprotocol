@@ -617,3 +617,132 @@ blender -b --factory-startup --python refine_render.py -- <blend> <out.png> [샘
 - 주먹 손·칼 소품은 FBX마다 자기 `LODGroup`이 생긴다. 몸과 다른 거리에서 단계가 바뀌지 않게 하려면 소품 렌더러를 캐릭터 `LODGroup`의 같은 단계에 넣고 소품 쪽 `LODGroup`은 지운다.
 - 첫 번째 `SkinnedMeshRenderer` 하나만 보는 코드는 오른손 정점을 놓친다: `ShadowProtocolHumanProbe.HandPenetration`(251행, 오른손 관통을 재지 못한다), `ShadowProtocolPoseProbe`(41행, 팔 정점 분류). 계층 순서로는 몸 `ghost7_LOD0`이 먼저 잡힌다. 오른손까지 재려면 `ghost7_handR_LOD0`도 함께 읽어야 한다.
 - 스킨 메시가 3개 늘어 `MeshRangeY`, `AddFadeable`, `SteppedRenderFix`처럼 렌더러를 모두 도는 코드는 그대로 동작한다.
+
+---
+
+# 손가락 뼈 (2026-12-07) - 동작마다 손 모양을 다르게
+
+사용자 지적 "아직도 손이 어색하고"에 대한 후속이다. 손가락이 메시에 굳어 있어 모든 동작에서 같은 이완 손이 보였다. 양손에 손가락 뼈 30개를 넣고 클립 9개에 손 자세 키를 넣었다.
+백업: `05_final_export/_backup_20261207c_prefingers/`(모델 FBX, manifest, 소품 FBX 2개, 23뼈 작업본, verify·overlap 기록, 고치기 전 스크립트 8개), `05_final_export/_backup_clips_20261207c_prefingers/`(23뼈 클립 9개. **`fingers.py -- clips`의 입력이므로 지우면 안 된다**).
+
+## 다시 실행하는 법
+```
+cd 02_blender_work/scripts
+blender -b --factory-startup --python fingers.py -- rig                      # 작업본에 뼈·가중치(다시 돌려도 같다)
+blender -b --factory-startup --python fingers.py -- check                    # 자세별 틈
+blender -b --factory-startup --python export.py -- --model-only              # ghost7_final.fbx
+blender -b --factory-startup --python fingers.py -- clips ../../05_final_export/_backup_clips_20261207c_prefingers <out_dir> [Clip,..]
+blender -b --factory-startup --python verify.py
+blender -b --factory-startup --python check_overlap.py -- [<blend>] [<out.json>] [<clip_dir>]
+blender -b --factory-startup --python render_fingers.py -- poses <out.png> | clips <clip_dir> <out.png>
+```
+- `refine_ai_parts.py`로 작업본을 다시 만들면 뼈가 23개로 돌아간다. 그 뒤 `fingers.py -- rig`를 다시 돌린다.
+- 몸 동작을 고친 클립에 손가락 키를 다시 넣으려면 23뼈 클립을 `clips`의 src 폴더에 두고 돌린다(이미 손가락 곡선이 있는 클립을 넣으면 그 곡선만 다시 쓰게 짰으나 돌려 보지는 않았다).
+
+## 뼈
+- 이름(Mixamo식): `<Left|Right>Hand<Thumb|Index|Middle|Ring|Pinky><1|2|3>`. 예: `LeftHandIndex1`, `RightHandThumb3`. 목록은 `common.FINGER_BONES`, 전체 53개는 `common.BONES_ALL`이다(`BONES`는 몸 23개 그대로).
+- 계층: `…1`의 부모는 `LeftHand` / `RightHand`, `…2`는 `…1`, `…3`은 `…2`. 엄지는 손허리(`Thumb1`) + 두 마디다. 손 모델이 처음부터 그 구성이다.
+- 기존 23뼈의 이름·계층·rest 행렬은 그대로다(추가 전후 차 0).
+- 축: 뼈 Y = 마디 방향, 뼈 X = 굽힘 축. **양손 모두 로컬 +X 회전이 손바닥 쪽 굽힘**이다. 머리 = 관절, 길이 = 마디 길이.
+- rest = 이완 손(10차 모양 그대로). 뼈 위치·방향은 `refine_parts.finger_frames()`가 준다. `hand()`도 이 함수를 쓰게 고쳤다(고치기 전후 정점 좌표 차 0: 이완·주먹, LOD0/1/2).
+
+## 가중치
+- 마디 부품마다 한 뼈에 1.0이다(강체). 손바닥 덩어리·두덩·손등 판·손목 베어링은 `LeftHand` / `RightHand` 그대로다.
+- 관절 캡은 섞지 않았다. 캡은 관절 축이 중심인 원기둥이라 어느 각으로 굽혀도 마디 사이 틈을 메운다. 두 뼈에 나눠 주면 선형 혼합 때문에 캡이 굽힌 각의 절반만 돌면서 쪼그라든다(90°에서 반지름 0.71배). 마디 사이 캡은 가까운 쪽 마디 뼈에, 너클 캡은 첫마디 뼈에 붙였다(벌림을 따라간다).
+- 엄지 손허리는 `Thumb1`이고 뿌리는 손 뼈에 붙은 엄지 두덩 속에 묻혀 있다.
+- 마디 가르기: 자세 값 하나를 바꿔 다시 만든 손에서 움직인 정점이 그 마디다(`fingers.labels()`). 작업본 정점과는 좌표로 맞췄다(최대 0.034mm).
+- LOD0 한 손: 손 372, 손가락 첫마디 52 / 둘째 36 / 끝 72, 엄지 36 / 36 / 72 정점. LOD2는 캡이 없어 마디마다 10개다.
+- 오른손은 내보낼 때 전과 같이 `ghost7_handR_LOD0~2`로 뗀다. 그 메시의 가중치는 `RightHand` + 오른 손가락 뼈 15개이고 정점마다 영향 1개다.
+- 확인: 뼈로 굽힌 손(LOD0)의 정점에서 같은 자세로 `hand()`가 다시 만든 메시 표면까지 거리 최대 0.63mm(자세 5개, 양손. 중앙값 0.0001mm). 최대값은 8각 너클 캡이 돈 차다. 기록 `fingers_rig_log.json`.
+
+## 자세(`fingers.POSES`) - 값의 뜻은 `hand()`의 `FINGERS`·`THUMB`와 같다
+
+| 자세 | 검지 | 가운데 | 약지 | 새끼 | 엄지(벌림, 숙임, 돌림, 굽힘 2) | 쓰는 곳 |
+|---|---|---|---|---|---|---|
+| rest(메시 모양, 키 없음) | 25/25/10 | 30/30/12 | 35/35/14 | 35/35/15 | −20, 10, 55, 10/15 | 뼈의 rest |
+| relax | 20/40/15 | 25/45/18 | 30/50/20 | 36/55/22 | −15, 15, 70, 15/20 | 대기·걷기·웅크리기 |
+| half | 46/54/38 | 52/58/40 | 58/62/42 | 60/62/44 | −28, 2, 75, 18/23 | 달리기, 찌르기의 왼손 |
+| fist | 66/100/60 | 82/100/60 | 78/100/60 | 76/88/60 | −11, 37, 65, 25/35 | 클립에는 안 씀(전투 동작용) |
+| open | 6/8/5 | 5/8/5 | 6/8/5 | 8/10/6 | −35, 8, 45, 4/6 | 짚는 손, 공중 균형 |
+| grip | 48/95/50 | 53/95/52 | 55/95/50 | 62/92/48 | −18, 35.8, 65, 33/20.1 | 칼 쥔 오른손(3차: 벌림 −2/−1/2/6, 새끼 쪽으로 갈수록 첫마디가 더 감긴다. 칼 틈 1.04/1.06/1.33/0.85mm) |
+
+- 2026-12-07 2차(Opus 검수 반려 반영): relax를 rest와 갈랐다(메시는 그대로, 키로만). relax·open 엄지와 grip 약지·새끼의 둘째·끝마디는 검수 지정값이다. grip 약지·새끼 첫마디는 자루 틈으로(벌림 5), fist 첫·둘째마디는 끝마디 60°에서 손끝이 손바닥을 뚫지 않게 맞췄다.
+- 엄지 돌림(roll)은 Unity Humanoid가 담지 못하는 비틀림이 된다. grip·fist는 roll을 rest(55) 가까이 65로 묶고 벌림·숙임·굽힘으로 자리를 찾았다(grip 140 → 65). rest 대비 엄지 첫 뼈 비틀림: relax 13.9°, half 20.8°, fist 6.3°, open −7.6°, grip 10.8°(`check`의 thumb-twist-deg).
+- `check`는 모든 자세에 "끝마디 ≤ 둘째마디 + 10°"를 assert한다.
+
+- grip은 주먹 손 소품과 같은 값이다(`make_stab_props.fist_fingers()`, `FIST_THUMB`). `check`가 두 값을 대조한다. 자루를 바꾸면 그쪽에서 다시 풀어 옮겨 적는다.
+- 맞춘 값은 `scripts/fit_pose.py`로 찾았다(fit_pose_thumb.py를 대신한다). 쓴 인자: `grip`, `curl fist 60`, `thumb grip 1.5 55 65`, `thumb fist 1.5 55 65`, `thumb half 3 75 75`.
+- 틈(mm, `check`. −는 파고든 깊이)
+
+  | 자세 | 손가락끼리 최소 | 엄지-손가락 | 손끝-손바닥 | 엄지-손바닥 | 칼-손가락 / 칼-손바닥 |
+  |---|---|---|---|---|---|
+  | rest | 0.58 | 12.95 | 17.71 | −6.86 | |
+  | relax | 0.58 | 15.25 | 15.77 | −6.98 | |
+  | half | 0.58 | 3.00 | 16.17 | −5.79 | |
+  | fist | 0.57 | 1.51 | 0.93 | 4.47 | |
+  | open | 0.38 | 24.45 | 22.79 | −1.37 | |
+  | grip | 0.35 | 1.54 | 9.44 | 3.34 | 0.92 / 0.74 |
+
+  엄지-손바닥이 −인 것은 이완 손에서 엄지 첫 관절이 두덩에 걸쳐 있는 원래 모양이다(10차와 같은 값).
+
+## 클립별 손(`fingers.CLIP_HANDS`)
+
+| 클립 | 왼손 | 오른손 | 미세 움직임 |
+|---|---|---|---|
+| Idle1 / Idle2 / CrouchKneelIdle | relax | relax | 첫마디 ±1.5°, 3 / 4 / 3회(약 3.4초에 한 번) |
+| Walk | relax | relax | ±2.5°, 4회(걸음 주기) |
+| CrouchWalk | relax | relax | ±2.0°, Unity 반복 구간 53~94에 1회 |
+| Run | half | half | ±3.0°, 반복 구간 17~36에 1회 |
+| Roll | 3~18 open(5~17프레임에 두 손으로 짚는다) → 23~36 half(구르는 동안) → 46 relax | 왼손과 같음 | 없음 |
+| StandStab | 1 relax → 8~34 half → 42 relax | grip(클립 내내) | 없음 |
+| JumpStab | 3~46 relax → 53~65 open(공중) → 75~141 half → 153 relax | 3~32 relax → 38~153 grip | 없음 |
+| Attack1~3(전투) | half | grip | 없음 |
+| HitReact(전투) | 1~2 half → 5 flinch(half와 open 사이 0.6) → 11 half | grip | 없음 |
+| Block(전투) | palm_on(relax와 open 사이 0.3) | grip | 없음 |
+
+- 전투 클립 5개(2026-12-07, 다른 작업자의 VARCO 23뼈 클립)에 같은 방법으로 키를 넣었다. 몸 곡선 239개는 입력과 같다(최대 8.8e-7). 칼-몸 관통 0(`knife_combat_log.json`).
+- 손-몸 파고듦(`overlap_combat_log.json`): Attack1 3.7mm, Attack2 1.9mm, Attack3 3.4mm(연타용 새 클립 20·16·33프레임), Block 3.6mm(2차: 전투 클립 작업자가 왼손을 팔 밖으로 7.5~9cm 뺀 뒤. 1차 43.3mm는 아래 설명). **Attack 두 값은 손가락 키를 넣기 전 입력 클립과 같다.** Block은 왼손 손바닥이 원래 동작에서 오른 아래팔에 약 4cm 박혀 있다. 감은 손(relax~half)은 약지가 팔을 4cm 뚫어서 손가락을 편 palm_on으로 두었다(손가락은 첫마디·엄지 뿌리 쪽 2cm 안팎만 남는다). 몸 동작에서 왼손을 팔 밖으로 4~5cm 빼야 없어진다.
+- 렌더 `03_renders_final/ghost7_fingers_combat.png`: 줄 = Attack1 13, Attack2 14·19, Attack3 20, HitReact 5·12, Block 11·30
+
+- 미세 움직임은 굽힘에 사인파를 더한 것이다. 둘째·끝마디는 0.8·0.5배, 손가락마다 0.4rad씩 늦고 오른손은 0.8rad 늦다. 횟수가 정수라 반복 이음매가 맞는다.
+- 자세 사이는 표의 값을 부드럽게(smoothstep) 섞는다. 키는 모든 프레임에 있다.
+- JumpStab 도움닫기(3~33)를 half로 했더니 27프레임에 손가락이 허벅지에 27.3mm 박혔다. relax로 바꿨다(4.8mm, 손가락 뼈 넣기 전과 같다).
+- StandStab 왼손을 47프레임까지 half로 끌었더니 45프레임이 5.0mm였다. 42프레임에 relax로 돌아오게 해 3.4mm(전과 같다).
+- JumpStab 오른손은 칼이 켜지는 Blender 39프레임(= Unity 클립 38, `ParkourTiming.PropsFrame`)보다 한 프레임 앞(38)에 다 쥔다(32~38). 게임은 이 클립을 48·58프레임부터 틀어 칼이 처음부터 켜지므로 그때는 이미 grip이다. 칼 켜는 구간(StandStab 1~47, JumpStab 39~153)은 그대로다.
+
+## 수치
+- 삼각형은 그대로다: LOD0 19,962(몸 17,806 + 오른손 2,156) / LOD1 9,422 / LOD2 3,848. 메시는 바꾸지 않았다(정점 좌표 차 0.0004mm = FBX 32비트 반올림, 법선·UV 그대로).
+- `verify.py`(새 기준): 모델 뼈 53개(손가락 30), 이름·계층 통과, rest 차 3.3e-5, 몸 영향 최대 4 / 오른손 1, 키 1.801m. 클립 9개 모두 뼈 53개, 손가락 회전 곡선 120개. 기준에 못 미치면 assert로 멈춘다.
+- 몸 키: 23뼈 클립과 새 클립을 다시 불러와 몸 곡선 239개의 모든 키를 뺐다. 회전 최대 4.9e-6, 위치·배율 최대 2.9e-6(FBX 왕복 반올림). 프레임 범위 같음.
+- 손이 몸에 파고드는 깊이(`check_overlap.py`, 모든 프레임, 손가락 포함): Run 5.8mm(13프레임, 반복 구간 밖), Roll 21.3mm(32프레임), JumpStab 4.8mm, StandStab 3.4mm, 나머지 0. **전부 손가락 뼈를 넣기 전과 같은 값**이다(같은 날 23뼈 작업본·클립으로 다시 잰 값과 비교).
+  - 2차 뒤: JumpStab 7.7mm(27프레임, 더 감긴 relax 손끝이 허벅지에 닿음. 게임은 48프레임부터라 보이지 않는다), StandStab 2.1mm, Run·Roll은 같고 대기·걷기·웅크리기는 0이다.
+- 같은 검사에서 JumpStab의 등 팩이 90프레임에 39.8mm 파고든다. 23뼈 클립에서도 같은 값이다(9차 칼 높이 수정 때 상체 숙임이 바뀐 뒤 다시 재지 않았던 값으로 보인다). 이번 범위 밖이라 그대로 뒀다.
+- `make_stab_props.py -- --no-export`는 53뼈 작업본에서도 같은 값을 낸다(W, 틈).
+
+## 파일
+- 새로: `scripts/fingers.py`(자세 표·클립 표·rig·clips·check), `scripts/render_fingers.py`, `scripts/fit_pose.py`(2차, fit_pose_thumb.py 대신), `fingers_rig_log.json`, `fingers_clips_log.json`
+- 고침: `refine_parts.py`(`finger_frames()`, `hand()`가 그것을 씀), `common.py`(`FINGER_BONES`, `BONES_ALL`), `verify.py`(53뼈 기준, 클립 9개 뼈·손가락 곡선, assert), `check_hands.py`(손가락 뼈 정점을 손으로 셈), `check_overlap.py`(클립 폴더 인자), `fix_arm_clips.py`(`export()`의 `extra`), `export.py`(주석), `refine_manifest.py`(뼈 53, 변경 내역 1줄)
+- 내보냄: `05_final_export/ghost7_final.fbx`, `ghost7@*.fbx` 9개(메시는 새 LOD0 + `ghost7_handR_LOD0`), `ghost7.manifest.json`. 소품 FBX 2개는 2차에서 grip 값에 맞춰 다시 냈다(`make_stab_props.py`).
+- 렌더(`03_renders_final`)
+  - `ghost7_fingers_poses.png`: 줄 = rest / relax / half / fist / open / grip(칼 포함), 칸 = 오른손 손등 / 손바닥 / 엄지 쪽 3/4 / 손끝 쪽 / 손바닥·엄지 쪽 3/4
+  - `ghost7_fingers_clips_a.png`: 줄 = Idle1 150, Idle2 200, CrouchKneelIdle 160, Walk 60, CrouchWalk 73, Run 17, Run 27, StandStab 19. 칸 = 전신 / 왼손 / 오른손 / 오른손 손바닥 쪽(몸에 가리면 다른 방향)
+  - `ghost7_fingers_clips_b.png`: 줄 = Roll 8, 14, 26, 50, JumpStab 30, 36, 39(칼 켜짐), 58, 76, 110
+
+## 주먹 손 소품
+- `ghost7_prop_fist_R.fbx`는 더 필요 없다고 본다. 오른손 grip 자세가 그 소품과 같은 모양이고(표면 차 0.6mm 이하) 같은 칼 자루를 같은 틈으로 감싼다. 이완 오른손을 끄고 소품을 켜는 절차도 필요 없다. 칼(`ghost7_prop_knife.fbx`)만 `RightHand`에 붙인다. 파일은 지우지 않았다.
+- `ghost7_handR_LOD0~2` 분리는 지시대로 그대로 뒀다.
+
+## Unity에서 할 일(확인하지 않았다. Unity는 건드리지 않았다)
+- `ShadowProtocolGhost7.Import()`를 다시 돌린 뒤 아바타에서 손가락 30개가 잡혔는지 본다(Thumb1/2/3 = Proximal / Intermediate / Distal).
+- **Humanoid 손가락은 마디마다 굽힘 1축(첫마디는 벌림 포함)이다.** grip의 엄지 돌림(2차에서 rest 55° → 65°로 줄였다. 비틀림 10.8°)처럼 축을 벗어난 회전과 큰 굽힘(둘째마디 100°)이 리타깃에서 달라질 수 있다. 아바타의 기준 자세도 편 손이 아니라 이완 손이다. StandStab 19프레임과 JumpStab 76프레임의 오른손을 `ghost7_fingers_clips_*.png`와 비교한다. 다르면 손가락 30개를 Humanoid 매핑에서 빼고 일반 Transform 곡선으로 재생하는 쪽을 검토한다(이 방법이 지금 가져오기 코드에서 되는지는 확인하지 않았다).
+- `StabProps`: 주먹 손 소품과 `ghost7_handR_LOD*` 끄기를 빼고 칼만 켠다. 칼 켜는 시점은 그대로다(JumpStab 39프레임에 손이 다 쥐어진다).
+- `ShadowProtocolPoseProbe` 49행은 이름이 `Hand`로 끝나는 뼈만 팔로 센다. 손가락 뼈 정점(`…HandIndex1` 등)이 빠진다.
+- `CharacterProceduralPose`가 손 위치를 고치는 경우 손가락은 손 뼈의 자식이라 그대로 따라간다.
+- 전투 클립(다른 작업)도 같은 뼈 이름·축을 쓴다. 23뼈로 만든 클립이면 `CLIP_HANDS`에 줄을 더해 `fingers.py -- clips`로 키를 넣을 수 있다.
+
+## 남은 한계
+- Unity에서 본 적이 없다. 위 Humanoid 항목이 가장 큰 미확인 사항이다.
+- 미세 움직임의 주기는 정한 값이다. 클립의 가슴 움직임에서 뽑아 보려 했으나(주파수 분석) 몸 흔들림이 섞여 맞지 않았다.
+- LOD2는 관절 캡이 없어 굽힌 마디 사이가 벌어진다(먼 거리용).
+- Roll 32프레임 21.3mm, Run 13프레임 5.8mm는 손바닥이 몸에 닿는 것으로 팔 동작의 몫이다. 손가락 자세로는 줄지 않는다.
+- JumpStab 왼손·Roll의 자세 전환 프레임은 손 높이와 렌더를 보고 정했다. 게임 카메라에서의 인상은 확인하지 않았다.

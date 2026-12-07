@@ -1,5 +1,5 @@
 # 5차: 새 부품(등 팩·허리 포드·손)이 애니메이션 중 몸 메시 안으로 파고드는지 모든 클립·모든 프레임에서 수치로 검사한다.
-# 사용: blender -b --factory-startup --python check_overlap.py -- [<blend>] [<out.json>]
+# 사용: blender -b --factory-startup --python check_overlap.py -- [<blend>] [<out.json>] [<clip_dir>] [Clip,Clip,..]
 # 방법: 클립(05_final_export/ghost7@*.fbx)의 동작을 작업본 뼈대에 걸고 프레임마다 LOD0을 변형해
 #   몸(부품 아닌 면)으로 BVH를 만들고, 부품 꼭짓점의 부호 거리(가장 가까운 몸 면의 법선 쪽이 +)를 잰다.
 #   휴지 자세에서 이미 몸 안에 있는 꼭짓점(팩·포드 받침, 손목 베어링 - 일부러 묻음)은 빼고,
@@ -12,7 +12,9 @@ from common import *
 a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 blend = a[0] if a else WORK + "/ghost7_work.blend"
 out = a[1] if len(a) > 1 else WORK + "/overlap_log.json"
+clip_dir = a[2] if len(a) > 2 else EXP   # 덮어쓰기 전 클립을 잴 때
 CLIPS_ALL = ["Run", "CrouchWalk", "Roll", "JumpStab", "StandStab", "Walk", "Idle1", "Idle2", "CrouchKneelIdle"]
+if len(a) > 3: CLIPS_ALL = a[3].split(",")   # 4번째 인자: 잴 클립 목록(쉼표)
 bpy.ops.wm.open_mainfile(filepath=blend)
 sc = bpy.context.scene
 arm = bpy.data.objects["Armature"]; o = bpy.data.objects["ghost7_LOD0"]; me = o.data
@@ -80,7 +82,7 @@ rest = signed(coords())
 outside = {k: rest[k] > 0.001 for k in rest}
 R = {}
 for clip in CLIPS_ALL:
-    path = f"{EXP}/ghost7@{clip}.fbx"
+    path = f"{clip_dir}/ghost7@{clip}.fbx"
     if not os.path.exists(path): continue
     before = set(bpy.data.objects); acts0 = set(bpy.data.actions)
     bpy.ops.import_scene.fbx(filepath=path)

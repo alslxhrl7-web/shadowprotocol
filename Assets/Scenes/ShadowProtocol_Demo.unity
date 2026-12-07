@@ -4936,6 +4936,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &127180622
@@ -24379,6 +24380,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &714771497
@@ -56998,6 +57000,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &1692507819
@@ -59740,6 +59743,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &1749837974
@@ -64558,6 +64562,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &1877487023
@@ -70597,6 +70602,7 @@ MonoBehaviour:
   walkNatural: 1.2004225
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &2038854209
@@ -70658,7 +70664,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShadowProtocol.StabProps
   prefabs:
-  - {fileID: 8358608893268543701, guid: 5419acf9af2a51747bb9e962de577c97, type: 3}
   - {fileID: 1796047515593536214, guid: 78a8da8cbe57e07448e0704f9c8eb87a, type: 3}
 --- !u!1001 &2039611341
 PrefabInstance:
@@ -70793,6 +70798,7 @@ MonoBehaviour:
   walkNatural: 0
   maxMoveScale: 1.8
   paramDamp: 0.08
+  stopLead: 0.03
   throwDuration: 1.344
   throwReleaseDelay: 0.6306667
 --- !u!114 &2039611347

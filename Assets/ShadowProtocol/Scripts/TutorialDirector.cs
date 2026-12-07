@@ -32,6 +32,7 @@ namespace ShadowProtocol
         void Update()
         {
             if (!GameManager.GameplayActive || player == null) return;
+            if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 싸우는 중엔 새 도움말을 띄우지 않는다
             float dt = Time.deltaTime;
             playTime += dt;
             cooldown -= dt;

@@ -79,6 +79,7 @@ namespace ShadowProtocol
             Prompt = null;
             if (Busy || !player.InputEnabled || !GameManager.GameplayActive) return;
             if (tools != null && (tools.InTakedown || tools.Dragging != null || tools.Aiming)) return;
+            if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 전투 중 Space는 구르기
 
             bool moving = player.PlanarVelocity.sqrMagnitude > 0.5f;
             Vector3 top = default, land = default;

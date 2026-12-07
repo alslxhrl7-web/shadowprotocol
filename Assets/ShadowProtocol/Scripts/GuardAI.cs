@@ -133,6 +133,19 @@ namespace ShadowProtocol
         {
             agent = GetComponent<NavMeshAgent>();
             scratchPath = new NavMeshPath();
+            if (!TryGetComponent(out combat)) combat = gameObject.AddComponent<GuardCombat>();
+        }
+
+        GuardCombat combat;
+        public GuardCombat Combat => combat;
+
+        /// <summary>동료가 전투에 들어갔다: 그 위치로 경보(추격) 상태로 합류</summary>
+        public void JoinCombat(Vector3 position)
+        {
+            if (IsKnockedOut) return;
+            LastKnownPosition = position;
+            timeSinceSeen = 0f;
+            if (State != GuardState.Alert) EnterState(GuardState.Alert);
         }
 
         void OnEnable()
@@ -335,7 +348,7 @@ namespace ShadowProtocol
 
         void UpdateAlert(float dt)
         {
-            agent.speed = chaseSpeed;
+            agent.speed = combat.Engaged ? patrolSpeed : chaseSpeed; // 근접전에서는 걸어서 간격을 좁힌다(달리다 툭 서지 않게)
             Suspicion = 1f;
             alertTime += dt;
 
@@ -351,7 +364,17 @@ namespace ShadowProtocol
                 Vector3 d = player.transform.position - transform.position;
                 float vertical = Mathf.Abs(d.y);
                 d.y = 0f;
-                if (alertTime >= alertReactionTime && d.magnitude <= catchDistance && vertical < 1.5f)
+                // 2026-12-07: 붙잡을 거리면 즉시 실패 대신 근접전(GuardCombat). 플레이어 전투 컴포넌트가 없을 때만 예전처럼 실패.
+                // 근접전은 조금 먼 거리에서 시작해야 추격 속도에서 멈출 수 있다(붙잡기 거리에서 들어가면 플레이어를 밀었다)
+                bool melee = PlayerCombat.Instance != null;
+                float reach = melee ? Mathf.Max(catchDistance, CombatSettings.Current.guardEngageDistance) : catchDistance;
+                if (melee && !combat.Engaged) // 반응 중에 몸으로 밀고 들어가지 않는다. 멀어지면 다시 쫓는다
+                {
+                    if (alertTime < alertReactionTime && d.magnitude <= CombatSettings.Current.guardAttackRange) combat.Hold();
+                    else agent.isStopped = false;
+                }
+                bool inReach = d.magnitude <= reach && vertical < 1.5f && (!melee || CombatAnim.Clear(transform, player.transform)); // 벽·철망 너머는 아니다
+                if (alertTime >= alertReactionTime && inReach && !combat.Engage())
                 {
                     GameManager.Instance?.PlayerCaught(this);
                     return;

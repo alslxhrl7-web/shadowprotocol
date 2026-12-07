@@ -41,7 +41,13 @@ namespace ShadowProtocol
         /// <summary>경보(!) 발생 횟수(동시에 여러 명이 경보여도 한 번)</summary>
         public int Detections { get; private set; }
         public int Knockouts { get; private set; }
+        /// <summary>근접전에서 쓰러뜨린 경비(암살 기절과 따로 센다)</summary>
+        public int CombatKnockouts { get; private set; }
+        /// <summary>전투에서 받은 피해 합계(점수 벌칙)</summary>
+        public float CombatDamage { get; private set; }
         public string CaughtBy { get; private set; }
+        /// <summary>실패 사유 동사("붙잡힘" / "쓰러짐")</summary>
+        public string LostReason { get; private set; }
         public bool HasData => Phase == MissionPhase.Extract || result == Result.Won;
         public bool StartedFromCheckpoint { get; private set; }
         public string Banner => bannerTimer > 0f ? banner : null;
@@ -126,6 +132,8 @@ namespace ShadowProtocol
                 Elapsed = CheckpointData.Elapsed;
                 Detections = CheckpointData.Detections;
                 Knockouts = CheckpointData.Knockouts;
+                CombatKnockouts = CheckpointData.CombatKnockouts;
+                CombatDamage = CheckpointData.CombatDamage;
                 if (tools != null) tools.Throwables = CheckpointData.Throwables;
                 ShowBanner("체크포인트에서 재시작: " + CheckpointData.Label, 3f);
             }
@@ -193,6 +201,8 @@ namespace ShadowProtocol
         }
 
         public void RegisterKnockout() { Knockouts++; }
+        public void RegisterCombatKnockout() { CombatKnockouts++; }
+        public void RegisterCombatDamage(float d) { CombatDamage += d; }
 
         /// <summary>경비 시야 외의 발각(레이저 경보 등)</summary>
         public void RegisterDetection(string reason)
@@ -209,18 +219,24 @@ namespace ShadowProtocol
             ShowBanner($"힌트 사용: 시간 +{seconds:0}초, 소음 발생", 2.5f);
         }
 
-        public void PlayerCaught(GuardAI guard)
+        /// <summary>전투 컴포넌트가 없을 때의 예전 실패(붙잡힘)</summary>
+        public void PlayerCaught(GuardAI guard) => Lose(guard, "붙잡힘", "발각! {0}에게 붙잡혔다");
+        /// <summary>근접전에서 체력 0</summary>
+        public void PlayerDefeated(GuardAI guard) => Lose(guard, "쓰러짐", "{0}에게 쓰러졌다");
+
+        void Lose(GuardAI guard, string reason, string bannerFormat)
         {
             if (result != Result.Playing) return;
             result = Result.Lost;
             CaughtBy = guard != null ? guard.callSign : "경비병";
+            LostReason = reason;
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             resultTimer = resultDelay;
-            ShowBanner("발각! " + CaughtBy + "에게 붙잡혔다", resultDelay + 0.5f);
+            ShowBanner(string.Format(bannerFormat, CaughtBy), resultDelay + 0.5f);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.failSting, 0.9f);
-            Debug.Log($"[ShadowProtocol] 실패: {CaughtBy}에게 잡힘 ({Elapsed:0.0}s)");
+            Debug.Log($"[ShadowProtocol] 실패: {CaughtBy}에게 {reason} ({Elapsed:0.0}s)");
         }
 
         public void PlayerReachedGoal()
@@ -253,7 +269,7 @@ namespace ShadowProtocol
             ShowBanner("임무 성공", resultDelay);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.winSting, 0.9f);
-            Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 기절 {Knockouts})");
+            Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 기절 {Knockouts}, 전투 {CombatKnockouts})");
         }
 
         public void ShowBanner(string text, float seconds)
@@ -268,7 +284,8 @@ namespace ShadowProtocol
         {
             get
             {
-                float s = 100f - Detections * 22f - Knockouts * 4f;
+                var cs = CombatSettings.Current;
+                float s = 100f - Detections * 22f - Knockouts * 4f - CombatKnockouts * cs.scorePerCombatKnockout - CombatDamage / 10f * cs.scorePerDamage10;
                 if (Elapsed > parTime) s -= Mathf.Min(30f, (Elapsed - parTime) / 6f);
                 return Mathf.Clamp(Mathf.RoundToInt(s), 0, 100);
             }
@@ -344,6 +361,8 @@ namespace ShadowProtocol
             CheckpointData.Elapsed = Elapsed;
             CheckpointData.Detections = Detections;
             CheckpointData.Knockouts = Knockouts;
+            CheckpointData.CombatKnockouts = CombatKnockouts;
+            CheckpointData.CombatDamage = CombatDamage;
             CheckpointData.SavedKeys.Add(key);
             ShowBanner("체크포인트 저장: " + label, 2.5f);
             var am = AudioManager.Instance;

@@ -64,7 +64,10 @@ namespace ShadowProtocol
             if (player == null) player = GetComponent<PlayerController>();
             cc = GetComponent<CharacterController>();
             Throwables = startThrowables;
+            if (!TryGetComponent(out combat)) combat = gameObject.AddComponent<PlayerCombat>();
         }
+
+        PlayerCombat combat;
 
         void Start()
         {
@@ -88,6 +91,8 @@ namespace ShadowProtocol
                 player.FaceDirection = null;
                 return;
             }
+            // 전투 중: 좌·우클릭은 공격·막기(PlayerCombat), 조준·던지기·암살·끌기는 쉰다
+            if (combat.InCombat) { Aiming = false; ShowArc(false); UpdatePendingThrow(); return; }
 
             UpdatePickups();
             UpdatePendingThrow();

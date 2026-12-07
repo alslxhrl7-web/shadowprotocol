@@ -63,6 +63,7 @@ namespace ShadowProtocol
             }
 
             GuardState s = guard.State;
+            bool fight = guard.Combat != null && guard.Combat.Engaged; // 전투 중이면 막대 = 체력
             Color c = GuardAI.ColorFor(s);
             if (s == GuardState.Patrol && guard.Suspicion > 0.01f)
                 c = Color.Lerp(c, GuardAI.ColorFor(GuardState.Suspicious), guard.Suspicion * 2f);
@@ -77,10 +78,15 @@ namespace ShadowProtocol
                     case GuardState.Alert: text = "!"; break;
                     default: text = guard.Suspicion > 0.02f ? "?" : ""; break;
                 }
+                // 전투 예고 동작: 빠르게 깜박이는 !! (막기·구르기 신호)
+                bool windup = fight && guard.Combat.WindingUp;
+                var cs = CombatSettings.Current;
+                if (windup) { text = "!!"; c = Color.Lerp(c, Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); }
                 label.text = text;
                 label.color = c;
-                float pulse = s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
-                label.transform.localScale = labelBaseScale * (0.8f + 0.5f * guard.Suspicion) * pulse;
+                float pulse = windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
+                float grow = fight ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
+                label.transform.localScale = labelBaseScale * grow * pulse;
                 if (cam != null) label.transform.rotation = cam.transform.rotation;
             }
 
@@ -92,11 +98,11 @@ namespace ShadowProtocol
 
             if (bar != null)
             {
-                float w = Mathf.Max(0.001f, guard.Suspicion * barWidth);
+                float w = Mathf.Max(0.001f, (fight ? guard.Combat.Health01 : guard.Suspicion) * barWidth);
                 Vector3 sc = bar.localScale;
                 bar.localScale = new Vector3(w, sc.y, sc.z);
                 if (cam != null) bar.rotation = cam.transform.rotation;
-                bar.gameObject.SetActive(guard.Suspicion > 0.01f && s != GuardState.Alert);
+                bar.gameObject.SetActive(fight || (guard.Suspicion > 0.01f && s != GuardState.Alert));
                 if (barMat != null)
                 {
                     SPRender.SetColor(barMat, c);

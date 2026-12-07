@@ -69,6 +69,25 @@ SEG_GAP = 0.0015            # 마디 통이 관절에서 떨어진 거리(관절
 SEG_TAPER = (0.90, 0.80)    # 마디 끝 폭 / 시작 폭(첫·둘째 마디, 끝마디)
 SEG_STEP = 0.97             # 다음 마디 시작 폭 / 앞 마디 끝 폭
 
+def finger_frames(fingers=None, thumb=None, M0=None):
+    """손가락별 (굽힘 전 뿌리 좌표계, 마디 좌표계 3개, 마디 길이 3개). 마디 좌표계: 원점 = 관절, +X = 마디 방향, Y = 굽힘 축.
+    키는 FINGERS의 이름과 "thumb"(엄지는 손허리 + 2마디). hand()의 모양과 손가락 뼈(fingers.py)가 함께 쓴다."""
+    fingers = FINGERS if fingers is None else fingers; thumb = THUMB if thumb is None else thumb
+    M0 = Matrix.Identity(4) if M0 is None else M0
+    out = {}
+    for (name, y, x0, z0, w, t, lr, curl, splay, twist) in fingers:
+        Ls = [MID_LEN * lr * s / sum(SEG_RATIO) for s in SEG_RATIO]
+        M = base = M0 @ T(x0, y, z0) @ Rz(splay) @ Rx(twist); fr = []
+        for k in range(3):
+            M = M @ Ry(curl[k]); fr.append(M); M = M @ T(Ls[k], 0, 0)
+        out[name] = (base, fr, Ls)
+    M = base = M0 @ T(*THUMB_ROOT) @ Rz(thumb["open"]) @ Ry(thumb["drop"]) @ Rx(thumb["roll"]); fr = [M]
+    M = M @ T(THUMB_LEN[0], 0, 0)
+    for L, c in zip(THUMB_LEN[1:], thumb["curl"]):
+        M = M @ Ry(c); fr.append(M); M = M @ T(L, 0, 0)
+    out["thumb"] = (base, fr, list(THUMB_LEN))
+    return out
+
 def _seg(kit, M, L, w0, w1, flat, sides, tag, tip, detail):
     """M의 +X 방향으로 길이 L인 둥근 단면 마디(시작 폭 w0 -> 끝 폭 w1, 두께 = 폭 x flat). tip이면 둥근 끝 캡."""
     R = M @ T(L / 2, 0, 0) @ Ry(90) @ S(flat, 1, 1)
@@ -150,37 +169,33 @@ def hand(kit, W, half_y, half_z, detail, fingers=None, thumb=None):
         return th_(uu) - 0.0005 - CURV * y * y + 0.0015 * (1 - u)
     def pl_top(u, y, e): return pl_bot(u, y, e) + 0.0030 * (0.55 + 0.45 * min(e / 0.003, 1.0))
     rounded_slab(kit, MP @ Rz(-1.5), xa, xb, 0.054, 0.046, 0.009, QN[0], QN[1], pl_top, pl_bot, ARMOR)
-    # 손가락
-    for (_, y, x0, z0, w, t, lr, curl, splay, twist) in fingers:
-        Ls = [MID_LEN * lr * s / sum(SEG_RATIO) for s in SEG_RATIO]
-        M = M0 @ T(x0, y, z0) @ Rz(splay) @ Rx(twist)
+    # 손가락·엄지: 마디 좌표계는 finger_frames()가 정한다(손가락 뼈도 같은 좌표계를 쓴다. fingers.py)
+    FR = finger_frames(fingers, THUMB_, M0)
+    for (name, y, x0, z0, w, t, lr, curl, splay, twist) in fingers:
+        base, fr, Ls = FR[name]
         # 손허리 관절(너클) 캡
-        if jsides: kit.cyl(M @ Rx(90), t * JCAP, t * JCAP, w * 0.98, jsides, DARK)
+        if jsides: kit.cyl(base @ Rx(90), t * JCAP, t * JCAP, w * 0.98, jsides, DARK)
         ww = w
         for k in range(3):
-            M = M @ Ry(curl[k])
-            L = Ls[k]
+            M = fr[k]; L = Ls[k]
             w0 = ww; w1 = ww * SEG_TAPER[k == 2]
             tip = (k == 2)
             _seg(kit, M @ T(SEG_GAP, 0, 0), L - (0.0 if tip else 2 * SEG_GAP), w0, w1, t / w, sides, ARMOR, tip, detail)
-            M = M @ T(L, 0, 0)
             ww = w1 * SEG_STEP
             if jsides and not tip:   # 손가락 관절 캡(조금 굵고 어두운 마디)
-                kit.cyl(M @ Rx(90), ww * t / w * JCAP, ww * t / w * JCAP, ww * 0.98, jsides, DARK)
+                kit.cyl(M @ T(L, 0, 0) @ Rx(90), ww * t / w * JCAP, ww * t / w * JCAP, ww * 0.98, jsides, DARK)
     # 엄지: 손바닥 엄지 쪽 손목 가까이에서 시작, 손바닥 쪽으로 돌아 검지와 마주 봄. 손허리 + 2마디.
-    M = M0 @ T(*THUMB_ROOT) @ Rz(THUMB_["open"]) @ Ry(THUMB_["drop"]) @ Rx(THUMB_["roll"])
+    _, fr, Ls = FR["thumb"]
     tw, tt = THUMB_W
-    _seg(kit, M, THUMB_LEN[0], tw * 1.15, tw, tt / tw, sides, GRAPHITE, False, detail)   # 손허리(두덩 속으로 이어짐)
-    M = M @ T(THUMB_LEN[0], 0, 0)
-    if jsides: kit.cyl(M @ Rx(90), tt * JCAP, tt * JCAP, tw * 0.98, jsides, DARK)
+    _seg(kit, fr[0], Ls[0], tw * 1.15, tw, tt / tw, sides, GRAPHITE, False, detail)   # 손허리(두덩 속으로 이어짐)
+    if jsides: kit.cyl(fr[0] @ T(Ls[0], 0, 0) @ Rx(90), tt * JCAP, tt * JCAP, tw * 0.98, jsides, DARK)
     ww = tw
-    for k, (L, c) in enumerate(zip(THUMB_LEN[1:], THUMB_["curl"])):
-        M = M @ Ry(c)
-        tip = (k == 1)
+    for k in (1, 2):
+        M = fr[k]; L = Ls[k]
+        tip = (k == 2)
         _seg(kit, M @ T(0.0015, 0, 0), L - (0.0 if tip else 0.003), ww, ww * (0.9 if not tip else 0.8), tt / tw, sides, ARMOR, tip, detail)
-        M = M @ T(L, 0, 0)
         ww *= 0.88
-        if jsides and not tip: kit.cyl(M @ Rx(90), ww * tt / tw * JCAP, ww * tt / tw * JCAP, ww * 0.98, jsides, DARK)
+        if jsides and not tip: kit.cyl(M @ T(L, 0, 0) @ Rx(90), ww * tt / tw * JCAP, ww * tt / tw * JCAP, ww * 0.98, jsides, DARK)
 
 # ------------------------------------------------------------------ 등 배터리 팩(왼쪽 어깨뼈 뒤, 위가 바깥으로 기욺)
 def back_pack(kit, C, w, h, y_in, depth, tilt, detail, taper=0.8, lean=0.0):

@@ -613,7 +613,7 @@ COMMON = dict(use_selection=True, object_types={'ARMATURE', 'MESH'}, apply_unit_
               armature_nodetype='NULL', path_mode='RELATIVE', embed_textures=False, use_triangles=False)
 
 
-def export(rig, act, clip, out_dir):
+def export(rig, act, clip, out_dir, extra=()):
     arm = rig.arm; sc = rig.sc
     e = act.copy(); e.name = clip + "_export"
     for fc in fcurves_of(e, e.slots[0]):
@@ -626,7 +626,8 @@ def export(rig, act, clip, out_dir):
     sc.name = clip
     sc.frame_set(sc.frame_start)
     bpy.ops.object.select_all(action='DESELECT')
-    arm.select_set(True); rig.o.select_set(True); bpy.context.view_layer.objects.active = arm
+    for ob in (arm, rig.o, *extra): ob.select_set(True)   # extra: 따로 뗀 오른손(fingers.py)
+    bpy.context.view_layer.objects.active = arm
     bpy.ops.export_scene.fbx(filepath=f"{out_dir}/ghost7@{clip}.fbx", bake_anim=True, bake_anim_use_all_bones=True,
                              bake_anim_use_nla_strips=False, bake_anim_use_all_actions=False,
                              bake_anim_force_startend_keying=True, bake_anim_step=1.0, bake_anim_simplify_factor=0.0, **COMMON)

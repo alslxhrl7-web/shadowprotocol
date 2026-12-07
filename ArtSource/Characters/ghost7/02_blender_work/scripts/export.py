@@ -1,6 +1,7 @@
 # export GHOST-7 final FBX files from ghost7_work.blend
 # 사용: blender -b --factory-startup --python export.py -- [--model-only] [--no-split-hand]
 #  --model-only: 모델 FBX만 쓴다. 이 인자 없이 돌리면 VARCO 클립 4개도 작업본에서 다시 써서, 뒤에 고친 클립(fix_arm_*.py)을 덮어쓴다.
+#  손가락 뼈 30개는 작업본에 들어 있다(fingers.py -- rig). 클립의 손가락 키는 fingers.py -- clips가 넣으므로 모델만 낼 때는 --model-only를 붙인다.
 #  --no-split-hand: 오른손을 떼지 않는다(기본은 ghost7_handR_LOD0~2로 뗀다. common.split_hand_r)
 import bpy, sys
 sys.path.insert(0, "C:/Users/mbc/Documents/user/ShadowProtocol/ArtSource/Characters/ghost7/02_blender_work/scripts")
