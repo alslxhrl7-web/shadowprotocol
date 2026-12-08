@@ -107,8 +107,7 @@ namespace ShadowProtocol
             if (l < 0) return;
             var d = new float[32];
             d[l] = SmallDetailCullDistance;
-            c.layerCullDistances = d;
-            c.layerCullSpherical = true;
+            c.layerCullDistances = d; // layerCullSpherical은 빌트인 렌더러 전용이라 HDRP에선 경고만 남겨 뺐다(2026-12-08)
         }
 
         public void SetAngles(float newYaw, float newPitch)

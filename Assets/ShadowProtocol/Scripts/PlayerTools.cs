@@ -528,6 +528,37 @@ namespace ShadowProtocol
             return AssassinRoutine(g, HAssassinGround, s, impact, exit, dest, 0f, ShadowProtocolAssassinTiming.ToProps(ShadowProtocolAssassinTiming.GroundStartFrame, s));
         }
 
+        /// <summary>공중 암살 착지 자리: 경비를 fwd에서 GuardYaw만큼 돌려 눕혔을 때 가슴이 칼끝 아래 오는 곳</summary>
+        static Vector3 AirDest(Vector3 guardPos, Vector3 fwd)
+        {
+            Vector3 gf = Quaternion.AngleAxis(ShadowProtocolAssassinTiming.GuardYaw, Vector3.up) * fwd;
+            Vector3 chest = guardPos + Vector3.Cross(Vector3.up, gf) * ShadowProtocolAssassinTiming.GuardChestRight - gf * ShadowProtocolAssassinTiming.GuardChestBack;
+            return chest - fwd * ShadowProtocolAssassinTiming.KnifeForward - Vector3.Cross(Vector3.up, fwd) * ShadowProtocolAssassinTiming.KnifeRight;
+        }
+
+        static readonly float[] LandingTries = { 0f, 30f, -30f, 60f, -60f, 90f, -90f, 135f, -135f, 180f };
+
+        /// <summary>
+        /// 착지 자리가 상자·벽과 겹치지 않는 방향을 고른다. 2026-12-08 플레이 시험: Crate_E1 안에 내려앉아
+        /// 조작이 돌아오는 순간 CharacterController가 0.69m 밀어냈다. 경비를 중심으로 배치를 통째로 돌리므로 칼끝-가슴 맞춤은 그대로다.
+        /// </summary>
+        Vector3 AirLandingDir(Vector3 guardPos, Vector3 fwd)
+        {
+            var cc = player.GetComponent<CharacterController>();
+            if (cc == null) return fwd;
+            float r = cc.radius, half = Mathf.Max(0f, cc.height * 0.5f - r);
+            foreach (float a in LandingTries)
+            {
+                Vector3 f = Quaternion.AngleAxis(a, Vector3.up) * fwd;
+                Vector3 c = AirDest(guardPos, f) + cc.center + Vector3.up * 0.05f; // 바닥에 닿지 않게 살짝 띄워 잰다
+                bool free = true;
+                foreach (var col in Physics.OverlapCapsule(c + Vector3.up * half, c - Vector3.up * half, r, ~0, QueryTriggerInteraction.Ignore))
+                    if (!IsCharacter(col)) { free = false; break; }
+                if (free) return f;
+            }
+            return fwd;
+        }
+
         /// <summary>
         /// 공중 암살(클립): 도약(48프레임)부터 재생하며 높은 곳에서 포물선으로 뛰어내려 경비를 덮치고 찌른다.
         /// 체공 시간이 낙차에 따라 달라지므로 찌르는 프레임(75)이 착지 순간에 오도록 재생 배율을 맞춘다.
@@ -540,11 +571,9 @@ namespace ShadowProtocol
             // 경비를 플레이어 진행 방향(fwd)에서 GuardYaw만큼 돌려 세워 머리·골반이 플레이어에게서 멀리 눕게 하고,
             // 누운 가슴이 칼끝 아래 오는 자리에 플레이어를 내린다(플레이어는 fwd를 본다).
             Vector3 fwd = g.transform.position - transform.position; fwd.y = 0f;
-            fwd = fwd.sqrMagnitude > 0.01f ? fwd.normalized : transform.forward;
-            Transform gt = g.transform;
-            gt.rotation = Quaternion.LookRotation(Quaternion.AngleAxis(ShadowProtocolAssassinTiming.GuardYaw, Vector3.up) * fwd, Vector3.up);
-            Vector3 chest = gt.position + gt.right * ShadowProtocolAssassinTiming.GuardChestRight - gt.forward * ShadowProtocolAssassinTiming.GuardChestBack;
-            Vector3 dest = chest - fwd * ShadowProtocolAssassinTiming.KnifeForward - Vector3.Cross(Vector3.up, fwd) * ShadowProtocolAssassinTiming.KnifeRight;
+            fwd = AirLandingDir(g.transform.position, fwd.sqrMagnitude > 0.01f ? fwd.normalized : transform.forward);
+            g.transform.rotation = Quaternion.LookRotation(Quaternion.AngleAxis(ShadowProtocolAssassinTiming.GuardYaw, Vector3.up) * fwd, Vector3.up);
+            Vector3 dest = AirDest(g.transform.position, fwd);
             if (!HasAssassinClip())
                 return AssassinRoutine(g, 0, 1f, dur, dur + 0.5f, dest, 0.6f, -1f, fwd);
             return AssassinRoutine(g, HAssassinAir, s, dur, exit, dest, 0.6f, ShadowProtocolAssassinTiming.ToProps(ShadowProtocolAssassinTiming.AirStartFrame, s), fwd);

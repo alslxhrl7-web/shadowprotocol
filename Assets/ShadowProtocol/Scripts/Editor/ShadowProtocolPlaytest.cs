@@ -1,0 +1,154 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace ShadowProtocol.EditorTools
+{
+    /// <summary>
+    /// 플레이 시험 묶음(2026-12-08): 봇 3경로 · 사람처럼 조작 · 뛰어넘기 · 경사로 · 전투 3종 · 지상/공중 암살을
+    /// 시험마다 플레이 모드를 새로 열어 차례로 돌리고, 결과와 콘솔 오류·경고를 Captures/playtest_report.txt에 모은다.
+    /// 메뉴 ShadowProtocol/Test/Run Playtest Suite, 또는 명령줄
+    /// Unity.exe -projectPath . -executeMethod ShadowProtocol.EditorTools.ShadowProtocolPlaytest.RunAll -playtest-exit
+    /// (-playtest-exit면 끝나고 에디터를 닫는다. -playtest-only <글자>면 이름에 그 글자가 든 시험만. 플레이 모드 진입 때 도메인이 다시 올라오므로 진행 상태는 SessionState에 둔다)
+    /// </summary>
+    [InitializeOnLoad]
+    public static class ShadowProtocolPlaytest
+    {
+        const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only";
+        const string ReportPath = "Captures/playtest_report.txt";
+        const double CaseTimeout = 900; // 실제 시간(초)
+
+        struct Case { public string name; public Action start; public Func<bool> running; public Func<string> report; }
+
+        static readonly Case[] Cases =
+        {
+            Bot("봇 HallQuiet(도구 없이 정면)", () => ShadowProtocolBotRoutes.HallQuiet()),
+            Bot("봇 OfficeTools(사무동·도구)", () => ShadowProtocolBotRoutes.OfficeTools()),
+            Bot("봇 CatwalkProbe(캣워크 적응 2회)", () => ShadowProtocolBotRoutes.CatwalkProbe(2)),
+            Probe("사람처럼 조작 19단계", () => ShadowProtocolHumanProbe.Run(), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("뛰어넘기·슬라이드", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Parkour(), new Vector3(-32.5f, 0.1f, 6f), 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
+            Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
+            Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
+            Probe("지상 암살", () => ShadowProtocolAssassinProbe.Ground("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+            Probe("공중 암살", () => ShadowProtocolAssassinProbe.Air("Guard_Center", new Vector3(4f, 3.25f, -9.9f), new Vector3(4f, 0.08f, -6.8f)), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+        };
+
+        static Case Bot(string name, Func<System.Collections.Generic.List<ShadowProtocolBot.Step>> route) => new Case
+        {
+            name = name,
+            start = () => { ShadowProtocolBot.FramesPerTick = 8; ShadowProtocolBot.Run(name, route()); },
+            running = () => ShadowProtocolBot.Running,
+            report = () => ShadowProtocolBot.Log.ToString(),
+        };
+        static Case Probe(string name, Action start, Func<bool> running, Func<string> report) => new Case { name = name, start = start, running = running, report = report };
+
+        static double phaseStart;
+        static int settleFrames;
+
+        static ShadowProtocolPlaytest()
+        {
+            if (SessionState.GetInt(KIdx, -1) < 0) return;
+            Application.logMessageReceived += OnLog;
+            EditorApplication.update += Tick;
+        }
+
+        [MenuItem("ShadowProtocol/Test/Run Playtest Suite")]
+        public static void RunAll()
+        {
+            EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath);
+            SessionState.SetInt(KIdx, 0);
+            SessionState.SetString(KPhase, "enter");
+            SessionState.SetString(KOut, $"ShadowProtocol 플레이 시험 {DateTime.Now:yyyy-MM-dd HH:mm}\n");
+            SessionState.SetString(KErr, "");
+            var args = Environment.GetCommandLineArgs();
+            SessionState.SetBool(KExit, Array.IndexOf(args, "-playtest-exit") >= 0);
+            int o = Array.IndexOf(args, "-playtest-only");
+            SessionState.SetString(KOnly, o >= 0 && o + 1 < args.Length ? args[o + 1] : "");
+            Application.logMessageReceived -= OnLog;
+            Application.logMessageReceived += OnLog;
+            EditorApplication.update -= Tick;
+            EditorApplication.update += Tick;
+        }
+
+        static void OnLog(string msg, string stack, LogType type)
+        {
+            if (type == LogType.Log || msg.StartsWith("[ShadowProtocol]")) return;
+            string line = $"  [{type}] {msg.Split('\n')[0]}" + (type == LogType.Exception || type == LogType.Error ? $"\n      {stack.Split('\n')[0]}" : "");
+            string cur = SessionState.GetString(KErr, "");
+            if (cur.Length < 20000 && !cur.Contains(line)) SessionState.SetString(KErr, cur + line + "\n");
+        }
+
+        static void Tick()
+        {
+            int idx = SessionState.GetInt(KIdx, -1);
+            if (idx < 0) { EditorApplication.update -= Tick; return; }
+            string phase = SessionState.GetString(KPhase, "enter");
+            if (idx >= Cases.Length) { Finish(); return; }
+            var c = Cases[idx];
+            switch (phase)
+            {
+                case "enter":
+                    if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
+                    string only = SessionState.GetString(KOnly, "");
+                    if (only.Length > 0 && !c.name.Contains(only)) { SessionState.SetInt(KIdx, idx + 1); return; }
+                    if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+                    SessionState.SetString(KErr, "");
+                    SessionState.SetString(KPhase, "settle");
+                    settleFrames = 0;
+                    EditorApplication.isPaused = false;
+                    EditorApplication.isPlaying = true;
+                    break;
+                case "settle": // 플레이 모드 진입 뒤 몇 프레임 기다려 씬 초기화가 끝나게 한다
+                    if (!EditorApplication.isPlaying) return;
+                    if (++settleFrames < 30) return;
+                    phaseStart = EditorApplication.timeSinceStartup;
+                    SessionState.SetString(KPhase, "run");
+                    try { c.start(); }
+                    catch (Exception e) { Append(c.name, "시작 실패: " + e); Next(idx); }
+                    break;
+                case "run":
+                    if (phaseStart == 0) phaseStart = EditorApplication.timeSinceStartup;
+                    bool timedOut = EditorApplication.timeSinceStartup - phaseStart > CaseTimeout;
+                    if (EditorApplication.isPlaying && c.running() && !timedOut) return;
+                    string rep = "";
+                    try { rep = c.report(); } catch (Exception e) { rep = "보고 읽기 실패: " + e.Message; }
+                    Append(c.name, (timedOut ? $"[실제 시간 {CaseTimeout:0}초 초과로 중단]\n" : "") + (!EditorApplication.isPlaying ? "[플레이 모드가 먼저 끝남]\n" : "") + rep);
+                    Next(idx);
+                    break;
+            }
+        }
+
+        static void Append(string name, string body)
+        {
+            string err = SessionState.GetString(KErr, "");
+            string block = $"\n===== {name} =====\n{body.TrimEnd()}\n--- 콘솔 오류·경고 ---\n{(err.Length > 0 ? err : "  없음\n")}";
+            SessionState.SetString(KOut, SessionState.GetString(KOut, "") + block);
+            Debug.Log("[ShadowProtocol] 플레이 시험 끝: " + name);
+        }
+
+        static void Next(int idx)
+        {
+            SessionState.SetInt(KIdx, idx + 1);
+            SessionState.SetString(KPhase, "enter");
+            phaseStart = 0;
+            EditorApplication.isPlaying = false;
+        }
+
+        static void Finish()
+        {
+            if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
+            Directory.CreateDirectory("Captures");
+            File.WriteAllText(ReportPath, SessionState.GetString(KOut, ""));
+            Debug.Log("[ShadowProtocol] 플레이 시험 보고서: " + Path.GetFullPath(ReportPath));
+            bool exit = SessionState.GetBool(KExit, false);
+            SessionState.EraseInt(KIdx);
+            EditorApplication.update -= Tick;
+            Application.logMessageReceived -= OnLog;
+            if (exit) EditorApplication.Exit(0);
+        }
+    }
+}

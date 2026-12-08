@@ -220,3 +220,11 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
     - 남은 것:
       - 후드 안감과 왼쪽 어깨가 만나는 곳의 작은 막 가장자리(그늘)
       - 등 가운데 아래의 세로 얼룩과 장갑판 가장자리의 찢긴 결(원본 화풍에 가까움)
+
+## 8. 2026-12-08 플레이 시험 묶음·그래픽 다듬기
+
+- **플레이 시험 묶음** `Editor/ShadowProtocolPlaytest.cs`: 봇 3경로(HallQuiet·OfficeTools·CatwalkProbe) · 사람처럼 조작 · 뛰어넘기 · 경사로 · 전투 3종 · 지상/공중 암살 11종을 시험마다 플레이 모드를 새로 열어 돌리고 결과·콘솔 오류/경고를 `Captures/playtest_report.txt`에 모은다. 메뉴 `ShadowProtocol/Test/Run Playtest Suite`, 명령줄 `Unity.exe -projectPath . -executeMethod ShadowProtocol.EditorTools.ShadowProtocolPlaytest.RunAll -playtest-exit [-playtest-only 암살]` (화면 있는 편집기, `-batchmode` 아님. claude-hand가 없는 PC면 manifest의 그 줄을 잠시 뺀다).
+- 결과(1차): 봇 HallQuiet WON 235초·OfficeTools WON 206초(발각 0)·캣워크 적응 무전 확인, 전투 기본/선공 잠입 복귀 OK, 오류·예외 0.
+- 고친 것: ① 공중 암살 착지 자리가 상자(Crate_E1) 안이라 조작 복귀 때 0.69m 튐 → `PlayerTools.AirLandingDir`가 착지 캡슐이 비는 방향(경비 중심으로 배치를 0/±30/±60/±90/±135/180° 돌림)을 고른다(튐 0). ② HDRP에서 효과 없는 `layerCullSpherical` 경고 제거.
+- 남은 것: 경사로 내리막 출발·경사 정지 때 디딘 발 미끄러짐 3프레임 최대 6cm(12-04 기록 1프레임 2.9cm보다 늘어남), 전투 경비 2명은 막기 없이 공격만 하는 시험에서 짐(밸런스 확인 필요), 암살 끝 높이 4cm 한 프레임 내려앉음, 봇 실행 중 유니티 내부 JobTempAlloc 경고.
+- 그래픽(Claude API 키 작업자 Opus 5.5가 작성, 검토 후 반영): 시작 표시판 색을 바랜 도료(0.13,0.17,0.24)로·남은 `_EmissionColor` 제거, 달빛 색을 `ShadowProtocolHDRP.MoonColor` 한 곳으로·0.9 lux·색 온도 끔, 하늘 지평선 0.040→0.068, SplitToning 아주 약하게. 반영은 `ShadowProtocol/HDRP/Apply To Open Scene`(씬 전체 다시 만들기 아님). 전후 그림 `Captures/gfx_20261208_*`. 자동 검증 PASS 164fps.

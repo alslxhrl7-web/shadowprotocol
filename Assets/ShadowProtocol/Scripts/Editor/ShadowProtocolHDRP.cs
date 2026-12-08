@@ -321,14 +321,17 @@ namespace ShadowProtocol.EditorTools
             public float volumetric;   // 볼류메트릭 안개 기여(0~1)
         }
 
+        /// <summary>달빛 색(2026-12-08 한 곳으로 모음). 그늘의 푸른 기운은 SplitToning이 맡아 빛은 채도를 조금 낮췄다</summary>
+        public static readonly Color MoonColor = new Color(0.68f, 0.77f, 1f);
+
         /// <summary>
         /// 기구별 실측에 가까운 값. 목표 조도: 가로등(5.7m) 아래 약 25 lux, 홀 투광등(4.7m) 아래 약 70 lux,
-        /// 사무 천장등(2.5m) 아래 약 80 lux, 달빛 0.6 lux(만월 0.1~0.3 lux보다 약간 밝게 — 플레이 가독성).
+        /// 사무 천장등(2.5m) 아래 약 80 lux, 달빛 0.9 lux(2026-12-08 0.6 → 0.9: 색 필터 뒤 실제 0.5 lux, 컨테이너 윤곽이 읽히되 가로등 아래보다 50배 어둡다).
         /// </summary>
         static bool Spec(Light l, string path, out LightSpec s)
         {
             s = new LightSpec { type = l.type, range = l.range, spotAngle = 120f, innerPercent = 30f, specular = true, volumetric = 1f };
-            if (l.type == LightType.Directional) { s.candela = 0.6f; s.shadowRes = 2048; return true; }
+            if (l.type == LightType.Directional) { s.candela = 0.9f; s.shadowRes = 2048; return true; }
             if (path.Contains("StreetLamps")) { s.type = LightType.Spot; s.candela = 820f; s.range = 24f; s.spotAngle = 135f; s.innerPercent = 25f; s.shadowRes = 1024; s.aimDown = true; return true; }
             if (path.Contains("WorkLights")) { s.type = LightType.Spot; s.candela = 1550f; s.range = 20f; s.spotAngle = 120f; s.innerPercent = 35f; s.shadowRes = 1024; s.aimDown = true; return true; }
             if (path.Contains("AnnexLights")) { s.type = LightType.Spot; s.candela = 500f; s.range = 11f; s.spotAngle = 150f; s.innerPercent = 20f; s.shadowRes = 512; s.aimDown = true; s.volumetric = 0.4f; return true; }
@@ -393,6 +396,9 @@ namespace ShadowProtocol.EditorTools
                 {
                     hd.angularDiameter = 0.5f;   // 달 시직경
                     hd.interactsWithSky = false; // 그라디언트 하늘이라 해/달 원반을 그리지 않음
+                    // HDRP 기본값은 색 온도(6570K)를 색 필터에 곱한다 → 끄고 MoonColor 하나로 정한다
+                    l.useColorTemperature = false;
+                    l.color = MoonColor;
                 }
                 else
                 {
@@ -517,9 +523,10 @@ namespace ShadowProtocol.EditorTools
             env.skyAmbientMode.Override(SkyAmbientMode.Dynamic);
 
             // 도시 외곽 밤하늘: 천정은 거의 검은 남색, 지평선은 나트륨 가로등 빛공해로 약간 갈색
+            // 2026-12-08 지평선 0.040 → 0.068: 하늘이 거의 검어 먼 건물 실루엣이 묻혔다. 노출 하한에서도 0.15로 중간 회색 아래
             var sky = Comp<GradientSky>(profile);
             sky.top.Override(new Color(0.006f, 0.009f, 0.020f));
-            sky.middle.Override(new Color(0.040f, 0.034f, 0.034f));
+            sky.middle.Override(new Color(0.068f, 0.058f, 0.054f));
             sky.bottom.Override(new Color(0.010f, 0.010f, 0.012f));
             sky.gradientDiffusion.Override(2.2f);
             sky.exposure.Override(0f);
@@ -601,6 +608,12 @@ namespace ShadowProtocol.EditorTools
             var adj = Comp<ColorAdjustments>(profile);
             adj.contrast.Override(6f);
             adj.saturation.Override(-6f);
+
+            // 2026-12-08 그늘은 차갑게, 밝은 곳은 따뜻하게 아주 약하게(회색 0.5 = 변화 없음, ±0.04 → 어두운 곳 파랑 약 +10%)
+            var split = Comp<SplitToning>(profile);
+            split.shadows.Override(new Color(0.46f, 0.49f, 0.54f));
+            split.highlights.Override(new Color(0.54f, 0.51f, 0.46f));
+            split.balance.Override(0f);
 
             EditorUtility.SetDirty(profile);
             return profile;

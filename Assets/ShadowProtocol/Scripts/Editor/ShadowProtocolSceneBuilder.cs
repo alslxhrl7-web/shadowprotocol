@@ -92,7 +92,9 @@ namespace ShadowProtocol.EditorTools
             var mGuardVisor = Mat("GuardVisor", new Color(1f, 0.85f, 0.3f), 1.5f);
             var mOrb = Mat("StatusOrb", new Color(0.35f, 0.95f, 0.45f), 1.5f);
             var mGoal = Mat("Goal", new Color(0.2f, 1f, 0.55f), 3f);
-            var mStart = Mat("StartPad", new Color(0.12f, 0.28f, 0.52f)); // 바닥에 칠한 파랑 도료. 발광 없음(2026-11-25): HDRP에서 0.15 nits 발광이 밤 야드 아스팔트(약 0.02 nits)보다 밝아 자동 노출에 판만 스스로 빛나 튀었다 → 조명을 받아야만 보인다
+            // 바닥에 칠한 파랑 도료. 발광 없음(2026-11-25): HDRP에서 0.15 nits 발광이 밤 야드 아스팔트(약 0.02 nits)보다 밝아 자동 노출에 판만 스스로 빛나 튀었다 → 조명을 받아야만 보인다
+            // 2026-12-08 (0.12,0.28,0.52)는 아스팔트보다 4배 밝은 파랑이라 튀었다 → 바랜 도료(아스팔트의 1.6배, 채도 0.46)
+            var mStart = Mat("StartPad", new Color(0.13f, 0.17f, 0.24f));
             var mCone = UnlitTransparentMat("VisionCone");
             var mRing = UnlitTransparentMat("NoiseRing");
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -102,7 +104,7 @@ namespace ShadowProtocol.EditorTools
             var sun = lightGO.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.intensity = 0.45f;
-            sun.color = new Color(0.62f, 0.72f, 1f);
+            sun.color = ShadowProtocolHDRP.MoonColor; // 달빛 색은 HDRP 쪽 한 곳에서 정한다(ConvertLights도 같은 값을 쓴다)
             sun.shadows = LightShadows.Soft;
             lightGO.transform.rotation = Quaternion.Euler(55f, -35f, 0f);
             RenderSettings.sun = sun;
