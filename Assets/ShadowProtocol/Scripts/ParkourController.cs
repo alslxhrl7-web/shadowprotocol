@@ -6,6 +6,8 @@ namespace ShadowProtocol
     /// 뛰어넘기·슬라이딩(2026-11-23 사용자 지시: 액션 요소). Space 하나로 상황에 맞게:
     /// - 앞 1.1m 안에 높이 0.45~1.25m, 깊이 1.8m 이하의 장애물이 있고 넘어간 자리가 비어 있으면 → 뛰어넘기(한 손 짚고 옆으로 넘기)
     /// - 장애물이 없고 달리는 중이면 → 슬라이딩(0.8초, 웅크린 키로 낮은 틈 통과, 속도가 점점 줄어듦)
+    /// 2026-12-08 사용자 지시 "아무 난간에서 스페이스 누르면 파쿠르": 멈춰 서 있어도(바라보는 쪽) 넘고, 6cm 얇은 난간도 윗면을 찾고,
+    /// 난간 너머가 낭떠러지(캣워크 3.2m)면 넘어서 떨어진다(최고점 뒤 클립을 실제 낙하 시간에 맞춰 착지 프레임 = 바닥에 닿는 순간).
     /// 전용 애니메이션 클립이 없어 웅크림 다리 + 절차적 상체(CharacterProceduralPose.vaultWeight/slideWeight)로 표현한다.
     /// 클립이 생기면 PlayVault/PlaySlide에서 Animator 트리거로 바꾸면 된다.
     /// </summary>
@@ -24,6 +26,12 @@ namespace ShadowProtocol
         public bool autoVaultWhenRunning = true;
         /// <summary>시험용: 가상 입력(봇·측정)에서도 자동 뛰어넘기. 봇 경로가 바뀌지 않게 기본은 끔.</summary>
         public static bool AutoVaultForVirtualInput;
+
+        [Header("난간 넘어 내려가기(2026-12-08)")]
+        [Tooltip("난간·턱 너머가 낭떠러지일 때 넘어서 떨어질 수 있는 최대 높이(m). Space로만(달리며 자동으로 넘지 않음)")]
+        public float maxDropHeight = 4.5f;
+        [Tooltip("이보다 낮으면 같은 높이 착지로 본다(m)")]
+        public float dropMinHeight = 0.6f;
 
         [Header("슬라이딩")]
         public float slideTime = 0.8f;
@@ -82,13 +90,13 @@ namespace ShadowProtocol
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 전투 중 Space는 구르기
 
             bool moving = player.PlanarVelocity.sqrMagnitude > 0.5f;
-            Vector3 top = default, land = default;
-            bool canVault = moving && FindVault(out top, out land, out _);
-            if (canVault) Prompt = player.IsRunning && autoVaultWhenRunning ? null : "[Space] 뛰어넘기";
-            // AC2·AC3식 프리런: 달리는 중(Shift)이면 낮은 장애물을 버튼 없이 넘는다
-            if (canVault && autoVaultWhenRunning && player.IsRunning && (!player.UseVirtualInput || AutoVaultForVirtualInput) && cooldown <= 0f)
+            bool canVault = FindVault(out Vector3 top, out Vector3 land, out _, out bool drop);
+            bool auto = canVault && !drop && moving && autoVaultWhenRunning && player.IsRunning;
+            if (canVault) Prompt = auto ? null : drop ? "[Space] 넘어 내려가기" : "[Space] 뛰어넘기";
+            // AC2·AC3식 프리런: 달리는 중(Shift)이면 낮은 장애물을 버튼 없이 넘는다(낭떠러지 난간은 Space로만)
+            if (auto && (!player.UseVirtualInput || AutoVaultForVirtualInput) && cooldown <= 0f)
             {
-                StartCoroutine(Vault(top, land));
+                StartCoroutine(Vault(top, land, false));
                 return;
             }
 
@@ -100,7 +108,8 @@ namespace ShadowProtocol
         public bool TryAction()
         {
             if (Busy || cooldown > 0f || !player.InputEnabled) return false;
-            if (player.PlanarVelocity.sqrMagnitude > 0.5f && FindVault(out Vector3 top, out Vector3 land, out _)) { StartCoroutine(Vault(top, land)); return true; }
+            // 멈춰 있어도 바라보는 쪽 장애물을 넘는다(2026-12-08)
+            if (FindVault(out Vector3 top, out Vector3 land, out _, out bool drop)) { StartCoroutine(Vault(top, land, drop)); return true; }
             if (player.IsRunning) { StartCoroutine(Slide()); return true; }
             return false;
         }
@@ -109,9 +118,15 @@ namespace ShadowProtocol
 
         static bool IsCharacter(Collider c) => c.GetComponentInParent<GuardAI>() != null || c.GetComponentInParent<PlayerController>() != null;
 
-        public bool FindVault(out Vector3 top, out Vector3 land, out float height)
+        /// <summary>윗면을 찾을 때 맞은 자리 뒤로 내려 쏘는 거리(m): 얇은 난간(6cm)은 12cm 뒤를 쏘면 너머 바닥에 맞았다</summary>
+        static readonly float[] TopProbe = { 0.02f, 0.05f, 0.09f, 0.14f, 0.2f, 0.28f };
+
+        public bool FindVault(out Vector3 top, out Vector3 land, out float height) => FindVault(out top, out land, out height, out _);
+
+        /// <summary>drop = 넘은 자리 바닥이 dropMinHeight 넘게 낮음(난간 너머 낭떠러지)</summary>
+        public bool FindVault(out Vector3 top, out Vector3 land, out float height, out bool drop)
         {
-            top = land = Vector3.zero; height = 0f;
+            top = land = Vector3.zero; height = 0f; drop = false;
             Vector3 pos = transform.position;
             Vector3 fwd = player.PlanarVelocity.sqrMagnitude > 0.25f ? player.PlanarVelocity.normalized : transform.forward;
             fwd.y = 0f; fwd.Normalize();
@@ -119,27 +134,44 @@ namespace ShadowProtocol
 
             if (!Physics.SphereCast(pos + up * 0.45f, 0.2f, fwd, out RaycastHit hit, vaultCheckDistance, ~0, QueryTriggerInteraction.Ignore)) return false;
             if (IsCharacter(hit.collider)) return false;
-            // 장애물 윗면 높이
-            Vector3 probe = hit.point + fwd * 0.12f; probe.y = pos.y + 2.0f;
-            if (!Physics.Raycast(probe, Vector3.down, out RaycastHit topHit, 2.0f, ~0, QueryTriggerInteraction.Ignore)) return false;
+            // 장애물 윗면 높이: 맞은 자리 뒤 여러 곳을 내려 쏴 넘을 수 있는 높이 안에서 가장 높은 면
+            RaycastHit topHit = default; bool foundTop = false;
+            foreach (float o in TopProbe)
+            {
+                Vector3 probe = hit.point + fwd * o; probe.y = pos.y + 2.0f;
+                if (!Physics.Raycast(probe, Vector3.down, out RaycastHit th, 2.0f, ~0, QueryTriggerInteraction.Ignore) || IsCharacter(th.collider)) continue;
+                float h = th.point.y - pos.y;
+                if (h < minVaultHeight || h > maxVaultHeight) continue;
+                if (!foundTop || th.point.y > topHit.point.y) { topHit = th; foundTop = true; }
+            }
+            if (!foundTop) return false;
             height = topHit.point.y - pos.y;
-            if (height < minVaultHeight || height > maxVaultHeight) return false;
             // 넘어가는 길 위가 비어 있어야(상인방·선반 아래는 안 됨)
             if (Physics.CheckSphere(topHit.point + up * 0.7f, 0.3f, ~0, QueryTriggerInteraction.Ignore)) return false;
-            // 반대편 바닥 찾기
+            // 반대편 바닥 찾기(낭떠러지면 maxDropHeight까지)
             for (float d = 0.2f; d <= maxVaultDepth; d += 0.1f)
             {
                 Vector3 q = hit.point + fwd * d; q.y = pos.y + 2.0f;
-                if (!Physics.Raycast(q, Vector3.down, out RaycastHit g, 2.6f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                if (!Physics.Raycast(q, Vector3.down, out RaycastHit g, 2.0f + maxDropHeight + 0.2f, ~0, QueryTriggerInteraction.Ignore)) continue;
                 if (g.point.y > pos.y + 0.3f) continue; // 아직 장애물 위
+                bool isDrop = g.point.y < pos.y - dropMinHeight;
                 land = g.point + fwd * LandBeyond; // 클립은 최고점 뒤로 약 1.5m 더 나아간다 → 넉넉히
                 land.y = g.point.y;
-                // 착지 자리·넘어가는 경로가 비어 있는지
                 float r = cc != null ? cc.radius : 0.35f;
-                if (Physics.CheckCapsule(land + up * (r + 0.1f), land + up * 1.5f, r * 0.9f, ~0, QueryTriggerInteraction.Ignore)) return false;
+                if (isDrop)
+                {
+                    // 착지점 바닥을 다시 찾고(LandBeyond 앞이 다른 높이일 수 있음), 떨어지는 기둥(착지점 ~ 지금 키 높이)이 비어 있어야
+                    if (!Physics.Raycast(new Vector3(land.x, pos.y + 0.5f, land.z), Vector3.down, out RaycastHit lg, maxDropHeight + 0.7f, ~0, QueryTriggerInteraction.Ignore)) return false;
+                    if (lg.point.y > pos.y - dropMinHeight || lg.point.y < pos.y - maxDropHeight || IsCharacter(lg.collider)) return false;
+                    land.y = lg.point.y;
+                    if (Physics.CheckCapsule(land + up * (r + 0.1f), new Vector3(land.x, pos.y + 1.5f, land.z), r * 0.9f, ~0, QueryTriggerInteraction.Ignore)) return false;
+                }
+                // 착지 자리·넘어가는 경로가 비어 있는지
+                else if (Physics.CheckCapsule(land + up * (r + 0.1f), land + up * 1.5f, r * 0.9f, ~0, QueryTriggerInteraction.Ignore)) return false;
                 Vector3 over = topHit.point + up * (0.45f + r);
                 if (Physics.SphereCast(over - fwd * 0.6f, r * 0.8f, fwd, out _, d + 0.6f, ~0, QueryTriggerInteraction.Ignore)) return false;
                 top = topHit.point;
+                drop = isDrop;
                 return true;
             }
             return false;
@@ -198,7 +230,7 @@ namespace ShadowProtocol
         /// 클립 뛰어넘기: Mixamo 클립의 전진 거리 곡선대로 몸을 옮긴다(발이 미끄러지지 않음). 거리 차이는 비율로 맞추고,
         /// 장애물이 클립 상자(약 1.0m)보다 높으면 골반 높이 곡선 모양으로 그만큼 더 들어 올린다.
         /// </summary>
-        System.Collections.IEnumerator VaultClip(Vector3 top, Vector3 land)
+        System.Collections.IEnumerator VaultClip(Vector3 top, Vector3 land, bool drop)
         {
             Busy = true;
             player.MotionLocked = true;
@@ -226,6 +258,17 @@ namespace ShadowProtocol
             float hip0 = motion.vaultHipHeight.Evaluate(a), hipTop = motion.vaultHipHeight.Evaluate(motion.vaultApex);
             float f0 = motion.vaultForward.Evaluate(a);
 
+            // 난간 넘어 내려가기: 최고점(골반 최고)부터 몸이 중력으로 떨어지고, 최고점 → 클립 착지(골반이 출발 높이 +0.1m로 돌아옴) 구간을
+            // 실제 낙하 시간에 맞춰 느리게 재생한다 — 클립 착지 프레임이 바닥에 닿는 순간과 같아진다(빠르게는 하지 않음)
+            float dropH = drop ? Mathf.Max(0f, start.y - land.y) : 0f;
+            float grav = Mathf.Max(1f, Mathf.Abs(player.gravity));
+            float cLand = b;
+            for (float c = motion.vaultApex; c <= b; c += 0.02f)
+                if (motion.vaultHipHeight.Evaluate(c) <= hip0 + 0.1f) { cLand = c; break; }
+            float fallT = dropH > 0f ? Mathf.Sqrt(2f * dropH / grav) : 0f;
+            float ratePost = dropH > 0f ? Mathf.Min(rate, (cLand - motion.vaultApex) / Mathf.Max(0.05f, fallT)) : rate;
+            float fallTime = 0f;
+
             anim.SetFloat(HParkourSpeed, rate);
             anim.SetTrigger(HVault);
             var am = AudioManager.Instance;
@@ -235,6 +278,7 @@ namespace ShadowProtocol
                 // 상체 세우기·왼손 짚기 보정(CharacterProceduralPose.ApplyVaultFix)
                 pose.vaultHasBox = liftActive; pose.vaultBox = liftBox;
                 pose.vaultClipTime = a; pose.vaultClipWeight = 1f;
+                pose.vaultDropFrom = dropH > 0f ? motion.vaultApex : -1f;
             }
             float ct = a;
             bool firstFrame = true;
@@ -242,15 +286,22 @@ namespace ShadowProtocol
             while (ct < b)
             {
                 // 첫 프레임은 제자리: 이 프레임에 PlayerController가 이미 한 걸음 옮겼으므로 클립 이동까지 더하면 한 프레임에 두 번 움직여 튄다(실측 0.07~0.21m)
-                if (!firstFrame) ct = Mathf.Min(b, ct + Time.deltaTime * rate);
+                float curRate = dropH > 0f && ct >= motion.vaultApex && ct < cLand ? ratePost : rate;
+                if (!firstFrame) ct = Mathf.Min(b, ct + Time.deltaTime * curRate);
                 firstFrame = false;
+                if (dropH > 0f)
+                {
+                    anim.SetFloat(HParkourSpeed, dropH > 0f && ct >= motion.vaultApex && ct < cLand ? ratePost : rate);
+                    if (ct >= motion.vaultApex) fallTime += Time.deltaTime;
+                }
                 if (pose != null) pose.vaultClipTime = ct;
                 float raw = motion.vaultForward.Evaluate(ct) - f0;
                 float fwd = raw <= cApex ? raw * kPre : dApex + (raw - cApex) * kPost;
                 float bell = Mathf.Clamp01((motion.vaultHipHeight.Evaluate(ct) - hip0) / Mathf.Max(0.05f, hipTop - hip0));
                 if (ct > motion.vaultApex + 0.6f) bell = 0f;
                 Vector3 p = start + dir * fwd + Vector3.up * (extraH * bell);
-                float groundY = Mathf.Lerp(start.y, land.y, Mathf.InverseLerp(a, b, ct));
+                float groundY = dropH > 0f ? start.y - Mathf.Min(dropH, 0.5f * grav * fallTime * fallTime)
+                                           : Mathf.Lerp(start.y, land.y, Mathf.InverseLerp(a, b, ct));
                 p.y = groundY + extraH * bell;
                 transform.position = p;
                 liftGroundY = groundY;
@@ -278,11 +329,11 @@ namespace ShadowProtocol
             liftActive = false; contactLift = 0f;
             transform.position = new Vector3(transform.position.x, land.y, transform.position.z);
             cc.enabled = ccWas;
-            NoiseSystem.Emit(transform.position, vaultNoise, gameObject);
-            if (am != null) am.PlayAt(am.canLand, transform.position, 0.6f, 1f, 12f, 0.6f);
-            ActionDirector.Instance.Impact(0.3f);
+            NoiseSystem.Emit(transform.position, vaultNoise * (dropH > 0f ? 1.6f : 1f), gameObject);
+            if (am != null) am.PlayAt(am.canLand, transform.position, dropH > 0f ? 0.9f : 0.6f, 1f, 12f, 0.6f);
+            ActionDirector.Instance.Impact(dropH > 0f ? 0.6f : 0.3f);
             // 보정은 0으로 바로 끄지 않고 CharacterProceduralPose가 0.15초에 걸쳐 뺀다(클립→이동 동작 전환 동안 허리가 다시 접히지 않게)
-            if (pose != null) { pose.vaultClipWeight = 0f; pose.vaultHasBox = false; }
+            if (pose != null) { pose.vaultClipWeight = 0f; pose.vaultHasBox = false; pose.vaultDropFrom = -1f; }
             if (pose != null) pose.overlaySuppressed = false;
             player.MotionLocked = false;
             cooldown = 0.2f;
@@ -352,9 +403,9 @@ namespace ShadowProtocol
             Busy = false;
         }
 
-        System.Collections.IEnumerator Vault(Vector3 top, Vector3 land)
+        System.Collections.IEnumerator Vault(Vector3 top, Vector3 land, bool drop)
         {
-            if (hasVaultClip) { yield return VaultClip(top, land); yield break; }
+            if (hasVaultClip) { yield return VaultClip(top, land, drop); yield break; }
             Busy = true;
             player.MotionLocked = true;
             player.ForceCrouch = true;

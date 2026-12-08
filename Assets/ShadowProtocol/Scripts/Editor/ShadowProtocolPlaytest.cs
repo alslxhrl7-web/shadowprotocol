@@ -29,6 +29,8 @@ namespace ShadowProtocol.EditorTools
             Bot("봇 CatwalkProbe(캣워크 적응 2회)", () => ShadowProtocolBotRoutes.CatwalkProbe(2)),
             Probe("사람처럼 조작 19단계", () => ShadowProtocolHumanProbe.Run(), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("뛰어넘기·슬라이드", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Parkour(), new Vector3(-32.5f, 0.1f, 6f), 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("제자리 뛰어넘기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.StandVault(), ShadowProtocolHumanProbe.StandVaultStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("난간 넘어 내려가기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.RailDrop(), ShadowProtocolHumanProbe.RailDropStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),

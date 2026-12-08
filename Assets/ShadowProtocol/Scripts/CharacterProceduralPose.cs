@@ -976,6 +976,9 @@ namespace ShadowProtocol
                 float soleRel = SoleY(f) - flatRef;          // 클립 바닥 대비(판정용)
                 float offset = (lockAllowed && grounded && Mathf.Abs(ground - flatRef) < 0.4f) ? ground - flatRef : 0f;
                 float sole = lockAllowed ? soleRel : soleAbs;
+                // 2026-12-08 파쿠르: 고정이 꺼진 동안(뛰어넘기·암살) 바닥 광선은 발 위 0.6m에서 내려 쏘므로, 착지 직전 상자 옆을 지나는 클립 발 아래에서
+                // 상자 윗면을 바닥으로 잡아 발을 50cm 넘게 끌어올렸다(모든 뛰어넘기 왼발 141~158cm/프레임²) → 25cm 넘게 아래면 옆 턱으로 보고 올리지 않는다
+                if (!lockAllowed && sole < -0.25f) sole = 0.005f;
 
                 // 막기 자세로 발을 옮겨 딛는 중(ApplyCombatPose)에는 고정하지 않는다 — 옮긴 자리에서 다시 디뎌 고정된다
                 bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping;
@@ -1391,6 +1394,8 @@ namespace ShadowProtocol
         [System.NonSerialized] public float vaultClipWeight;
         [System.NonSerialized] public float vaultClipTime;
         [System.NonSerialized] public bool vaultHasBox;
+        /// <summary>난간 넘어 내려가기(ParkourController): 이 클립 시각(최고점)부터 0.18초에 걸쳐 왼손 짚기를 뺀다. 음수면 평소 뛰어넘기</summary>
+        [System.NonSerialized] public float vaultDropFrom = -1f;
         [System.NonSerialized] public Bounds vaultBox;
         // 클립에서 왼손이 상자 위에 머무는 구간(초): 0.6~1.2초(손 높이 변화 6cm 안), 1.2~1.32초에 뗌
         const float VaultPlantIn = 0.6f, VaultPlantOut = 1.2f, VaultPlantRelease = 0.12f;
@@ -1403,7 +1408,7 @@ namespace ShadowProtocol
             vaultFixW = Mathf.MoveTowards(vaultFixW, vaultClipWeight, dt / 0.15f);
             float ct = vaultClipTime;
             if (vaultFixW <= 0.001f || ct < VaultPlantIn - 0.05f) vaultPlantSet = false; // 다음 뛰어넘기에서 새로 짚는다
-            if (vaultFixW <= 0.001f) return;
+            if (vaultFixW <= 0.001f) { vaultYawInit = false; return; }
 
             UnspinVault(ct, vaultFixW);
             float maxTilt = Mathf.Lerp(vaultMaxTilt, vaultLandMaxTilt, Mathf.InverseLerp(1.25f, 1.45f, ct));
@@ -1417,6 +1422,7 @@ namespace ShadowProtocol
         // 골반째 돌리므로 다리·상체 모양은 클립 그대로이고, 발이 상자에 걸치면 ParkourController.contactLift가 실제 발 뼈를 보고 몸을 올린다.
         [Tooltip("뛰어넘기: 상자 위에서 허용하는 몸 회전(도) / 되돌리기 시작·끝(클립 초)")]
         public float vaultMaxYaw = 75f, vaultUnspinStart = 1.15f, vaultUnspinEnd = 1.52f;
+        float vaultYaw, vaultYawRaw; bool vaultYawInit;
 
         void UnspinVault(float ct, float w)
         {
@@ -1426,9 +1432,16 @@ namespace ShadowProtocol
             // 몸이 앞으로 크게 숙으면 골반 앞 방향이 아래를 향해 수평 성분이 작아진다 → 골반 오른쪽 축(으로 구한 앞)과 길이 비중으로 합친다
             Vector3 est = f + Vector3.Cross(r, Vector3.up);
             if (est.sqrMagnitude < 1e-4f) return;
-            float yaw = Vector3.SignedAngle(mover.forward, est, Vector3.up); // 오른쪽이 +
+            // 2026-12-08 파쿠르: 클립이 왼쪽으로 돌다 −180°를 넘는 순간 SignedAngle이 +180°로 뒤집혀, 되돌리는 보정이 반대쪽으로 한 번에 바뀌었다
+            // (모든 뛰어넘기 착지 직전 골반 70°/프레임·발 158cm/프레임²) → 넘침 판정은 지난 프레임에서 이어지게 풀어 잰 각도로
+            float rawYaw = Vector3.SignedAngle(mover.forward, est, Vector3.up); // 오른쪽이 +
+            if (!vaultYawInit) { vaultYaw = rawYaw; vaultYawInit = true; }
+            else vaultYaw += Mathf.DeltaAngle(vaultYawRaw, rawYaw);
+            vaultYawRaw = rawYaw;
+            float yaw = vaultYaw;
             float allow = Mathf.Lerp(vaultMaxYaw, 0f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(vaultUnspinStart, vaultUnspinEnd, ct)));
-            float d = (Mathf.Clamp(yaw, -allow, allow) - yaw) * w;
+            // 돌리는 양은 −180~180°로 접는다: 클립이 끝나 이동 자세로 넘어가면 풀린 각도가 −360°까지 쌓이는데, 그대로 두면 보정 가중치가 줄 때 360°×w만큼 한 바퀴 돌았다
+            float d = Mathf.DeltaAngle(0f, Mathf.Clamp(yaw, -allow, allow) - yaw) * w;
             if (Mathf.Abs(d) > 0.01f) hips.rotation = Quaternion.AngleAxis(d, Vector3.up) * hips.rotation;
         }
 
@@ -1451,7 +1464,10 @@ namespace ShadowProtocol
             float reach = (lLowerArm.position - lUpperArm.position).magnitude + (lHand.position - lLowerArm.position).magnitude;
             float dist = (vaultPlant - lUpperArm.position).magnitude;
             // 몸이 멀어져 팔이 다 펴지면(어깨→짚은 자리 > 팔 길이) 손을 뗀다 — 억지로 붙이면 어깨가 빠져 보인다
-            float k = plantK * vaultFixW * Mathf.InverseLerp(1.02f, 0.92f, dist / Mathf.Max(0.1f, reach));
+            // 난간 넘어 내려가기: 몸이 떨어지며 빠르게 멀어져 팔 길이 판정이 1~2프레임에 0이 되면 팔이 84°/프레임 튀었다 → 시간으로 서서히 뗀다
+            float k = vaultDropFrom >= 0f
+                ? plantK * vaultFixW * Mathf.Clamp01((vaultDropFrom + 0.18f - ct) / 0.18f)
+                : plantK * vaultFixW * Mathf.InverseLerp(1.02f, 0.92f, dist / Mathf.Max(0.1f, reach));
             if (k <= 0.001f) return;
             Vector3 mid = (lUpperArm.position + lHand.position) * 0.5f;
             Vector3 bend = lLowerArm.position - mid;

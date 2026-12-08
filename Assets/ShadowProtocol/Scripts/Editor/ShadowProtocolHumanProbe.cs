@@ -87,6 +87,25 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
+        /// <summary>제자리 뛰어넘기(2026-12-08 "아무 난간에서 스페이스"): 장애물(z≈8) 앞 z 7.1에 멈춰 서서 Space. 시작 RunAt(StandVault(), StandVaultStart, 0f)</summary>
+        public static readonly Vector3 StandVaultStart = new Vector3(-32.5f, 0.1f, 7.1f);
+        public static List<Act> StandVault() => new List<Act>
+        {
+            new Act { name = "가만히", seconds = 0.8f },
+            new Act { name = "멈춰 서서 Space", seconds = 2.6f, action = true },
+            new Act { name = "넘은 뒤 멈춤", seconds = 0.8f },
+        };
+
+        /// <summary>캣워크 북쪽 난간(z −9.23, 높이 1m, 너머 3.2m 아래 바닥) 앞에 멈춰 서서 Space → 넘어 내려가기. 시작 RunAt(RailDrop(), RailDropStart, 0f)</summary>
+        public static readonly Vector3 RailDropStart = new Vector3(-6f, 3.25f, -9.85f);
+        public static List<Act> RailDrop() => new List<Act>
+        {
+            new Act { name = "가만히", seconds = 0.8f },
+            new Act { name = "난간 앞에서 Space", seconds = 2.8f, action = true },
+            new Act { name = "착지 뒤 멈춤", seconds = 1.0f },
+            new Act { name = "걸어 나가기", seconds = 1.0f, move = new Vector2(0f, 1f) },
+        };
+
         /// <summary>경사로 시험(Ramp_W: z −2.5 바닥 → −9.3 캣워크 3.2m). 시작 RunAt(Ramp(), RampStart, 180f)</summary>
         public static readonly Vector3 RampStart = new Vector3(-13f, 0.1f, -1.2f);
         public static List<Act> Ramp()
