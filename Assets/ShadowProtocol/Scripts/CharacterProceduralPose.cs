@@ -97,6 +97,7 @@ namespace ShadowProtocol
                 neck = animator.GetBoneTransform(HumanBodyBones.Neck);
                 head = animator.GetBoneTransform(HumanBodyBones.Head);
                 chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+                upperChest = animator.GetBoneTransform(HumanBodyBones.UpperChest); // 없으면 null(척추·가슴만 씀)
                 lHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
                 rHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             }
@@ -119,6 +120,216 @@ namespace ShadowProtocol
             for (int i = 0; i < bones.Length; i++) if (bones[i] != null) rest[i] = bones[i].localRotation;
             if (lFoot != null && rFoot != null) restFootHeight = LowestFootY() - mover.position.y;
             footRest = new[] { lFoot != null ? lFoot.localRotation : Quaternion.identity, rFoot != null ? rFoot.localRotation : Quaternion.identity };
+            if (player != null && animator != null && animator.isHuman) InitPlayerRig();
+            else if (player == null && guard != null && animator != null && animator.isHuman) InitGuardRig();
+        }
+
+        // ---------------- 적 NPC(경비·대장) 손가락·가동 범위(2026-12-08 적 NPC 검수) ----------------
+        // 검수: 경비 모델에 손가락 뼈가 없어 손이 늘 쫙 편 채였고(싸움 자세·공격·쓰러짐 모두), 클립의 어깨(Shoulder Front-Back −2.02 거의 모든 프레임)·
+        // 발 비틀림(−1.31)·머리(둘러보기 더해 Turn +1.45, 피격 Nod +1.20)가 범위를 넘었다.
+        // → 모델에 손가락 뼈를 넣고(Blender, GuardFingerAvatar로 아바타 연결) 클립에 손가락 곡선이 없으니 여기서 상황별 손가락 자세를 준다
+        //   (평소 살짝 굽힘, 전투 중 주먹, 기절·쓰러짐 힘 빠짐). 범위 넘음은 플레이어와 같은 ClampMuscles(넘친 몫은 이웃 마디가 받음)·머리 꺾임 상한으로 들인다.
+        //   허벅지(골반 나눔)·실측 보정(GetHumanPose 매 프레임)은 발 고정 IK가 없는 경비에 발 끌림·비용이 커서 넣지 않았다.
+        [Header("적 NPC 손가락(2026-12-08)")]
+        [Tooltip("평소 손가락 굽힘(근육값, −1 = 다 접음): 검지·중지·약지·소지 순, 마디 1·2·3")]
+        public Vector3[] guardRelaxed = { new Vector3(-0.25f, -0.35f, -0.25f), new Vector3(-0.3f, -0.4f, -0.3f), new Vector3(-0.35f, -0.45f, -0.3f), new Vector3(-0.4f, -0.5f, -0.35f) };
+        [Tooltip("주먹(전투 중) 손가락 굽힘")]
+        public Vector3 guardFist = new Vector3(-0.9f, -0.95f, -0.75f);
+        [Tooltip("엄지 마디 1·2·3: 평소 / 주먹")]
+        public Vector3 guardThumbRelaxed = new Vector3(0f, -0.15f, -0.2f), guardThumbFist = new Vector3(-0.2f, -0.6f, -0.6f);
+        [Tooltip("기절·쓰러짐 때 힘 빠진 손가락 굽힘(네 손가락 공통)")]
+        public Vector3 guardLimp = new Vector3(-0.15f, -0.25f, -0.2f);
+
+        struct FingerJoint { public MuscleLimit m; public int finger, seg; }
+        FingerJoint[] guardFingers;
+        GuardCombat guardCombat;
+        float guardFistW, guardLimpW;
+        [Tooltip("경비 머리·목 보정량을 따라가는 시간(초) — 상한이 걸리고 풀릴 때 머리 튐 방지")]
+        public float guardHeadCorrTime = 0.04f;
+        Quaternion guardHeadCorr = Quaternion.identity, guardNeckCorr = Quaternion.identity;
+        bool guardRig;
+
+        void InitGuardRig()
+        {
+            lShoulder = animator.GetBoneTransform(HumanBodyBones.LeftShoulder);
+            rShoulder = animator.GetBoneTransform(HumanBodyBones.RightShoulder);
+            guardCombat = GetComponentInParent<GuardCombat>();
+            CalibrateMuscles();
+            var list = new System.Collections.Generic.List<FingerJoint>();
+            string[] fn = { "Thumb", "Index", "Middle", "Ring", "Little" };
+            foreach (var m in bodyLimits)
+            {
+                if (!m.name.EndsWith("Stretched")) continue;
+                int f = System.Array.FindIndex(fn, x => m.name.Contains(" " + x + " "));
+                int s = m.name.Contains(" 1 ") ? 0 : m.name.Contains(" 2 ") ? 1 : 2;
+                if (f >= 0) list.Add(new FingerJoint { m = m, finger = f, seg = s });
+            }
+            guardFingers = list.ToArray();
+            guardRig = bodyLimits.Length > 0;
+        }
+
+        // ---------------- 기절체 끌기(2026-12-08, 사용자: "끌고 갈 때 조금 떨어져 있는 모양 → 끌고 가는 모양이 확실하게") ----------------
+        // 전: 쓰러진 경비 루트를 플레이어 1.15m 뒤에 따라오게 옮기기만 해 손이 닿지 않고 떨어져 미끄러져 왔다.
+        // 후: 플레이어는 몸 쪽을 보고 뒷걸음, 허리를 숙여 두 손으로 경비 옷깃(목 뿌리)을 쥔다(PlayerTools.UpdateDrag가 잡는 점 dragHold를 정함).
+        //     경비는 골반을 바닥에 둔 채 상체(척추·가슴)를 들어 목 뿌리가 그 점에 오게 한다 — 두 캐릭터가 같은 점을 쓰므로 실행 순서와 무관하게 손과 옷깃이 맞는다.
+        [System.NonSerialized] public bool dragHeld;          // 경비: 지금 끌려가는 중
+        [System.NonSerialized] public Vector3 dragHold;       // 잡는 점(월드, 두 손 가운데 = 경비 목 뿌리 목표)
+        [System.NonSerialized] public Vector3 dragHipsLocal, dragTorsoDirLocal; // 경비 루트 기준 골반 자리·골반→목 수평 방향(누운 클립 자세)
+        [System.NonSerialized] public float dragTorsoLen;     // 골반→목 길이
+        [System.NonSerialized] public bool dragInfo;
+        [System.NonSerialized] public Vector3 dragNeckErr;   // 들고 난 뒤 잡는 점 − 목(월드) — PlayerTools가 몸 자리를 이만큼 당겨 맞춘다
+        float dragLiftW;
+
+        void GuardDragLift(float dt)
+        {
+            if (hips == null || spine == null || neck == null || guard == null) return;
+            Transform root = guard.transform;
+            Vector3 hp = hips.position, tp = neck.position;
+            dragHipsLocal = root.InverseTransformPoint(hp);
+            Vector3 td = root.InverseTransformDirection(tp - hp); td.y = 0f;
+            dragTorsoDirLocal = td; dragTorsoLen = (tp - hp).magnitude; dragInfo = true;
+            dragLiftW = Mathf.MoveTowards(dragLiftW, dragHeld && guard.IsKnockedOut ? 1f : 0f, dt / 0.35f);
+            if (dragLiftW < 0.001f) return;
+            float w = Mathf.SmoothStep(0f, 1f, dragLiftW);
+            // 골반→목 선을 잡는 점 쪽으로 돌린다. 옷깃을 잡혀 끌리는 사람은 주로 고관절이 접히고 등은 조금만 굽는다:
+            // 척추·가슴에만 나누면 가슴이 가동 범위를 넘었다(끌기 6차: Chest Front-Back −1.59, 범위 약 18°)
+            // → 골반 60%(다리는 바닥에 그대로 두어 고관절 굽힘) → 척추는 남은 것의 45% → 가슴 45% → 윗가슴 35%. 마디마다 다시 잰다.
+            // 마지막 마디가 남은 각도를 다 맡으면 짧은 윗가슴에 몰렸다(끌기 7차: UpperChest −1.88) → 조금 남기고, 남은 높이 차이는 플레이어 손이 따라 내려온다(PlayerTools)
+            Quaternion lLeg = lUpperLeg != null ? lUpperLeg.rotation : Quaternion.identity, rLeg = rUpperLeg != null ? rUpperLeg.rotation : Quaternion.identity;
+            LiftJoint(hips, 0.6f * w);
+            if (lUpperLeg != null) lUpperLeg.rotation = lLeg;
+            if (rUpperLeg != null) rUpperLeg.rotation = rLeg;
+            Transform c2 = chest != null && chest != spine ? chest : null, c3 = upperChest != null && upperChest != c2 ? upperChest : null;
+            LiftJoint(spine, 0.45f * w);
+            if (c2 != null) LiftJoint(c2, 0.45f * w);
+            if (c3 != null) LiftJoint(c3, 0.35f * w);
+            // 골반은 바닥에 둔 채 척추·가슴 마디에서 굽히므로 골반→목 길이만큼 다 닿지 않는다(끌기 4차: 목이 잡는 점보다 9cm 낮음) → 남은 차이를 알려 몸 자리를 당긴다
+            dragNeckErr = w > 0.9f ? dragHold - neck.position : Vector3.zero;
+            // 팔: 쓰러짐 클립의 마지막 자세(한 팔을 위로 든 채)로 끌려가면 어색하다 → 힘없이 늘어져 몸 옆을 따라 끌리게(아래 + 다리 쪽 + 바깥)
+            Vector3 back = hips.position - neck.position; back.y = 0f; back = back.sqrMagnitude > 1e-4f ? back.normalized : -root.forward;
+            Vector3 side = Vector3.Cross(Vector3.up, back);
+            DragArm(lUpperArm, lLowerArm, lHand, back, side, w);
+            DragArm(rUpperArm, rLowerArm, rHand, back, -side, w);
+        }
+
+        /// <summary>끌기: 이 마디를 축으로 목이 잡는 점 쪽을 향하도록 남은 각도의 frac만큼 돌린다</summary>
+        void LiftJoint(Transform j, float frac)
+        {
+            if (j == null || frac <= 0f) return;
+            Vector3 pv = j.position;
+            j.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(neck.position - pv, dragHold - pv), frac) * j.rotation;
+        }
+
+        static void DragArm(Transform upper, Transform lower, Transform hand, Vector3 back, Vector3 side, float w)
+        {
+            if (upper == null || lower == null) return;
+            // side 부호는 팔이 실제 있는 쪽으로 맞춤
+            if (Vector3.Dot(upper.position - upper.parent.position, side) < 0f) side = -side;
+            Vector3 want = (Vector3.down * 0.55f + back * 0.75f + side * 0.35f).normalized;
+            Vector3 cur = lower.position - upper.position;
+            upper.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(cur, want), 0.85f * w) * upper.rotation;
+            if (hand != null)
+            {
+                Vector3 cur2 = hand.position - lower.position;
+                Vector3 want2 = (want + back * 0.3f).normalized; // 팔꿈치는 살짝만 굽은 채
+                lower.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(cur2, want2), 0.7f * w) * lower.rotation;
+            }
+        }
+
+        [Header("기절체 끌기 자세(2026-12-08, 플레이어)")]
+        [Tooltip("끌 때 상체 숙임(도) / 골반 낮춤(m) / 골반 뒤로(m)")]
+        public float dragLean = 50f, dragHipDrop = 0.3f, dragHipBack = 0.1f;
+        [Tooltip("두 손 사이 반 너비(m, 옷깃 양쪽)")]
+        public float dragGripHalf = 0.13f;
+        [System.NonSerialized] public bool dragging;          // 플레이어: 지금 끄는 중(PlayerTools가 매 프레임)
+        float dragW;
+
+        void ApplyDragPose(float dt, Vector3 fwd, Vector3 right)
+        {
+            dragW = Mathf.MoveTowards(dragW, dragging ? 1f : 0f, dt / 0.25f);
+            float w = Mathf.SmoothStep(0f, 1f, dragW);
+            if (w < 0.001f) return;
+            float stand = 1f - crouch;
+            LowerHipsKeepFeet((Vector3.down * dragHipDrop - fwd * dragHipBack) * w * stand);
+            Rotate(spine, right, dragLean * 0.6f * w);
+            if (chest != null && chest != spine) Rotate(chest, right, dragLean * 0.4f * w);
+            if (head != null) Rotate(head, right, -dragLean * 0.5f * w); // 숙인 만큼 고개는 들어 끄는 몸을 본다
+            Vector3 lt = dragHold - right * dragGripHalf, rt = dragHold + right * dragGripHalf;
+            GuardArm(lUpperArm, lLowerArm, lHand, lt, -right, w);
+            GuardArm(rUpperArm, rLowerArm, rHand, rt, right, w);
+        }
+
+        /// <summary>경비 마무리: 범위 보정 → 머리 꺾임 상한 → 발 범위 → 상황별 손가락 자세(마지막, 손가락은 근육 0점 기준으로 새로 둔다)</summary>
+        void FinishGuardPose(float dt)
+        {
+            if (!guardRig) return;
+            // 재측정(g2): 피격 클립의 머리 채찍질(Head Nod −0.75→+0.79, 6프레임)에서 머리 꺾임 상한이 걸리고 풀리는 순간 머리가 한 프레임에 12°씩 튀었다
+            // (보정이 만든 튐, 전투 기본 8·선공 5 — 모두 Head 회전). 경비에는 플레이어의 관성 블렌드가 없으므로, 머리·목 보정량만 시간에 걸러 모서리를 없앤다.
+            Quaternion headIn = head != null ? head.localRotation : Quaternion.identity, neckIn = neck != null ? neck.localRotation : Quaternion.identity;
+            ClampMuscles(bodyLimits);
+            ClampHeadTilt(maxHeadTilt);
+            float kc = 1f - Mathf.Exp(-dt / Mathf.Max(guardHeadCorrTime, 1e-3f));
+            if (head != null) { guardHeadCorr = Quaternion.Slerp(guardHeadCorr, head.localRotation * Quaternion.Inverse(headIn), kc); head.localRotation = guardHeadCorr * headIn; }
+            if (neck != null) { guardNeckCorr = Quaternion.Slerp(guardNeckCorr, neck.localRotation * Quaternion.Inverse(neckIn), kc); neck.localRotation = guardNeckCorr * neckIn; }
+            ClampMuscles(footLimits);
+            GuardDragLift(dt); // 끌려가는 상체 들기는 범위 보정 뒤(바깥 힘 — 범위 보정이 척추 굽힘을 되돌려 목이 손에 못 미쳤다, 끌기 1차 8cm)
+            bool down = guard != null && guard.IsKnockedOut;
+            bool fight = !down && guardCombat != null && guardCombat.Engaged;
+            guardFistW = Mathf.MoveTowards(guardFistW, fight ? 1f : 0f, dt * 5f);   // 0.2초에 쥠
+            guardLimpW = Mathf.MoveTowards(guardLimpW, down ? 1f : 0f, dt * 2.5f);  // 0.4초에 풀림
+            foreach (var j in guardFingers)
+            {
+                float relax, fist;
+                if (j.finger == 0) { relax = guardThumbRelaxed[j.seg]; fist = guardThumbFist[j.seg]; }
+                else { relax = guardRelaxed[j.finger - 1][j.seg]; fist = guardFist[j.seg]; }
+                float limp = j.finger == 0 ? guardThumbRelaxed[j.seg] * 0.5f : guardLimp[j.seg];
+                float v = Mathf.Lerp(Mathf.Lerp(relax, fist, guardFistW), limp, guardLimpW);
+                v = Mathf.Clamp(v, -j.m.lim, j.m.lim);
+                float ang = v >= 0f ? v * j.m.aPos : -v * j.m.aNeg;
+                j.m.bone.localRotation = j.m.zero * Quaternion.AngleAxis(ang, j.m.axis);
+            }
+        }
+
+        // ---------------- 플레이어 뼈대 기준값(2026-12-08 4차, 바인드 자세에서 한 번) ----------------
+        Transform lShoulder, rShoulder;
+        Vector3 lKneeAxisLocal = Vector3.right, rKneeAxisLocal = Vector3.right; // 허벅지 기준 무릎 경첩 축(+회전 = 굽힘)
+        Vector3 hipsFwdLocal, hipsRightLocal; bool hasHipsRef;
+        Vector3 lFootFwdLocal = Vector3.forward, rFootFwdLocal = Vector3.forward; // 발 기준 발끝 방향
+        Vector3 lToeOffLocal, rToeOffLocal; // 발 기준 발끝 뼈 위치(월드 길이, 회전만 발 기준)
+        Vector3 lFootUpLocal = Vector3.up, rFootUpLocal = Vector3.up; // 발 기준 발등 위 방향(바인드 자세 발바닥 평평, 7차 뒤꿈치 추정)
+
+        void InitPlayerRig()
+        {
+            lShoulder = animator.GetBoneTransform(HumanBodyBones.LeftShoulder);
+            rShoulder = animator.GetBoneTransform(HumanBodyBones.RightShoulder);
+            // 바인드 자세(T자, 다리 곧게 아래, 몸은 mover 정면): 무릎은 몸 오른쪽 축으로 +회전하면 정강이가 뒤로(굽힘)
+            if (lUpperLeg != null) lKneeAxisLocal = Quaternion.Inverse(lUpperLeg.rotation) * mover.right;
+            if (rUpperLeg != null) rKneeAxisLocal = Quaternion.Inverse(rUpperLeg.rotation) * mover.right;
+            if (hips != null)
+            {
+                hipsFwdLocal = Quaternion.Inverse(hips.rotation) * mover.forward;
+                hipsRightLocal = Quaternion.Inverse(hips.rotation) * mover.right;
+                hasHipsRef = true;
+            }
+            if (lFoot != null) lFootFwdLocal = Quaternion.Inverse(lFoot.rotation) * (lToe != null ? (lToe.position - lFoot.position).normalized : mover.forward);
+            if (rFoot != null) rFootFwdLocal = Quaternion.Inverse(rFoot.rotation) * (rToe != null ? (rToe.position - rFoot.position).normalized : mover.forward);
+            popBones = new[] { hips, spine, chest, upperChest, neck, head, lShoulder, rShoulder, lUpperArm, rUpperArm, lLowerArm, rLowerArm,
+                               lHand, rHand, lUpperLeg, rUpperLeg, lLowerLeg, rLowerLeg, lFoot, rFoot };
+            popPrevFinal = new Quaternion[popBones.Length];
+            popPrev2Final = new Quaternion[popBones.Length];
+            popOffset = new Quaternion[popBones.Length];
+            // 발끝(앞꿈치) 뼈의 발 기준 위치: 디딘 발은 이 점을 바닥에 붙잡는다(2026-12-08 5차)
+            if (lFoot != null && lToe != null) lToeOffLocal = Quaternion.Inverse(lFoot.rotation) * (lToe.position - lFoot.position);
+            if (rFoot != null && rToe != null) rToeOffLocal = Quaternion.Inverse(rFoot.rotation) * (rToe.position - rFoot.position);
+            if (lFoot != null) lFootUpLocal = Quaternion.Inverse(lFoot.rotation) * Vector3.up;
+            if (rFoot != null) rFootUpLocal = Quaternion.Inverse(rFoot.rotation) * Vector3.up;
+            CalibrateMuscles();
+            InitMeasuredLimits();
+        }
+
+        void OnDestroy()
+        {
+            if (limitHph != null) { limitHph.Dispose(); limitHph = null; }
         }
 
         Transform Find(params string[] names)
@@ -137,6 +348,7 @@ namespace ShadowProtocol
         {
             if (bones == null) return;
             float dt = Mathf.Max(Time.deltaTime, 1e-5f);
+            if (onRawPose != null) onRawPose(); // 측정 도구: 보정 전(애니메이터 출력) 자세를 잰다(적 NPC 검수: 경비도)
             if (assist) { AssistPose(dt); return; }
 
             Vector3 delta = mover.position - lastMoverPos;
@@ -263,8 +475,8 @@ namespace ShadowProtocol
             float pull = t > reach && t < 0.5f ? Mathf.Sin((t - reach) / (0.5f - reach) * Mathf.PI) : 0f;
             if (chest != null) Rotate(chest, right, -8f * pull);
             Vector3 down = Vector3.down * 0.3f;
-            TwoBoneIK(lUpperArm, lLowerArm, lHand, mouth, lLowerArm.position + down - mover.right * 0.25f, wL);
-            TwoBoneIK(rUpperArm, rLowerArm, rHand, rTarget, rLowerArm.position + down + mover.right * 0.25f, wR);
+            TwoBoneIKBlend(lUpperArm, lLowerArm, lHand, mouth, lLowerArm.position + down - mover.right * 0.25f, wL);
+            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, rTarget, rLowerArm.position + down + mover.right * 0.25f, wR);
         }
 
         // 몸 기울기(관성): 회전할 때 안쪽으로, 가속할 때 앞으로·감속할 때 뒤로
@@ -378,6 +590,8 @@ namespace ShadowProtocol
         [System.NonSerialized] public float slideWeight;
         /// <summary>파쿠르 클립 재생 중에는 기울기·웅크림 보정·절차적 파쿠르를 모두 끈다</summary>
         [System.NonSerialized] public bool overlaySuppressed;
+        /// <summary>절차적 보정 직전(애니메이터가 클립을 입힌 직후)에 불림 — MotionAuditRecorder가 클립 자체 튐과 보정이 만든 튐을 가르는 데 쓴다</summary>
+        [System.NonSerialized] public System.Action onRawPose;
         /// <summary>슬라이드 클립 상체 세우기(0~1, ParkourController.SlideClip이 넣음). 2026-12-08 동작 검수: Mixamo "Running Slide"를
         /// GHOST-7에 입히면 상체가 오른쪽 옆으로 65° 쓰러져(뒤로는 약 20°, 클립 덤프 ShadowProtocolClipDump 실측) 등이 위로 보이는
         /// 엎어진 자세처럼 보였다 → 옆 기울기는 slideSideLean°만 남기고, 뒤로 기대는 각은 slideMaxRecline° 이하로 척추·가슴을 나눠 돌린다
@@ -392,6 +606,7 @@ namespace ShadowProtocol
         [Tooltip("슬라이드 때 남기는 가슴 비틀림(도, 진행 방향 기준)")]
         public float slideMaxTwist = 30f;
         float parkourDrop;
+        bool slideArmHold; // 슬라이드 클립 끝 무렵 팔 벌림 상한을 들인 뒤, 클립 마지막 프레임까지 유지
 
         /// <summary>슬라이드: 어깨선을 몸 오른쪽 축 쪽으로 되돌려(척추 축 회전) 가슴이 앞·위를 보게 한다. 척추·가슴에 반씩</summary>
         void UntwistTorso(float w, float maxDeg)
@@ -537,15 +752,15 @@ namespace ShadowProtocol
         }
 
         /// <summary>위팔을 정면 평면에 투영해 몸 아래 방향과의 각이 상한을 넘으면 넘는 만큼만 몸 쪽으로(앞뒤 흔들림은 그대로)</summary>
-        void ClampArmSpread(Vector3 fwd, float max)
+        void ClampArmSpread(Vector3 fwd, float max, float w = 1f)
         {
-            if (hips == null || chest == null || max <= 0f) return;
+            if (hips == null || chest == null || max <= 0f || w <= 0.001f) return;
             Vector3 down = (hips.position - chest.position).normalized;
-            ClampArm(lUpperArm, lLowerArm, fwd, down, max);
-            ClampArm(rUpperArm, rLowerArm, fwd, down, max);
+            ClampArm(lUpperArm, lLowerArm, fwd, down, max, w);
+            ClampArm(rUpperArm, rLowerArm, fwd, down, max, w);
         }
 
-        static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max)
+        static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max, float w = 1f)
         {
             if (upper == null || lower == null) return;
             Vector3 full = lower.position - upper.position;
@@ -554,7 +769,7 @@ namespace ShadowProtocol
             float a = Vector3.Angle(fr, down);
             if (a <= max) return;
             Vector3 to = Vector3.RotateTowards(fr.normalized, down, (a - max) * Mathf.Deg2Rad, 0f);
-            upper.rotation = Quaternion.FromToRotation(fr.normalized, to) * upper.rotation;
+            upper.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(fr.normalized, to), Mathf.Clamp01(w)) * upper.rotation;
         }
 
         void ApplyStealthCrouch(Vector3 right, float w)
@@ -572,11 +787,19 @@ namespace ShadowProtocol
                 Vector3 f = mover.forward, hc = hips.position;
                 lp -= f * (Vector3.Dot(lp - hc, f) * (1f - stride));
                 rp -= f * (Vector3.Dot(rp - hc, f) * (1f - stride));
-                Vector3 kneeFwd = mover.forward * 0.4f;
-                Vector3 lPole = lLowerLeg.position + kneeFwd, rPole = rLowerLeg.position + kneeFwd;
                 hips.position += Vector3.up * (raise * w);
-                TwoBoneIK(lUpperLeg, lLowerLeg, lFoot, lp, lPole, 1f);
-                TwoBoneIK(rUpperLeg, rLowerLeg, rFoot, rp, rPole, 1f);
+                if (player != null && popBones != null)
+                {
+                    // 무릎은 클립이 굽힌 면 그대로(2026-12-08 4차 LegIK)
+                    LegIK(lUpperLeg, lLowerLeg, lFoot, lp, 1f);
+                    LegIK(rUpperLeg, rLowerLeg, rFoot, rp, 1f);
+                }
+                else
+                {
+                    Vector3 kneeFwd = mover.forward * 0.4f;
+                    TwoBoneIK(lUpperLeg, lLowerLeg, lFoot, lp, lLowerLeg.position + kneeFwd, 1f);
+                    TwoBoneIK(rUpperLeg, rLowerLeg, rFoot, rp, rLowerLeg.position + kneeFwd, 1f);
+                }
                 lFoot.rotation = lr;
                 rFoot.rotation = rr;
             }
@@ -603,6 +826,10 @@ namespace ShadowProtocol
         public float lockRelease = 0.45f;
         [Tooltip("휘두르는 발의 최소 높이(m): VARCO 걷기는 앞으로 내딛는 발이 바닥을 스치며 지나간다")]
         public float swingClearance = 0.03f;
+        [Tooltip("디딘 발이 몸과 달리 수평으로 붙잡혀 있을 수 있는 최대 각(도). 넘으면 발이 같이 돈다(2026-12-08 4차)")]
+        public float footLockMaxYaw = 20f;
+        [Tooltip("발 방향이 클립 발 방향에서 벗어날 수 있는 최대 각(도, 경사·발끝 맞춤 포함)")]
+        public float footMaxDeviation = 35f;
 
         class FootLock
         {
@@ -615,8 +842,24 @@ namespace ShadowProtocol
             public bool stepArc; // 바닥에 있는 채로 놓았으면 짧게 들어 옮겨 딛는다
             public bool hasPrev;
             public float w;
+            // 2026-12-08 5차: 발끝(앞꿈치) 고정점·마지막에 보인 발끝·이번 프레임 붙잡기 세기·닿으려면 골반을 내려야 하는 높이(m)
+            public Vector3 lockToe, lastToe;
+            public float pinW, reachNeed;
+            public Vector3 toeOff; // 발 기준 발끝 뼈 위치(없으면 0 = 발목)
+            // 2026-12-08 6차: 붙는 순간 이어받은 수평 속도(감쇠) / 지난 프레임 보인 발끝 수평 속도 / 바닥 붙이기·휘두름 들기 세기(시간에 걸쳐)
+            public Vector3 anchorVel, visVel;
+            public float plantK, swingKs;
+            // 발 회전 보정 필터: 이번 프레임 클립 발 회전, 걸러 낸 보정(월드, 클립 기준)과 그 각속도(도/초)
+            public Quaternion clipRot = Quaternion.identity, corr = Quaternion.identity;
+            public Vector3 corrVel;
+            public bool hasCorr;
+            // 2026-12-08 7차: 바닥 뚫음 올림(m, 속도 제한)·디딘 채 깊이 묻힌 시간(초)·붙는 순간 밀어 줄 남은 거리(m)·지난 프레임 다리가 못 닿은 거리(m)
+            public float liftOut, buriedT, settleLeft, overReach;
         }
         FootLock lLock, rLock;
+        float reachDrop, reachDropVel; // 디딘 다리가 닿도록 골반을 내린 높이(m, 5차)
+        [Tooltip("디딘 다리가 다 펴져도 발이 안 끌리게 골반을 내릴 수 있는 최대 높이(m)")]
+        public float reachDropMax = 0.05f;
         Vector3 feetMoverPos; bool hasFeetMoverPos;
         float ankleH = -1f, hipDrop, hipDropVel;
         CharacterController playerCC;
@@ -654,8 +897,8 @@ namespace ShadowProtocol
             if (player == null || lFoot == null || rFoot == null || lUpperLeg == null || lLowerLeg == null || rUpperLeg == null || rLowerLeg == null) return;
             if (lLock == null)
             {
-                lLock = new FootLock { up = lUpperLeg, low = lLowerLeg, foot = lFoot, toe = lToe };
-                rLock = new FootLock { up = rUpperLeg, low = rLowerLeg, foot = rFoot, toe = rToe };
+                lLock = new FootLock { up = lUpperLeg, low = lLowerLeg, foot = lFoot, toe = lToe, toeOff = lToeOffLocal };
+                rLock = new FootLock { up = rUpperLeg, low = rLowerLeg, foot = rFoot, toe = rToe, toeOff = rToeOffLocal };
                 selfCols = player.GetComponentsInChildren<Collider>(true);
             }
             if (ankleH < 0f)
@@ -668,7 +911,11 @@ namespace ShadowProtocol
             // 2026-12-08 동작 검수: 고정 가중치가 0.2초에 걸쳐 풀리는 동안 다리가 옛 발자리(몇 m 뒤)로 뻗어 L자로 앉은 자세가 됐다
             if (hasFeetMoverPos && (mover.position - feetMoverPos).sqrMagnitude > 1f)
                 foreach (var f in new[] { lLock, rLock })
-                { f.locked = false; f.w = 0f; f.armed = true; f.stepArc = false; f.hasPrev = false; f.lastTarget = Vector3.zero; }
+                {
+                    f.locked = false; f.w = 0f; f.armed = true; f.stepArc = false; f.hasPrev = false; f.lastTarget = Vector3.zero; f.pinW = 0f; f.reachNeed = 0f;
+                    f.lastToe = Vector3.zero; f.anchorVel = Vector3.zero; f.visVel = Vector3.zero; f.plantK = 0f; f.swingKs = 0f; f.hasCorr = false; f.corrVel = Vector3.zero;
+                    f.liftOut = 0f; f.buriedT = 0f; f.settleLeft = 0f; f.overReach = 0f;
+                }
             feetMoverPos = mover.position; hasFeetMoverPos = true;
             float fallback = mover.position.y;
             // 경사 발 맞춤(2026-12-03): 발 아래 바닥이 몸 중심 아래 바닥보다 낮으면(경사로 내리막 쪽 발) 그만큼 골반을 내려
@@ -683,26 +930,33 @@ namespace ShadowProtocol
                 float baseY = transform.position.y;
                 float want = (lockAllowed && playerCC != null && playerCC.isGrounded) ? Mathf.Clamp(baseY - Mathf.Min(gL, gR), 0f, 0.35f) : 0f;
                 hipDrop = Mathf.SmoothDamp(hipDrop, want, ref hipDropVel, 0.1f, 1.5f, dt); // 지수 방식은 첫 프레임에 크게 움직여 골반이 튀었다
-                if (hipDrop > 0.001f) hips.position += Vector3.down * hipDrop;
+                // 디딘 다리 닿기(2026-12-08 5차): 뒤로 뻗은 디딘 다리가 거의 다 펴질 때(걷기 F117~118 무릎 0.91) 발을 붙잡으려면 골반을 조금 내린다.
+                // 필요량은 지난 프레임 IK에서 잰 값(내리기 전 골반 기준이라 내린 만큼 다시 줄어들며 흔들리지 않음). 오를 땐 빠르게, 풀 땐 천천히.
+                float needReach = (lockAllowed && playerCC != null && playerCC.isGrounded) ? Mathf.Min(reachDropMax, Mathf.Max(lLock.reachNeed, rLock.reachNeed)) : 0f;
+                reachDrop = Mathf.SmoothDamp(reachDrop, needReach, ref reachDropVel, needReach > reachDrop ? 0.04f : 0.15f, 2f, dt);
+                popHipDropApplied = hipDrop + reachDrop;
+                if (popHipDropApplied > 0.001f) hips.position += Vector3.down * popHipDropApplied;
             }
             // 지면 따라가기(2026-12-03 경사로): 클립은 평평한 바닥(모델 원점, 골반을 내린 만큼 함께 내려감) 기준이다.
             // 판정(디딤·휘두름·최소 높이)은 "클립 바닥 대비 발바닥 높이(soleRel)"로 — 경사로에서도 평지와 같게.
             // 발은 그 발 아래 실제 바닥만큼 옮긴다(offset). 접지 중이고 차이가 40cm 이내일 때만(공중·난간 끝에서 끌려 내려가지 않게).
             if (playerCC == null) playerCC = player.GetComponent<CharacterController>();
             bool grounded = playerCC != null && playerCC.isGrounded;
-            float flatRef = transform.position.y - hipDrop;
+            float flatRef = transform.position.y - hipDrop - reachDrop; // 디딘 다리 닿기로 내린 만큼도 클립 발이 같이 내려갔다(5차)
             float vBody = player.PlanarVelocity.magnitude;
             foreach (var f in new[] { lLock, rLock })
             {
                 Vector3 clipPos = f.foot.position;
                 Quaternion clipRot = f.foot.rotation;
+                f.clipRot = clipRot; // 발 회전 보정 필터 기준(RepinFeet)
                 float ground = GroundY(clipPos, fallback, out Vector3 gNormal);
                 float soleAbs = SoleY(f) - ground;           // 실제 바닥 대비
                 float soleRel = SoleY(f) - flatRef;          // 클립 바닥 대비(판정용)
                 float offset = (lockAllowed && grounded && Mathf.Abs(ground - flatRef) < 0.4f) ? ground - flatRef : 0f;
                 float sole = lockAllowed ? soleRel : soleAbs;
 
-                bool allow = lockAllowed && footLock && !player.MotionLocked;
+                // 막기 자세로 발을 옮겨 딛는 중(ApplyCombatPose)에는 고정하지 않는다 — 옮긴 자리에서 다시 디뎌 고정된다
+                bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping;
                 // 디딤: 클립상 발이 바닥 근처에서 월드 기준으로 거의 멈춰 있음 / 휘두름: 들림 또는 분명히 빠른 이동
                 float vClip = 0f;
                 if (f.hasPrev) { Vector3 dv = clipPos - f.prevClip; dv.y = 0f; vClip = dv.magnitude / dt; }
@@ -725,9 +979,23 @@ namespace ShadowProtocol
                     if (!f.locked && f.armed && clipPlanted && !stepping)
                     {
                         f.locked = true; f.armed = false;
-                        f.lockPos = f.w > 0.001f ? f.lastTarget : clipPos; // 지금 보이는 발 자리에서 고정
+                        // 2026-12-08 6차: 붙는 순간 튐. 5차는 고정점을 지금 발 자리에 두고 가중 w를 0.05초(2.5프레임) 직선으로 올려,
+                        // 클립 발이 아직 움직이는 동안 "멀어지는 클립 발 ↔ 고정점" 사이를 직선으로 섞어 발이 앞으로 갔다 뒤로 돌아왔고(속도 +0.6v → −0.4v → 0),
+                        // w가 0.5를 넘는 프레임에 발 높이를 바닥에 한 번에 붙여(lift = −sole, 최대 5cm) 정강이·발 위치가 한 프레임 튀었다
+                        // (조작 F57 발 위치 4.3~4.7cm/프레임², F60~61 정강이 0.37→4.14→0.13m/s).
+                        // → 고정점을 "지난 프레임에 보인 발(발끝)"에 두고 w를 바로 1로(위치가 이어짐), 보이던 수평 속도를 이어받아
+                        //   lockSettleTime에 걸쳐 0으로 줄이며 고정점을 그만큼 밀어 준다(속도도 이어짐). 높이는 plantK로 plantSettleTime에 걸쳐 붙인다.
+                        bool hasVis = f.lastTarget != Vector3.zero && f.lastToe != Vector3.zero;
+                        f.lockPos = hasVis ? f.lastTarget : clipPos;       // 지금 보이는 발 자리에서 고정
                         f.lockRot = f.w > 0.001f ? f.lastRot : clipRot;    // 발 방향도 디딜 때 그대로
+                        f.lockToe = hasVis ? f.lastToe : (f.toe != null ? f.toe.position : clipPos);
                         f.lockYaw = mover.eulerAngles.y;
+                        // 7차: 6차는 이어받는 속도 상한 0.9 m/s(첫 프레임 1.8cm)라 시험의 디딘 발 미끄러짐 기준(0.5 m/s = 1cm/프레임)을 그대로 넘었다
+                        // (조작 F66 0.90, F705 0.95, F241 1.02). → 상한 lockSettleSpeedCap(기준 아래), 밀어 주는 총거리 lockSettleMaxDist(1cm 안)
+                        f.anchorVel = hasVis ? Vector3.ClampMagnitude(f.visVel, lockSettleSpeedCap) : Vector3.zero;
+                        f.settleLeft = lockSettleMaxDist;
+                        f.buriedT = 0f; f.overReach = 0f;
+                        f.w = 1f;
                     }
                     // 몸 방향이 디딘 뒤 40° 넘게 바뀌면 놓아 새로 딛게 한다(뒤돌 때 다리가 꼬이던 문제)
                     // 2026-12-04: 제자리에서 돌며 출발할 때 두 발이 같은 프레임에 풀려 디딘 발이 없어지고 발끝이 쓸렸다(초속 3.4m)
@@ -737,23 +1005,65 @@ namespace ShadowProtocol
                     // (멈추는 중일 때만 — 걷는 중 방향을 꺾을 때 이 규칙이 놓아야 할 발을 붙들어 무릎이 꼬였다)
                     else if (f.locked && ((clipSwing && (sole > plantEnter || vBody > 0.3f || (other.locked && other.w > 0.9f)))
                              || (clipPos - f.lockPos).sqrMagnitude > lockRelease * lockRelease
-                             || (yawErr > 40f && ((other.locked && other.w > 0.9f) || yawErr > 100f))))
+                             || (yawErr > 40f && ((other.locked && other.w > 0.9f) || yawErr > 100f))
+                             // 7차: 디딘 자리가 바닥 속(경사에서 웅크려 4cm 넘게 묻힘 0.06초) — 다른 발이 디뎌 있으면 놓아 클립 자리로 옮겨 딛는다
+                             || (f.buriedT > 0.06f && other.locked && other.w > 0.9f)
+                             // 7차: 뒤에 디딘 다리를 끝까지 펴도 못 닿고(지난 프레임 5mm 넘게 모자람) 클립 뒤꿈치가 들리는 중이면 놓는다.
+                             // 6차 슬라이드 끝 F332~333: 달리며 뒤에 붙잡힌 오른 다리가 Lower Leg Stretch 1.01까지 펴져 무릎 면이 뒤집히고
+                             // (Upper Leg Twist −0.06→−0.72, In-Out −0.57 안쪽) 무릎 교차 0.25 — 붙잡아도 발은 끌리고 있었다
+                             || (f.overReach > 0.005f && sole > plantEnter && vBody > 0.3f)
+                             // 기절체 끌기(뒷걸음 = 걷기 클립 거꾸로): 클립 발이 들리기 전에 바닥을 낮게 쓸며 멀어져, 위 조건(들림)을 기다리는 동안
+                             // 디딘 다리가 다 펴지고(무릎 171°, 4~5cm 모자람) 놓자마자 한꺼번에 접혔다(끌기 10차 F240~243 무릎 166→132°).
+                             // 1cm 모자랄 때 놓아도 이미 171°라 놓는 동안 펴짐 상한(166°)에 4프레임 걸렸다가 접혔다(13차 F237~242) → 다 펴지기 전(펴짐 비율 dragReleaseExtend) 놓는다
+                             || (dragging && vBody > 0.3f && other.locked && other.w > 0.9f && (f.overReach > 0.005f || LegExtendRatio(f) > dragReleaseExtend))))
                     {
                         f.locked = false;
+                        f.buriedT = 0f; f.overReach = 0f;
                         f.stepArc = !clipSwing; // 바닥에 있는 채로 놓음 → 들어 옮김
                         if (f.stepArc) f.armed = true; // 옮겨 딛은 뒤 클립 발이 바닥에 있으면 다시 고정
                     }
                 }
-                else f.locked = false;
-                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : 0.2f));
+                else { f.locked = false; if (blockFeetStepping) { f.armed = true; f.stepArc = false; } }
+                // 붙은 순간 이어받은 속도로 고정점을 밀며 멈춘다(lockSettleTime 지수 감쇠, 7차: 총거리 settleLeft ≤ lockSettleMaxDist)
+                if (f.locked && f.anchorVel.sqrMagnitude > 1e-8f && f.settleLeft > 1e-5f)
+                {
+                    Vector3 st = f.anchorVel * dt; st.y = 0f;
+                    st = Vector3.ClampMagnitude(st, f.settleLeft);
+                    f.settleLeft -= st.magnitude;
+                    f.lockToe += st; f.lockPos += st;
+                    f.anchorVel *= Mathf.Exp(-dt / Mathf.Max(0.005f, lockSettleTime));
+                    if (f.anchorVel.sqrMagnitude < 0.0004f) f.anchorVel = Vector3.zero;
+                }
+                else if (!f.locked) f.anchorVel = Vector3.zero;
+                // 놓기: 공격·구르기(MotionLocked, 클립이 몸을 크게 옮김)는 lockReleaseMotion초 — 5차는 0.2초 동안 옛 고정 자리로 다리를 끌어
+                // 칼 런지(전투 F199 공격 시작 → F209~210 놓기 끝)에 다리가 거의 다 펴진 채 허벅지 비틀림이 1.26→−0.03→1.86으로 뒤집혔다.
+                // 기절체 끌기(느린 뒷걸음)는 0.3초: 0.2초면 놓는 첫 2프레임에 발끝 붙잡기가 다 빠져 발이 4~6cm/프레임² 튀었다(끌기 12차)
+                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? lockReleaseMotion : dragging ? 0.3f : 0.2f));
+                // 섞기 곡선은 SmoothStep(놓기 시작·끝에서 속도 0): 직선 w는 놓는 첫 프레임에 발 속도가 (클립−고정점)/0.2초만큼 한 번에 생겼다
+                float ws = f.w * f.w * (3f - 2f * f.w);
 
                 Vector3 target = clipPos;
                 Quaternion footRot = clipRot;
                 if (f.w > 0.001f)
                 {
-                    footRot = Quaternion.Slerp(clipRot, f.lockRot, f.w);
-                    Vector3 lp = f.lockPos; lp.y = clipPos.y; // 높이는 클립(발목 굴림)을 따르고 수평만 고정
-                    target = Vector3.Lerp(clipPos, lp, f.w);
+                    // 2026-12-08 4차: 발 방향은 수평 회전(요)만 고정하고 앞뒤·옆 기울기(뒤꿈치 들기·발끝 들기)는 클립을 따른다.
+                    // 예전에는 디딘 순간의 회전 전체를 붙잡아, 몸이 발 위로 지나가며 정강이가 기울어도 발이 그대로라 발목이 꺾였고
+                    // (Foot Up-Down −1.8~−2.2, 걸음마다 붙일 때·뗄 때 0.4~1.0 튐) 몸이 돌면 발 비틀림이 ±1.5~2.9까지 갔다.
+                    // 요 차이도 footLockMaxYaw°까지만 — 그 이상 몸이 돌면 발이 앞꿈치를 축으로 같이 돈다(사람이 디딘 발로 돌 때처럼).
+                    Vector3 fl = f.foot == lFoot ? lFootFwdLocal : rFootFwdLocal;
+                    Vector3 fc = clipRot * fl, fk = f.lockRot * fl; fc.y = 0f; fk.y = 0f;
+                    float dy = fc.sqrMagnitude > 1e-4f && fk.sqrMagnitude > 1e-4f ? Vector3.SignedAngle(fc, fk, Vector3.up) : 0f;
+                    dy = Mathf.Clamp(dy, -footLockMaxYaw, footLockMaxYaw);
+                    footRot = Quaternion.AngleAxis(dy * ws, Vector3.up) * clipRot;
+                    // 2026-12-08 5차: 수평으로 붙잡는 점은 발목이 아니라 발끝(앞꿈치) 뼈. 4차는 발목을 붙잡고 발 회전은 클립을 따르게 해,
+                    // 뒤꿈치를 들거나(발목 축 앞뒤 회전) 발 비틀림 범위 보정이 발을 돌릴 때마다 발끝이 발목을 중심으로 돌아 끌렸다
+                    // ("디딘 발 미끄러짐" 조작 5→129프레임: 웅크려 걷기 F205~212 오른발 Foot Twist 0.84→1.14로 커지는 동안 발끝 1.0~1.4cm/프레임,
+                    //  북쪽 걷기 F115~118 왼발 Foot Up-Down −0.29→+0.23 뒤꿈치 들기 동안 2.1~2.6cm/프레임). 사람도 디딘 뒤 후반에는 앞꿈치를 축으로
+                    // 뒤꿈치를 든다 → 발끝 고정점에서 지금 발 방향으로 발목 자리를 거꾸로 구한다(발 회전이 바뀌면 발목이 움직이고 발끝은 그대로).
+                    Vector3 lp = f.toe != null ? f.lockToe - footRot * f.toeOff : f.lockPos;
+                    f.lockPos.x = lp.x; f.lockPos.z = lp.z; // 놓기 판정(클립 발과의 거리)·따라잡기 호에 쓰는 발목 자리도 같이
+                    lp.y = clipPos.y; // 높이는 클립(발목 굴림)을 따르고 수평만 고정
+                    target = Vector3.Lerp(clipPos, lp, ws);
                     // 땅 높이는 실제로 발을 놓을 자리에서 다시 잰다(2026-12-04: 경사에서 돌아설 때 놓은 발은 클립 발보다 0.5m 뒤(오르막 쪽)에
                     // 있는데 클립 발 아래(내리막, 20cm 넘게 낮음) 땅으로 맞춰 경사면에 묻힌 채 끌렸다)
                     if (lockAllowed && grounded && (target - clipPos).sqrMagnitude > 0.0004f)
@@ -762,8 +1072,10 @@ namespace ShadowProtocol
                         if (Mathf.Abs(gT - flatRef) < 0.4f) { offset = gT - flatRef; ground = gT; gNormal = nT; }
                     }
                 }
+                // 디딘 발은 바닥에 정확히(lift = −sole) — 6차: 붙을 때·뗄 때 plantSettleTime에 걸쳐 SmoothStep으로(5차는 w > 0.5인 프레임에 한 번에)
+                f.plantK = Mathf.MoveTowards(f.plantK, f.locked ? 1f : 0f, dt / Mathf.Max(0.01f, plantSettleTime));
+                float pk = f.plantK * f.plantK * (3f - 2f * f.plantK);
                 float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
-                if (f.locked && f.w > 0.5f) lift = -sole;           // 디딘 발은 바닥에 정확히
                 // 휘두르는 발은 최소 높이까지(VARCO 걷기는 내딛는 발 뒤꿈치가 바닥을 긁으며 지나간다)
                 // 2026-12-07: 들기가 몸속도×1.1에서 시작해 ×1.6에서야 다 들려, 디딤 기준(×0.6)과의 사이에서 발이 바닥 2cm 안으로
                 // 초속 1.4~2.8m 쓸려 지나갔다(사람처럼 조작 시험 "디딘 발 미끄러짐" 274프레임) → 디딤 기준에서 들기 시작해 휘두름 기준에서 다 든다
@@ -771,14 +1083,17 @@ namespace ShadowProtocol
                 // 멈추며 대기 동작으로 바뀔 때 클립 발이 빨리 움직여 웅크려 멈춘 발이 9cm 떴다(2026-12-07 시험)
                 Vector3 dT = target - f.lastTarget; dT.y = 0f;
                 float vOut = f.lastTarget != Vector3.zero ? dT.magnitude / dt : 0f;
-                float swingK = lockAllowed && !f.locked
+                float swingRaw = lockAllowed && !f.locked
                     ? Mathf.InverseLerp(plantV, swingV, Mathf.Max(vClip, vOut)) * Mathf.InverseLerp(0.1f, 0.3f, vBody) : 0f;
+                // 6차: 들기 세기는 속도에서 바로 나와 출발 프레임(몸속도 0→2.5m/s 한 번에)에 0→1로 뛰어 발이 3cm 한 번에 들렸다 → 0.03초 올림·0.06초 내림
+                f.swingKs = Mathf.MoveTowards(f.swingKs, swingRaw, dt / (swingRaw > f.swingKs ? 0.03f : 0.06f));
+                float swingK = f.swingKs;
                 if (swingK > 0f) lift = Mathf.Max(lift, (swingClearance - sole) * swingK);
-                // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다
+                // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다(호는 곡선 가중 ws로 — 시작 순간 올라가는 속도 0)
                 if (f.stepArc)
                 {
                     if (f.locked || f.w <= 0.001f) f.stepArc = false;
-                    else lift = Mathf.Max(lift, -sole + 0.07f * Mathf.Sin(Mathf.PI * f.w)); // 바닥 기준 높이(클립 발이 바닥 아래여도)
+                    else lift = Mathf.Max(lift, -sole + 0.07f * Mathf.Sin(Mathf.PI * ws)); // 바닥 기준 높이(클립 발이 바닥 아래여도)
                 }
                 // 놓은 발이 고정 자리에서 클립 발 자리로 따라잡는 동안도 들어서 옮긴다(2026-12-04: 클립 발이 낮게 휘두르는 출발 걸음에서
                 // 따라잡는 발이 바닥 1~2cm로 초속 5m 쓸려 지나갔다). 따라잡을 거리 5cm부터 최고 6cm 호.
@@ -787,9 +1102,10 @@ namespace ShadowProtocol
                     Vector3 gap = f.lockPos - clipPos; gap.y = 0f;
                     float arc = Mathf.Clamp01((gap.magnitude - 0.05f) / 0.1f) * 0.06f;
                     // 바닥 기준 높이: 출발 걸음에선 클립 발이 바닥보다 5cm 아래라, 클립 기준으로 더하면 바닥 1cm로 쓸려 지나갔다
-                    if (arc > 0f) lift = Mathf.Max(lift, -sole + arc * Mathf.Sin(Mathf.PI * Mathf.Clamp01(f.w)));
+                    if (arc > 0f) lift = Mathf.Max(lift, -sole + arc * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ws)));
                 }
-                if (lift < 0f && !(f.locked && f.w > 0.5f)) lift = 0f; // 내리는 것은 디딘 발만
+                if (lift < 0f) lift = 0f;              // 내리는 것은 디딘 발만(바로 아래 pk로)
+                lift = Mathf.Lerp(lift, -sole, pk);
                 // 휘두르는 발은 발끝 아래 바닥 기준으로도 최소 높이를 지킨다(경사로 오르막에서 발끝이 경사면을 긁으며 지나갔다)
                 if (f.toe != null && swingK > 0f)
                 {
@@ -801,18 +1117,24 @@ namespace ShadowProtocol
                 target.y += offset + lift;
                 if ((target - clipPos).sqrMagnitude > 1e-8f || f.w > 0.001f)
                 {
-                    Vector3 knee = f.low.position;
-                    Vector3 mid = (f.up.position + clipPos) * 0.5f;
-                    // 무릎 방향: 클립 무릎이 엉덩이-발 선에서 벗어난 쪽. 2026-12-08 동작 검수: 다리가 거의 다 펴지면(칼 런지 시작 F50→51)
-                    // 이 벗어남이 1~2cm로 줄어 방향이 한 프레임에 뒤집혔다(허벅지 비틀림 −0.03→+1.86) → 벗어남이 작을수록
-                    // 몸 앞쪽(무릎이 늘 향하는 쪽)으로 섞는다. 6cm 넘게 굽어 있으면 클립 방향 그대로.
-                    Vector3 legAxis = clipPos - f.up.position;
-                    Vector3 bendDir = Vector3.ProjectOnPlane(knee - mid, legAxis);
-                    Vector3 fwdBend = Vector3.ProjectOnPlane(mover.forward, legAxis);
-                    if (fwdBend.sqrMagnitude < 1e-6f) fwdBend = mover.forward;
-                    float bendK = Mathf.InverseLerp(0.015f, 0.06f, bendDir.magnitude);
-                    Vector3 pole = bendDir.sqrMagnitude > 1e-8f ? Vector3.Slerp(fwdBend.normalized, bendDir.normalized, bendK) : fwdBend.normalized;
-                    TwoBoneIK(f.up, f.low, f.foot, target, knee + pole * 0.3f, 1f);
+                    // 무릎 방향은 클립이 굽힌 면 그대로(LegIK: 경첩 굽힘 + 허벅지 최소 회전). 2026-12-08 4차: 극 벡터 방식은 다리가 거의 다 펴지면
+                    // 방향이 뒤집히거나(칼 런지 F210 허벅지 비틀림 −0.03→+1.86) 클립 무릎 면과 어긋나 IK를 켜고 끌 때마다 허벅지가 돌았다.
+                    // 디딘 발(고정 중)은 무릎을 끝까지 펴서라도 붙잡는다(5차: 4차 legMaxExtend 0.993 상한 때문에 뒤로 뻗은 디딘 다리가 못 닿아 발이 끌려왔다)
+                    // 6차: 끝까지 펴는 것은 고정 중일 때만. 5차는 놓는 중(w > 0)에도 0.9995까지 펴, 칼 런지에서 옛 자리로 끌린 다리가 다 펴지며 무릎 면이 뒤집혔다
+                    float shortBy = LegIK(f.up, f.low, f.foot, target, 1f, f.locked && f.w > 0.001f && lockAllowed ? legPinExtend : -1f);
+                    f.overReach = f.locked ? shortBy : 0f;
+                }
+                else f.overReach = 0f;
+                // 다음 프레임 골반 내림 필요량: 디딘 다리가 편안한 펴짐(legMaxExtend)으로 목표에 닿으려면 골반(엉덩관절)이 얼마나 낮아야 하나
+                f.reachNeed = 0f;
+                if (lockAllowed && f.locked && f.w > 0.001f)
+                {
+                    Vector3 pa = f.up.position;
+                    float R = ((f.low.position - pa).magnitude + (f.foot.position - f.low.position).magnitude) * legMaxExtend;
+                    Vector3 hz = target - pa; float vy = -hz.y + reachDrop; hz.y = 0f; // vy: 골반을 내리기 전 엉덩관절 → 목표 높이 차
+                    float h2 = hz.sqrMagnitude;
+                    float need = h2 < R * R ? vy - Mathf.Sqrt(R * R - h2) : reachDropMax;
+                    f.reachNeed = Mathf.Max(0f, need) * f.w;
                 }
                 // 경사 발 기울이기: 바닥 가까이 있을수록 발바닥을 경사면과 평행하게
                 if (lockAllowed && Vector3.Angle(gNormal, Vector3.up) > 2f && Vector3.Angle(gNormal, Vector3.up) < 45f)
@@ -827,23 +1149,435 @@ namespace ShadowProtocol
                     Vector3 ank = f.foot.position, toeP = f.toe.position;
                     float gToe = GroundY(toeP, ground);
                     float pen = gToe + 0.005f - toeP.y;                 // +: 파고듦
-                    bool planted = f.locked && f.w > 0.5f;
-                    if (pen > 0f || (planted && pen < -0.01f && sole < 0.03f))
+                    // 뜬 발끝 내리기는 디딘 정도(pk)·뜬 높이(0.5→1.5cm)·발바닥 높이(4→2cm)로 이어지게 섞는다.
+                    // 6차: 5차는 "디딤 && 1cm 넘게 뜸 && 발바닥 3cm 아래"가 맞는 프레임에 발을 한 번에 최대 37° 돌려(조작 F58 오른발 17°, F60 28°/프레임) 튀었다.
+                    float penEff = pen > 0f ? pen
+                        : pen * pk * Mathf.InverseLerp(0.005f, 0.015f, -pen) * Mathf.InverseLerp(0.04f, 0.02f, sole);
+                    if (Mathf.Abs(penEff) > 1e-5f)
                     {
                         Vector3 v = toeP - ank;
                         Vector3 flat = Vector3.ProjectOnPlane(v, Vector3.up);
                         if (flat.sqrMagnitude > 1e-4f && v.magnitude > 0.02f)
                         {
                             Vector3 axis = Vector3.Cross(Vector3.up, flat.normalized); // 이 축으로 +회전하면 발끝이 내려감
-                            float ang = Mathf.Asin(Mathf.Clamp(pen / v.magnitude, -0.6f, 0.6f)) * Mathf.Rad2Deg;
+                            float ang = Mathf.Asin(Mathf.Clamp(penEff / v.magnitude, -0.6f, 0.6f)) * Mathf.Rad2Deg;
                             f.foot.rotation = Quaternion.AngleAxis(-ang, axis) * f.foot.rotation;
                         }
                     }
                     footRot = f.foot.rotation;
                 }
+                // 발이 클립 발 방향에서 footMaxDeviation°보다 많이 돌지 않게(경사·발끝 맞춤·요 고정이 겹쳐 발목이 꺾이지 않게)
+                if (player != null && Quaternion.Angle(clipRot, f.foot.rotation) > footMaxDeviation)
+                {
+                    f.foot.rotation = Quaternion.RotateTowards(clipRot, f.foot.rotation, footMaxDeviation);
+                    footRot = f.foot.rotation;
+                }
                 f.lastTarget = target;
                 f.lastRot = footRot;
+                // 발끝 붙잡기: 위 회전 보정(경사·발끝 맞춤·방향 상한)이 발목을 축으로 발을 돌려 발끝이 움직였으면 발목을 옮겨 되돌린다
+                // (고정 중일 때만 — 놓는 0.2초 동안은 목표 섞기만으로 클립 발 자리로 돌아간다)
+                // 7차: 놓는 동안에도 섞기 곡선(ws)만큼 붙잡는다. 6차까지는 놓는 첫 프레임에 붙잡기가 0이 되어, 발 회전 보정(경사·발끝 맞춤·
+                // 회전 필터)으로 어긋나 있던 만큼 발끝이 한 프레임에 옮겨졌다(시험 디딘 발 미끄러짐 3.0·5.3cm/프레임 — 경사로 F295, 조작 F288)
+                // (공격·구르기로 놓을 때는 6차처럼 붙잡지 않는다 — 칼 런지에서 다리를 옛 자리로 끌지 않게)
+                // 8차: 7차는 놓는 0.2초 내내 ws만큼 붙잡아, 따라잡으러 가는 발이 옛 발끝 자리로 계속 당겨져 다리가 뒤로 늘어나고 들기 호가 사라져
+                // 발이 바닥에 붙은 채 40~60cm 끌렸다(경사로 진단: [내리막 걷기] F295~299 오른발 3.3→15.5cm/프레임·높이 −2.6~0.3cm·갭 6→57cm,
+                // [멈춤] F629~631 22.7cm/프레임, 거리로 놓은 F637~643도 같음 — 놓은 이유는 휘두름·방향·거리로 평소 것). 붙잡기는 놓은 첫 0.04초에만
+                // 이어 빼서(6차의 "놓는 첫 프레임에 회전 보정 차이만큼 발끝이 한 번에 옮겨짐"을 2프레임에 나눔) 그 뒤에는 따라잡기 호를 막지 않게 한다.
+                float pinFade = dragging ? releasePinFadeDrag : releasePinFade;
+                float relFade = Mathf.Clamp01((f.w - (1f - pinFade)) / Mathf.Max(0.01f, pinFade));
+                f.pinW = lockAllowed && f.toe != null && f.w > 0.001f ? (f.locked ? f.w : player.MotionLocked ? 0f : ws * relFade * relFade * (3f - 2f * relFade)) : 0f;
+                PinToe(f);
             }
+        }
+
+        [Tooltip("기절체 끌기: 디딘 다리가 이만큼 펴지면(엉덩관절→발목 거리 / 다리 길이, 0.97 ≈ 무릎 152°) 놓는다")]
+        public float dragReleaseExtend = 0.97f;
+
+        /// <summary>디딘 다리 펴짐 비율: 엉덩관절→지난 프레임 발목 목표 거리 / (허벅지 + 정강이 길이)</summary>
+        static float LegExtendRatio(FootLock f)
+        {
+            if (f.lastTarget == Vector3.zero) return 0f;
+            float len = Vector3.Distance(f.up.position, f.low.position) + Vector3.Distance(f.low.position, f.foot.position);
+            return len > 1e-4f ? Vector3.Distance(f.up.position, f.lastTarget) / len : 0f;
+        }
+
+        /// <summary>
+        /// 디딘 발의 발끝을 고정점(수평)에 붙잡는다: 발 회전은 그대로 두고 발목 자리만 옮겨 다리 IK(2026-12-08 5차).
+        /// FeetPass 끝, 그리고 그 뒤 발·허벅지 범위 보정이 발을 돌린 다음(RepinFeet)에 부른다.
+        /// </summary>
+        void PinToe(FootLock f)
+        {
+            if (f == null || f.toe == null || f.pinW <= 0.001f) return;
+            Vector3 d = f.lockToe - f.toe.position; d.y = 0f;
+            d *= f.pinW;
+            if (d.sqrMagnitude < 1e-8f) return;
+            // 8차: 수평으로만 옮기면 경사에서 고정 자리(오르막 쪽)의 바닥이 더 높아 발끝이 바닥 속에 들어갔다
+            // (경사로 진단 [경사에서 웅크림]: 바닥 올림 뒤 0.5cm였던 왼발 끝이 붙잡은 뒤 5~6.7cm 묻힘, 시험 발 바닥 뚫음 33~36프레임).
+            // 옮긴 자리에서 발끝·뒤꿈치가 바닥보다 낮으면 그만큼만 올린다(내리지는 않음 — 바닥 올림과 같은 판정 BuriedDepth).
+            if (ankleH >= 0f)
+            {
+                float fb = mover.position.y, gRoot = GroundY(mover.position, fb);
+                Vector3 footUp = f.foot.rotation * (f.foot == lFoot ? lFootUpLocal : rFootUpLocal);
+                float up = Mathf.Max(BuriedDepth(f.toe.position + d, gRoot, fb), BuriedDepth(f.foot.position + d - footUp * ankleH, gRoot, fb)) - 0.005f;
+                if (up > 0f) d.y = Mathf.Min(up, 0.3f);
+            }
+            Quaternion r = f.foot.rotation;
+            float shortBy = LegIK(f.up, f.low, f.foot, f.foot.position + d, 1f, f.locked ? legPinExtend : -1f); // 놓는 중엔 끝까지 펴지 않음(6차 칼 런지)
+            if (f.locked) f.overReach = Mathf.Max(f.overReach, shortBy);
+            f.foot.rotation = r;
+        }
+
+        // ---------------- 발 고정 붙임·뗌 다듬기(2026-12-08 6차) ----------------
+        [Header("발 고정 붙임·뗌 다듬기(2026-12-08 6차)")]
+        [Tooltip("붙는 순간 이어받은 발 속도를 0으로 줄이는 시간(초, 지수 감쇠)")]
+        public float lockSettleTime = 0.03f;
+        [Tooltip("붙는 순간 이어받는 발 속도 상한(m/s, 7차). 시험의 디딘 발 미끄러짐 기준(0.5 m/s) 아래")]
+        public float lockSettleSpeedCap = 0.35f;
+        [Tooltip("붙는 순간 이어받은 속도로 고정점을 밀어 주는 총거리 상한(m, 7차)")]
+        public float lockSettleMaxDist = 0.008f;
+        [Tooltip("디딘 발을 바닥 높이에 붙이고 떼는 시간(초)")]
+        public float plantSettleTime = 0.08f;
+        [Tooltip("공격·구르기(MotionLocked) 때 발 고정을 놓는 시간(초)")]
+        public float lockReleaseMotion = 0.12f;
+        [Tooltip("놓는 발의 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준 비율, 0.2 = 놓기 0.2초 중 첫 0.04초, 8차)")]
+        public float releasePinFade = 0.2f;
+        [Tooltip("기절체 끌기 중 놓을 때 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준, 끌기 12차: 0.2면 2프레임에 빠져 발이 튐)")]
+        public float releasePinFadeDrag = 0.4f;
+        [Tooltip("발 회전 보정(경사·발끝 맞춤·방향 상한·수평 고정·발 범위)의 각가속도 상한(도/초²)과 각속도 상한(도/초)")]
+        public float footRotAccel = 15000f, footRotMaxSpeed = 1000f;
+
+        // 발 회전 보정 필터: FeetPass·발 범위 보정이 만든 "클립 발 회전 대비 보정"(월드)을 각가속도 상한으로 따라간다.
+        // 근거: 조작 F53 출발 첫 프레임에 몸이 초당 560°로 돌기 시작하는데 디딘 두 발의 수평 방향을 붙잡아(최대 footLockMaxYaw 20°)
+        // 두 발 로컬 회전이 한 프레임에 0→560°/s(11.2°/프레임), 2프레임 뒤 20°에 닿자 다시 몸을 따라 돌아 465→141°/s(F55).
+        // 경사 맞춤·발끝 맞춤·방향 상한(35°)도 조건이 바뀌는 프레임에 발을 한 번에 돌렸다(F58 17.3°, F60 27.7°).
+        // 목표 회전은 그대로 두고, 그리로 가는 각속도가 한 프레임에 footRotAccel×dt(0.02초에 300°/s = 6°/프레임) 넘게 바뀌지 않게 한다.
+        // 발끝 자리는 뒤의 PinToe가 다시 붙잡으므로(발목이 옮겨짐) 디딘 발이 미끄러지지 않는다.
+        void FilterFootRot(FootLock f, float dt)
+        {
+            Quaternion want = f.foot.rotation * Quaternion.Inverse(f.clipRot);
+            if (!f.hasCorr) { f.corr = want; f.corrVel = Vector3.zero; f.hasCorr = true; return; }
+            Quaternion e = want * Quaternion.Inverse(f.corr);
+            e.ToAngleAxis(out float ang, out Vector3 ax);
+            if (ang > 180f) ang -= 360f;
+            Vector3 err = float.IsNaN(ax.x) || float.IsInfinity(ax.x) || ax.sqrMagnitude < 1e-8f ? Vector3.zero : ax.normalized * ang;
+            float em = err.magnitude;
+            // 남은 각에서 멈출 수 있는 속도(√(2·a·각))와 한 프레임에 닿는 속도 중 작은 쪽으로 — 넘치지 않고 서게
+            Vector3 vWant = em > 1e-3f ? err / em * Mathf.Min(Mathf.Min(em / dt, Mathf.Sqrt(2f * footRotAccel * em)), footRotMaxSpeed) : Vector3.zero;
+            f.corrVel += Vector3.ClampMagnitude(vWant - f.corrVel, footRotAccel * dt);
+            float sp = f.corrVel.magnitude;
+            if (sp > 1e-3f) f.corr = Quaternion.AngleAxis(sp * dt, f.corrVel / sp) * f.corr;
+            f.foot.rotation = f.corr * f.clipRot;
+        }
+
+        /// <summary>
+        /// 발끝·뒤꿈치가 그 아래 바닥보다 0.5cm 넘게 낮으면 발 회전은 그대로 두고 발목을 들어 올린다(다리 IK).
+        /// 근거: 경사로 F185~187 "경사에서 웅크림" 발 바닥 뚫음 6~7cm — 웅크림으로 발목이 크게 젖혀진 채 오르막 경사 맞춤이 더해져
+        /// 발 범위 보정(Foot Up-Down 한계)·방향 상한(35°)이 발끝을 다시 경사면 속으로 돌려 놓았다(FeetPass의 발끝 맞춤 뒤에 일어남).
+        /// 2026-12-08 7차: 6차는 "8cm 넘게 묻히면 바닥 광선이 벽·상자 윗면을 잡은 것"으로 보고 건드리지 않았는데, 6차 경사로 F188~224(37프레임)
+        /// 왼발이 웅크리기 전 디딘 자리(내리막 쪽 뒤)에 붙잡힌 채(5차는 F188~198에 옮겨 디딤, 6차 기록엔 그 걸음이 없음 — 왼 허벅지 Front-Back 5차 −0.88 / 6차 −0.09)
+        /// 뒤꿈치 추정점(발목 − 발목 높이)이 8cm를 넘게 묻혀 통째로 건너뛰었다(시험은 발목·발끝 뼈 −6~−8cm).
+        /// → 깊이 상한을 없애고, 대신 바닥 광선이 잡은 점이 몸 중심 바닥보다 "경사로 설명 안 될 만큼" 높으면(상자 윗면·벽) 그 점만 뺀다.
+        ///   뒤꿈치는 발 기울기를 따라 잰다(발 위 방향으로 발목 높이만큼 아래). 올리는 양은 liftOutSpeed(m/s)로 따라가 한 프레임에 튀지 않게.
+        ///   디딘 발이 4cm 넘게 묻혀 0.06초 넘게 이어지면 그 자리는 디딜 수 없는 자리로 보고 놓아 옮겨 딛게 한다(FeetPass, buriedT).
+        /// </summary>
+        void LiftOutOfGround(FootLock f, float dt)
+        {
+            if (f == null || f.foot == null || ankleH < 0f) return;
+            float fb = mover.position.y;
+            float gRoot = GroundY(mover.position, fb);
+            Vector3 ank = f.foot.position;
+            Vector3 footUp = f.foot.rotation * (f.foot == lFoot ? lFootUpLocal : rFootUpLocal);
+            float p = BuriedDepth(ank - footUp * ankleH, gRoot, fb);
+            if (f.toe != null) p = Mathf.Max(p, BuriedDepth(f.toe.position, gRoot, fb));
+            // 8차: 디딘 발(고정 중)이 뒤 단계(회전 필터·발 범위 보정)에서 바닥 위로 떠 있으면 내린다(p < 0 = 가장 낮은 발끝·뒤꿈치가 뜬 높이).
+            // 경사로 진단 [경사에서 일어남] F264~271: 두 발 모두 고정·w 1인데 발끝 2.7~5.2cm 떠 있음(시험 "서 있는데 발이 뜸" 19프레임).
+            // 뒤꿈치를 든 디딤 후반은 발끝이 바닥에 있어 가장 낮은 곳이 0 → 내리지 않는다. 묻힘 쪽(0.5cm 여유)과 0에서 이어진다.
+            float pkS = f.plantK * f.plantK * (3f - 2f * f.plantK);
+            // 14차: 멈춰 선 몸(0.3→0.05 m/s)에서 고정이 아직 안 붙은 발도 휘두르지 않으면 내린다(조작 [웅크려 멈춤] 한 발 3cm 뜸 1프레임)
+            float stillK = 0f;
+            if (!f.locked && player != null && feetPlanted && playerCC != null && playerCC.isGrounded) stillK = (1f - Mathf.Clamp01(f.swingKs)) * Mathf.InverseLerp(0.3f, 0.05f, player.PlanarVelocity.magnitude) * Mathf.Clamp01(1f - f.w);
+            float minP = f.locked ? -plantDownMax * pkS : -plantDownMax * stillK;
+            float rawP = p;
+            p = Mathf.Clamp(p > 0.005f ? p - 0.005f : (p > 0f ? 0f : p), minP, 0.3f);
+            // 13차: 휘두르는 발(놓고 따라잡는 발 포함)은 실제 발 아래 바닥 기준으로 최소 높이(swingClearance × 휘두름 세기)를 지킨다.
+            // FeetPass의 들기는 클립 발 아래 바닥 기준이라, 따라잡는 자리(경사 오르막 쪽)에서는 1cm까지 낮아져 발끝이 바닥 2cm 안으로
+            // 한 프레임 4~6cm 지나갔다(경사로 [내리막 걷기] 출발 6.1cm·조작 [웅크려 오른쪽] 4.1cm — 시험 디딘 발 미끄러짐 최악)
+            if (!f.locked && f.swingKs > 0.001f) p = Mathf.Max(p, Mathf.Min(0.1f, rawP + swingClearance * f.swingKs));
+            // 디딘 발이 깊이 묻힌 시간(다음 프레임 FeetPass가 놓을지 판단)
+            f.buriedT = f.locked && p > 0.04f ? f.buriedT + dt : 0f;
+            // 올리기는 빠르게(초속 liftOutSpeed), 내리기는 같은 속도로(바닥이 갑자기 빠졌을 때 한 프레임에 떨어지지 않게)
+            f.liftOut = Mathf.MoveTowards(f.liftOut, p, liftOutSpeed * dt);
+            if (Mathf.Abs(f.liftOut) <= 0.0005f) return;
+            Quaternion r = f.foot.rotation;
+            LegIK(f.up, f.low, f.foot, ank + Vector3.up * f.liftOut, 1f, f.locked ? legPinExtend : -1f);
+            f.foot.rotation = r;
+        }
+
+        [Tooltip("바닥 뚫은 발을 올리는 최대 속도(m/s, 2026-12-08 7차)")]
+        public float liftOutSpeed = 1.5f;
+        [Tooltip("디딘 발이 떠 있을 때 내리는 최대 높이(m, 8차)")]
+        public float plantDownMax = 0.08f;
+
+        /// <summary>점 pt가 그 아래 바닥보다 얼마나 낮은가(m, +면 묻힘). 바닥 광선이 상자 윗면·벽을 잡았으면(몸 중심 바닥보다 경사로 45°로도 설명 안 되게 높음) 0</summary>
+        float BuriedDepth(Vector3 pt, float gRoot, float fb)
+        {
+            float g = GroundY(pt, fb);
+            Vector3 h = pt - mover.position; h.y = 0f;
+            if (g - gRoot > 0.06f + h.magnitude) return 0f;
+            return g - pt.y;
+        }
+
+        /// <summary>마무리 보정이 끝난 뒤 발 회전 보정을 걸러 내고, 바닥 위로 올리고, 디딘 발을 다시 붙잡고, 다음 프레임 고정에 쓸 "보인 발끝"·속도를 기록</summary>
+        void RepinFeet(float dt)
+        {
+            if (lLock != null) FilterFootRot(lLock, dt);
+            if (rLock != null) FilterFootRot(rLock, dt);
+            // 7차: 회전 필터가 따라가는 동안 발이 범위 밖에 남았다(6차 경사로 F183 Left Foot Up-Down −1.35, 범위 넘음 4프레임) → 필터 뒤에 발 범위(부드러운 한계)를 한 번 더
+            ClampMuscles(footLimits);
+            foreach (var f in new[] { lLock, rLock })
+            {
+                if (f == null) continue;
+                LiftOutOfGround(f, dt);
+                PinToe(f);
+                if (f.toe != null)
+                {
+                    Vector3 t = f.toe.position;
+                    if (f.lastToe != Vector3.zero) { Vector3 v = (t - f.lastToe) / dt; v.y = 0f; f.visVel = v; }
+                    f.lastToe = t;
+                }
+                f.lastRot = f.foot.rotation;
+            }
+        }
+
+        // ---------------- 뛰어넘기 클립 보정(2026-12-08 동작 검수 3차, 플레이어) ----------------
+        // 클립 덤프(Vault.csv, 모델 기준) 실측: Mixamo "Vault Over Box"는 0.6초에 오른발로 상자를 딛고 왼손을 짚은 채(손 높이 거의 일정)
+        // 몸을 왼쪽으로 돌리며 넘는 회전 뛰어넘기다(골반 방향 0.6초 약 10° → 1.0초 약 90° → 1.5초 약 160°).
+        // 그 사이 골반→머리 선이 수직에서 1.0초 약 55°, 1.2초 약 70°(옆 카메라에선 머리부터 수평 다이빙), 착지 1.5초에도 약 57°
+        // (몸 기준 앞으로 접힘 = 허리 직각) 기운다 → 상체 기울기를 공중 vaultMaxTilt°, 착지 vaultLandMaxTilt° 안으로 척추·가슴·윗가슴에
+        // 나눠 세우고(골반·다리는 클립 그대로라 상자 접촉 보정과 안 부딪힘), 짚은 왼손은 장애물 윗면에 붙인다.
+        [Header("뛰어넘기 클립 보정(2026-12-08)")]
+        [Tooltip("공중에서 상체(골반→머리)가 수직에서 기울 수 있는 최대 각(도)")]
+        public float vaultMaxTilt = 40f;
+        [Tooltip("착지(클립 1.25→1.45초에 걸쳐 바뀜) 상체 최대 기울기(도)")]
+        public float vaultLandMaxTilt = 18f;
+        [Tooltip("왼손 짚기: 손목 뼈가 장애물 윗면에서 떠 있는 높이(m, ParkourController 접촉 보정의 손 여유와 같게)")]
+        public float vaultHandClear = 0.03f;
+        /// <summary>뛰어넘기 클립 보정 세기(0~1)와 클립 시각(초), 장애물 상자 — ParkourController.VaultClip이 매 프레임 넣음</summary>
+        [System.NonSerialized] public float vaultClipWeight;
+        [System.NonSerialized] public float vaultClipTime;
+        [System.NonSerialized] public bool vaultHasBox;
+        [System.NonSerialized] public Bounds vaultBox;
+        // 클립에서 왼손이 상자 위에 머무는 구간(초): 0.6~1.2초(손 높이 변화 6cm 안), 1.2~1.32초에 뗌
+        const float VaultPlantIn = 0.6f, VaultPlantOut = 1.2f, VaultPlantRelease = 0.12f;
+        float vaultFixW;
+        Vector3 vaultPlant; bool vaultPlantSet;
+        Transform upperChest;
+
+        void ApplyVaultFix(float dt)
+        {
+            vaultFixW = Mathf.MoveTowards(vaultFixW, vaultClipWeight, dt / 0.15f);
+            float ct = vaultClipTime;
+            if (vaultFixW <= 0.001f || ct < VaultPlantIn - 0.05f) vaultPlantSet = false; // 다음 뛰어넘기에서 새로 짚는다
+            if (vaultFixW <= 0.001f) return;
+
+            UnspinVault(ct, vaultFixW);
+            float maxTilt = Mathf.Lerp(vaultMaxTilt, vaultLandMaxTilt, Mathf.InverseLerp(1.25f, 1.45f, ct));
+            ClampTorsoTilt(vaultFixW, maxTilt);
+            ClampHeadTilt(maxHeadTilt); // 세운 상체 위에서 머리가 뒤로 꺾여 보이지 않게
+        }
+
+        // 뛰어넘기 몸 회전(2026-12-08 4차): 클립은 왼쪽으로 돌며 넘어(골반 방향 0.6초 10° → 1.0초 90° → 착지 1.5초 160°) 착지 때 거의 뒤를 보고,
+        // 클립이 끝나 이동 동작으로 넘어가는 0.15초에 몸이 160° 되돌아 돌았다. AAA 옆 넘기(speed vault)처럼 상자 위에서는 옆을 본 채(최대 vaultMaxYaw°)
+        // 넘고, 손을 뗀 뒤(vaultUnspinStart초)부터 착지(vaultUnspinEnd초)까지 골반을 수직축으로 점점 되돌려 착지 때 앞을 보게 한다.
+        // 골반째 돌리므로 다리·상체 모양은 클립 그대로이고, 발이 상자에 걸치면 ParkourController.contactLift가 실제 발 뼈를 보고 몸을 올린다.
+        [Tooltip("뛰어넘기: 상자 위에서 허용하는 몸 회전(도) / 되돌리기 시작·끝(클립 초)")]
+        public float vaultMaxYaw = 75f, vaultUnspinStart = 1.15f, vaultUnspinEnd = 1.52f;
+
+        void UnspinVault(float ct, float w)
+        {
+            if (!hasHipsRef || hips == null) return;
+            Vector3 f = hips.rotation * hipsFwdLocal, r = hips.rotation * hipsRightLocal;
+            f.y = 0f; r.y = 0f;
+            // 몸이 앞으로 크게 숙으면 골반 앞 방향이 아래를 향해 수평 성분이 작아진다 → 골반 오른쪽 축(으로 구한 앞)과 길이 비중으로 합친다
+            Vector3 est = f + Vector3.Cross(r, Vector3.up);
+            if (est.sqrMagnitude < 1e-4f) return;
+            float yaw = Vector3.SignedAngle(mover.forward, est, Vector3.up); // 오른쪽이 +
+            float allow = Mathf.Lerp(vaultMaxYaw, 0f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(vaultUnspinStart, vaultUnspinEnd, ct)));
+            float d = (Mathf.Clamp(yaw, -allow, allow) - yaw) * w;
+            if (Mathf.Abs(d) > 0.01f) hips.rotation = Quaternion.AngleAxis(d, Vector3.up) * hips.rotation;
+        }
+
+        /// <summary>뛰어넘기 왼손 짚기(근육 범위 보정 뒤에 둬서 어깨 보정이 손을 상자에서 떼지 않게)</summary>
+        void VaultHandPlant()
+        {
+            if (vaultFixW <= 0.001f) return;
+            float ct = vaultClipTime;
+            // 왼손 짚기: 짚는 순간의 손 수평 위치(상자 안으로)를 윗면 높이에 고정하고, 팔이 닿는 동안만 IK
+            float plantK = vaultHasBox ? Mathf.Clamp01(Mathf.Min((ct - VaultPlantIn) / 0.08f, (VaultPlantOut + VaultPlantRelease - ct) / VaultPlantRelease)) : 0f;
+            if (plantK <= 0f || lUpperArm == null || lLowerArm == null || lHand == null) return;
+            if (!vaultPlantSet)
+            {
+                Vector3 p = lHand.position;
+                p.x = Mathf.Clamp(p.x, vaultBox.min.x + 0.05f, vaultBox.max.x - 0.05f);
+                p.z = Mathf.Clamp(p.z, vaultBox.min.z + 0.05f, vaultBox.max.z - 0.05f);
+                p.y = vaultBox.max.y + vaultHandClear;
+                vaultPlant = p; vaultPlantSet = true;
+            }
+            float reach = (lLowerArm.position - lUpperArm.position).magnitude + (lHand.position - lLowerArm.position).magnitude;
+            float dist = (vaultPlant - lUpperArm.position).magnitude;
+            // 몸이 멀어져 팔이 다 펴지면(어깨→짚은 자리 > 팔 길이) 손을 뗀다 — 억지로 붙이면 어깨가 빠져 보인다
+            float k = plantK * vaultFixW * Mathf.InverseLerp(1.02f, 0.92f, dist / Mathf.Max(0.1f, reach));
+            if (k <= 0.001f) return;
+            Vector3 mid = (lUpperArm.position + lHand.position) * 0.5f;
+            Vector3 bend = lLowerArm.position - mid;
+            Vector3 pole = lLowerArm.position + (bend.sqrMagnitude > 1e-6f ? bend.normalized : -mover.right) * 0.3f; // 팔꿈치는 클립이 굽힌 쪽으로
+            TwoBoneIKBlend(lUpperArm, lLowerArm, lHand, vaultPlant, pole, k);
+        }
+
+        /// <summary>골반→머리 선이 수직에서 maxDeg를 넘게 기울면 넘는 만큼 세운다(방향 무관). 척추·가슴·윗가슴에 나눠 돌림</summary>
+        void ClampTorsoTilt(float w, float maxDeg)
+        {
+            if (hips == null || head == null || spine == null) return;
+            Vector3 v = head.position - hips.position;
+            if (v.sqrMagnitude < 1e-6f) return;
+            float ang = Vector3.Angle(v, Vector3.up);
+            if (ang <= maxDeg) return;
+            Vector3 d = Vector3.RotateTowards(v.normalized, Vector3.up, (ang - maxDeg) * Mathf.Deg2Rad, 0f);
+            SpreadOverTorso(Quaternion.FromToRotation(v.normalized, d), w);
+        }
+
+        /// <summary>월드 회전 q를 척추·가슴·윗가슴에 같은 몫으로 나눠 준다(자식이 부모 회전을 이어받아 합이 q가 된다)</summary>
+        void SpreadOverTorso(Quaternion q, float w)
+        {
+            bool hasChest = chest != null && chest != spine;
+            bool hasUpper = upperChest != null && upperChest != chest && upperChest != spine;
+            int n = 1 + (hasChest ? 1 : 0) + (hasUpper ? 1 : 0);
+            var part = Quaternion.Slerp(Quaternion.identity, q, w / n);
+            spine.rotation = part * spine.rotation;
+            if (hasChest) chest.rotation = part * chest.rotation;
+            if (hasUpper) upperChest.rotation = part * upperChest.rotation;
+        }
+
+        // ---------------- 막기·피격 자세(2026-12-08 동작 검수 3차, 플레이어) ----------------
+        // 막기: Block 클립은 무릎을 굽히고 발을 앞뒤로 벌린 자세지만 상체 레이어(다리 마스크 꺼짐)에서 돌아 다리는 대기 자세 그대로였다
+        // → 골반을 낮추고 뒤로 조금 빼(발은 IK로 제자리) 무릎을 굽히고, 상체를 조금 숙이고, 두 손을 얼굴·가슴 앞으로 든다(왼손 턱 앞, 칼 든 오른손 앞으로).
+        // 피격: HitReact 클립(0.867초)은 상체·머리만 뒤로 젖고 다리는 곧다 → 맞은 직후 0.1초에 가장 크게, 0.5초에 걸쳐 돌아오는
+        // 곡선으로 골반을 낮추고 뒤로 빼(무릎이 꺾여 충격을 받고 뒤로 밀리는 느낌) 뒤로 젖혀진 상체를 일부 되돌린다.
+        [Header("막기·피격 자세(2026-12-08)")]
+        [Tooltip("막기: 골반 낮춤 / 뒤로 뺌(m), 상체 숙임(도)")]
+        public float blockHipDrop = 0.09f, blockHipBack = 0.03f, blockLean = 8f;
+        [Tooltip("막기 손 위치(목 뼈 기준 m, x 오른쪽·y 위·z 앞): 왼손은 턱 앞, 칼 든 오른손은 가슴 앞으로 내민다")]
+        public Vector3 blockLeftHand = new Vector3(-0.06f, -0.10f, 0.28f), blockRightHand = new Vector3(0.14f, -0.24f, 0.38f);
+        [Tooltip("막기 팔 IK 세기(0~1)")]
+        public float blockArmIK = 1f;
+        [Tooltip("피격: 골반 낮춤 / 뒤로 뺌(m)")]
+        public float hitHipDrop = 0.08f, hitHipBack = 0.06f;
+        [Tooltip("피격: 상체가 뒤로 젖혀진 각 중 되돌리는 비율")]
+        public float hitReclineUndo = 0.5f;
+        [Tooltip("피격 곡선: 최대까지(초) / 회복(초)")]
+        public float hitPeak = 0.1f, hitRecover = 0.5f;
+        float blockW, hitEnv;
+
+        // 막기 발 자세(2026-12-08 4차): 무릎만 굽히고 발은 나란히 선 채였다 → AAA 막기처럼 왼발(앞발)을 반 걸음 앞으로 내딛고
+        // 오른발(뒷발)은 조금 뒤·바깥으로 빼며 발끝을 바깥으로 돌린다(칼 든 오른손이 뒤에 오는 앞뒤 자세). 짧은 호(최고 blockStepLift)로 들어 옮겨
+        // 미끄러져 보이지 않게 하고, 옮기는 동안은 발 고정을 풀었다가(blockFeetStepping) 다 옮기면 그 자리에서 다시 고정된다.
+        [Tooltip("막기: 앞발(왼발) 내딛기 / 뒷발(오른발) 빼기 / 뒷발 바깥으로(m), 뒷발 발끝 바깥으로 돌림(도)")]
+        public float blockLeadStep = 0.2f, blockRearStep = 0.06f, blockRearOut = 0.04f, blockRearYaw = 25f;
+        [Tooltip("막기 발 옮기기: 걸리는 시간(초) / 앞발을 드는 최고 높이(m)")]
+        public float blockStepTime = 0.18f, blockStepLift = 0.05f;
+        float blockStepW;
+        bool blockFeetStepping;
+
+        void ApplyCombatPose(float dt, Vector3 fwd, Vector3 right)
+        {
+            var pc = PlayerCombat.Instance;
+            blockW = Mathf.MoveTowards(blockW, pc != null && pc.Blocking ? 1f : 0f, dt / 0.1f);
+            hitEnv = Mathf.Max(HitEnvelope(), hitEnv - dt * 4f); // 연달아 맞아 상태가 처음부터 다시 돌 때 뚝 끊기지 않게
+            float stand = 1f - crouch;
+            float b = Mathf.SmoothStep(0f, 1f, blockW) * stand;
+            float h = hitEnv * stand;
+            float stepWant = pc != null && pc.Blocking && stand > 0.5f ? 1f : 0f;
+            blockStepW = Mathf.MoveTowards(blockStepW, stepWant, dt / Mathf.Max(0.02f, blockStepTime));
+            blockFeetStepping = blockStepW > 0.001f && blockStepW < 0.999f;
+            float sw = Mathf.SmoothStep(0f, 1f, blockStepW) * stand;
+            if (b < 0.001f && h < 0.001f && sw < 0.001f) return;
+            float arc = Mathf.Sin(Mathf.PI * blockStepW) * stand;
+            Vector3 lOff = fwd * (blockLeadStep * sw) - right * (0.02f * sw) + Vector3.up * (blockStepLift * arc);
+            Vector3 rOff = -fwd * (blockRearStep * sw) + right * (blockRearOut * sw) + Vector3.up * (blockStepLift * 0.3f * arc);
+            LowerHipsKeepFeet(Vector3.down * (blockHipDrop * b + hitHipDrop * h) - fwd * (blockHipBack * b + hitHipBack * h),
+                              lOff, rOff, 0f, blockRearYaw * sw);
+            if (h > 0.001f) UndoRecline(fwd, right, hitReclineUndo * h);
+            if (b > 0.001f)
+            {
+                // 오른쪽 축 기준 양의 회전 = 위가 앞으로(숙임). 숙인 만큼 고개는 들어 앞을 본다
+                Rotate(spine, right, blockLean * 0.6f * b);
+                if (chest != null && chest != spine) Rotate(chest, right, blockLean * 0.4f * b);
+                if (head != null) Rotate(head, right, -blockLean * 0.8f * b);
+                BlockArms(fwd, right, b * blockArmIK);
+            }
+        }
+
+        /// <summary>애니메이터 0번 레이어의 HitReact 상태 시각으로 피격 곡선(0~1). 전환으로 들어오는 중이면 다음 상태 시각</summary>
+        float HitEnvelope()
+        {
+            if (animator == null || !animator.isActiveAndEnabled || animator.runtimeAnimatorController == null) return 0f;
+            AnimatorStateInfo s;
+            var next = animator.GetNextAnimatorStateInfo(0);
+            if (animator.IsInTransition(0) && next.IsName("HitReact")) s = next;
+            else
+            {
+                s = animator.GetCurrentAnimatorStateInfo(0);
+                if (!s.IsName("HitReact")) return 0f;
+            }
+            float t = s.normalizedTime * s.length;
+            if (t < hitPeak) return Mathf.SmoothStep(0f, 1f, t / Mathf.Max(0.01f, hitPeak));
+            return 1f - Mathf.SmoothStep(0f, 1f, (t - hitPeak) / Mathf.Max(0.01f, hitRecover));
+        }
+
+        /// <summary>골반을 offset만큼 옮기고 두 다리 IK로 발을 원래 자리(+발 옮김 lOff·rOff)·방향(+수평 회전 lYaw·rYaw, 오른쪽이 +)에 둔다(무릎이 굽음)</summary>
+        void LowerHipsKeepFeet(Vector3 offset, Vector3 lOff = default, Vector3 rOff = default, float lYaw = 0f, float rYaw = 0f)
+        {
+            if (hips == null || lUpperLeg == null || lLowerLeg == null || lFoot == null || rUpperLeg == null || rLowerLeg == null || rFoot == null) return;
+            if (offset.sqrMagnitude < 1e-8f && lOff.sqrMagnitude < 1e-8f && rOff.sqrMagnitude < 1e-8f) return;
+            Vector3 lp = lFoot.position + lOff, rp = rFoot.position + rOff;
+            Quaternion lr = Quaternion.AngleAxis(lYaw, Vector3.up) * lFoot.rotation, rr = Quaternion.AngleAxis(rYaw, Vector3.up) * rFoot.rotation;
+            hips.position += offset;
+            // 무릎은 클립이 굽힌 면 그대로(LegIK) — 예전 극 벡터(앞 0.4m)는 클립 무릎 면과 어긋나 막기를 누르고 뗄 때 허벅지가 돌았다
+            LegIK(lUpperLeg, lLowerLeg, lFoot, lp, 1f);
+            LegIK(rUpperLeg, rLowerLeg, rFoot, rp, 1f);
+            lFoot.rotation = lr;
+            rFoot.rotation = rr;
+        }
+
+        /// <summary>골반→머리 선이 뒤로 젖혀진 각(몸 앞뒤 평면) 중 frac만큼 앞으로 되돌린다(척추·가슴 반씩)</summary>
+        void UndoRecline(Vector3 fwd, Vector3 right, float frac)
+        {
+            if (hips == null || head == null || spine == null) return;
+            Vector3 v = head.position - hips.position;
+            float back = Mathf.Atan2(-Vector3.Dot(v, fwd), Mathf.Max(Vector3.Dot(v, Vector3.up), 0.01f)) * Mathf.Rad2Deg;
+            if (back <= 0f) return;
+            // 오른쪽 축 기준 양의 회전 = 위가 앞으로
+            float a = back * frac;
+            if (chest != null && chest != spine) { Rotate(spine, right, a * 0.5f); Rotate(chest, right, a * 0.5f); }
+            else Rotate(spine, right, a);
+        }
+
+        /// <summary>막기 팔: 목 뼈 기준 목표로 두 팔 IK. 팔꿈치는 아래·바깥(겨드랑이를 닫은 가드)</summary>
+        void BlockArms(Vector3 fwd, Vector3 right, float w)
+        {
+            if (neck == null || w <= 0.001f) return;
+            Vector3 n = neck.position, up = Vector3.up;
+            Vector3 lt = n + right * blockLeftHand.x + up * blockLeftHand.y + fwd * blockLeftHand.z;
+            Vector3 rt = n + right * blockRightHand.x + up * blockRightHand.y + fwd * blockRightHand.z;
+            GuardArm(lUpperArm, lLowerArm, lHand, lt, -right, w);
+            GuardArm(rUpperArm, rLowerArm, rHand, rt, right, w);
+        }
+
+        static void GuardArm(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 side, float w)
+        {
+            if (upper == null || lower == null || hand == null) return;
+            Vector3 pole = lower.position + (Vector3.down * 0.7f + side * 0.5f) * 0.4f;
+            TwoBoneIKBlend(upper, lower, hand, target, pole, w);
         }
 
         void AssistPose(float dt)
@@ -851,8 +1585,24 @@ namespace ShadowProtocol
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
-            if (overlaySuppressed) { if (slideUpright > 0.001f) { UprightTorso(slideUpright, slideMaxRecline); UntwistTorso(slideUpright, slideMaxTwist); } FeetPass(dt, false); return; } // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
+            if (overlaySuppressed) // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
+            {
+                if (slideUpright > 0.001f)
+                {
+                    UprightTorso(slideUpright, slideMaxRecline); UntwistTorso(slideUpright, slideMaxTwist);
+                    // 2026-12-08 6차: 슬라이드 클립이 끝나는 순간(Busy가 풀린 첫 프레임 F317~318) 팔 벌어짐 50°·41° — 클립 균형 팔(옆으로 50°)이
+                    // 클립 재생 중엔 팔 벌림 상한 밖이라 그대로였고, 끝나며 보정 방식이 바뀌자 관성 블렌드가 그 팔을 0.22초 이어 붙였다.
+                    // → 세우기가 빠지는 마지막 0.25초(slideUpright 1→0)에 팔 벌림 상한을 같은 곡선으로 들여, 끝날 때 이미 상한 안에 있게 한다.
+                    if (player != null) ClampArmSpread(mover.forward, Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch), 1f - slideUpright);
+                    slideArmHold = true;
+                }
+                else if (slideArmHold && player != null) ClampArmSpread(mover.forward, Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch)); // 클립 마지막 프레임(세우기 0)
+                if (player != null) { ApplyVaultFix(dt); FinishPlayerPose(dt, false); }
+                else { FinishGuardPose(dt); FeetPass(dt, false); } // 적 NPC: 암살·쓰러짐 클립 중에도 손가락·범위
+                return;
+            }
             ApplyLean(dt, fwd, right);
+            slideArmHold = false;
             if (player != null)
             {
                 crouch = Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-8f * dt));
@@ -862,6 +1612,9 @@ namespace ShadowProtocol
                 if (!parkour && assassinT < 0f) ClampArmSpread(fwd, ApplySituationArms(dt, right));
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
+                ApplyCombatPose(dt, fwd, right);
+                ApplyDragPose(dt, fwd, right);
+                ApplyVaultFix(dt); // 뛰어넘기가 끝난 뒤 클립→이동 동작 전환 동안 보정을 천천히 뺀다
             }
 
             // 경비병 머리 둘러보기(상태별)
@@ -925,8 +1678,9 @@ namespace ShadowProtocol
             if (player != null)
             {
                 bool parkourNow = vaultWeight > 0.01f || slideWeight > 0.01f;
-                FeetPass(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
+                FinishPlayerPose(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
             }
+            else FinishGuardPose(dt);
         }
 
         // 머리 꺾임 상한(2026-12-08 동작 검수): 피격 클립에서 머리가 0.12초 만에 숙였다(−0.9) 뒤로 젖혀져(+1.6, 범위 밖)
@@ -946,6 +1700,730 @@ namespace ShadowProtocol
             if (ang <= maxDeg) return;
             Vector3 to = Vector3.RotateTowards(headUp, neckDir.normalized, (ang - maxDeg) * Mathf.Deg2Rad, 0f);
             head.rotation = Quaternion.FromToRotation(headUp, to) * head.rotation;
+        }
+
+        // ---------------- 플레이어 마무리(2026-12-08 4차 동작 검수) ----------------
+        // 순서: 근육 가동 범위 보정 → 뛰어넘기 왼손 짚기 IK → 자세 튐 완화(관성 블렌드) → 발 고정·바닥 맞춤 → 발 가동 범위 보정.
+        // 발 고정이 마지막이라 블렌드·보정이 발을 바닥에서 띄우거나 파묻어도 IK가 다시 붙인다.
+        // 2026-12-08 5차: 발 고정 뒤 허벅지 범위(골반이 나눠 받음)·발 범위 보정 → 디딘 발 발끝 다시 붙잡기 → 보인 자세 기록(관성 블렌드 기준).
+        // 2026-12-08 6차: 다시 붙잡기 앞에 발 회전 보정 필터(각가속도 상한)·바닥 뚫음 올리기, 뒤에 근육값 실측 범위 보정(비틀림·손목, 손·발 자리 유지).
+        bool feetPlanted; // 12차: 이번 프레임 발 고정이 허용됐나(무릎 펴기 보정 판단)
+        void FinishPlayerPose(float dt, bool lockAllowed)
+        {
+            feetPlanted = lockAllowed;
+            popHipDropApplied = 0f;
+            ClampMuscles(bodyLimits);
+            VaultHandPlant();
+            PopFilter(dt, PoseMode(lockAllowed));
+            FeetPass(dt, lockAllowed);
+            SpillThighToPelvis(); // 11차: 뛰어넘기·암살 중에도(공중 암살 Left Upper Leg Front-Back −1.19 13프레임, 뛰어넘기 착지 +1.23)
+            ClampMuscles(footLimits);
+            RepinFeet(dt);
+            FixMeasuredLimits(dt);
+            PopRecordFinal();
+        }
+
+        // ---------------- 근육값 실측 범위 보정(2026-12-08 6차, 플레이어) ----------------
+        // 남은 범위 넘음 대부분이 비틀림 근육이었다(전투: Right Upper Leg Twist +2.04, Right Arm Twist +1.52, Left Forearm Twist −1.48,
+        // Right Foot Twist −1.19 49~63프레임, 공중 암살 Right Forearm Twist −1.50 50프레임, 뛰어넘기 Hand In-Out +1.36~1.40).
+        // 아바타 비틀림 분배(humanDescription armTwist·foreArmTwist·upperLegTwist·legTwist = 0.5, 모델 meta 실측)는 한 비틀림 근육을
+        // 부모 뼈와 자식 뼈에 반씩 싣는다 → 한 뼈의 축 회전으로 재는 ClampMuscles(4차)·발 범위 보정은 Unity가 읽는 값과 달랐다
+        // (발 범위 보정이 0.97에서 자르는데도 측정은 −1.19). 분배 계수를 추정해 식을 세우는 대신, 측정 도구와 똑같이
+        // HumanPoseHandler.GetHumanPose로 실제 근육값을 읽고, 넘은 사슬만 "끝 뼈(손·발)의 월드 위치·회전을 그대로 두는" 두 가지 움직임으로 되돌린다:
+        //   ① 돌림(swivel): 위 뼈를 어깨/엉덩관절→손목/발목 축으로 돌림 — 팔꿈치·무릎 방향이 바뀜(위팔·허벅지 비틀림)
+        //   ② 가운데 비틀기: 아래팔/정강이를 제 축으로 돌림 — 손목·발 방향은 그대로(아래팔·정강이·발 비틀림을 위·아래로 다시 나눔)
+        // 두 움직임마다 근육 변화를 한 번씩 재(유한 차분) 2×2 최소제곱으로 각을 구한다. 칼 쥔 손목 방향(손 월드 회전)·디딘 발 자리는 그대로다.
+        // 손목 꺾임(Hand Down-Up·In-Out)은 손을 그 근육 축으로 되돌린다(손 방향이 넘친 만큼만 바뀜).
+        // 왜 5차 전투에서 늘었나: 4차 관성 블렌드가 공격·막기마다 다시 걸려 동작 폭을 얼렸던 것을 5차에 풀어 동작 폭이 돌아왔고(같은 클립 구간이 더 크게 보임),
+        // 5차의 "놓는 중에도 다리를 끝까지 펴기(legPinExtend)"가 칼 런지에서 다리를 펴 허벅지 비틀림을 뒤집었다(F209~210, 위 FeetPass에서 고침).
+        [Header("근육값 실측 범위 보정(2026-12-08 6차)")]
+        public bool measuredLimitFix = true;
+        [Tooltip("실측 보정이 한 프레임에 돌릴 수 있는 최대 각(도)")]
+        public float measuredFixMaxDeg = 40f;
+        [Tooltip("두 번 풀기를 합친 실측 보정 각 상한(도, 8차)")]
+        public float measuredFixMaxTotal = 80f;
+
+        class LimitChain
+        {
+            public Transform a, b, c;     // 위 뼈, 가운데 뼈, 끝 뼈(끝 뼈의 월드 회전·위치는 유지)
+            public int[] mi;              // 이 사슬의 근육 번호(HumanTrait)
+            public bool hand;             // 손목 사슬: 움직임 = 손을 두 근육 축(손 기준)으로 돌림
+            public Vector3 ax0, ax1;
+            public float[] m0 = new float[4], j0 = new float[4], j1 = new float[4], j2 = new float[4];
+            public bool k2;               // 11차: 세 번째 움직임(끝 뼈를 가운데 뼈 축으로 돌림 — 손·발 방향이 바뀜, 벌점)
+            public Quaternion sa, sb, sc;
+            public bool active;
+            // 2026-12-08 7차: 이번 프레임 풀어 낸 보정 각(목표)·실제로 쓴 보정 각·그 각속도(SmoothDamp)
+            public float want0, want1, x0, x1, v0, v1;
+            public float want2, x2, v2;
+        }
+        LimitChain[] limitLimbs, limitHands;
+        HumanPoseHandler limitHph;
+        HumanPose limitPose;
+
+        void InitMeasuredLimits()
+        {
+            if (!measuredLimitFix || animator == null || animator.avatar == null || !animator.avatar.isHuman) return;
+            try { limitHph = new HumanPoseHandler(animator.avatar, animator.transform); }
+            catch (System.Exception ex) { Debug.LogWarning("[ShadowProtocol] 근육 실측 준비 실패: " + ex.Message); limitHph = null; return; }
+            int Mi(string n) => System.Array.IndexOf(HumanTrait.MuscleName, n);
+            var limbs = new System.Collections.Generic.List<LimitChain>();
+            var hands = new System.Collections.Generic.List<LimitChain>();
+            foreach (var s in new[] { "Left", "Right" })
+            {
+                bool L = s == "Left";
+                limbs.Add(new LimitChain { a = L ? lUpperArm : rUpperArm, b = L ? lLowerArm : rLowerArm, c = L ? lHand : rHand, k2 = true,
+                                           mi = new[] { Mi($"{s} Arm Twist In-Out"), Mi($"{s} Forearm Twist In-Out") } });
+                limbs.Add(new LimitChain { a = L ? lUpperLeg : rUpperLeg, b = L ? lLowerLeg : rLowerLeg, c = L ? lFoot : rFoot, k2 = true,
+                                           // 11차: 허벅지 안팎도(공중 암살 Right Upper Leg In-Out +1.26 — 돌림이 바꾸는 근육, 띠 밖이면 가중 0.15로 그대로)
+                                           mi = new[] { Mi($"{s} Upper Leg Twist In-Out"), Mi($"{s} Lower Leg Twist In-Out"), Mi($"{s} Foot Twist In-Out"), Mi($"{s} Upper Leg In-Out") } });
+                MuscleLimit du = null, io = null;
+                foreach (var m in bodyLimits) { if (m.name == $"{s} Hand Down-Up") du = m; else if (m.name == $"{s} Hand In-Out") io = m; }
+                if (du != null && io != null)
+                    // 11차: 아래팔 비틀림도 함께 본다 — 손목 보정이 손을 최대 40°쯤 돌리며 팔 사슬이 들여 놓은 Forearm Twist를 다시 넘겼다
+                    // (뛰어넘기 F106~113 Right Forearm Twist −1.39: 팔 사슬 풀기 뒤엔 한계 안, 측정은 넘음). 띠 밖이면 가중 0.15로 되도록 그대로 둔다
+                    hands.Add(new LimitChain { c = du.bone, hand = true, ax0 = du.axis, ax1 = io.axis, mi = new[] { Mi($"{s} Hand Down-Up"), Mi($"{s} Hand In-Out"), Mi($"{s} Forearm Twist In-Out") } });
+                // 11차: 발목도 손목처럼 — 발을 Foot Up-Down·Foot Twist 축으로 돌린다(발목 자리 그대로). 발 범위 보정(ClampMuscles, 한 뼈 측정)이
+                // 0.97에서 잘라도 실측은 1.03~1.07(뛰어넘기 Right Foot Up-Down +1.04 3프레임, 경사로 Left Foot Up-Down −1.03, 전투 Left Foot Twist +1.07)
+                MuscleLimit fu = null, ft = null;
+                foreach (var m in footLimits) { if (m.name == $"{s} Foot Up-Down") fu = m; else if (m.name == $"{s} Foot Twist In-Out") ft = m; }
+                if (fu != null && ft != null && fu.bone == ft.bone)
+                    hands.Add(new LimitChain { c = fu.bone, hand = true, ax0 = fu.axis, ax1 = ft.axis, mi = new[] { Mi($"{s} Foot Up-Down"), Mi($"{s} Foot Twist In-Out"), Mi($"{s} Lower Leg Twist In-Out") } });
+            }
+            limbs.RemoveAll(c => c.a == null || c.b == null || c.c == null || System.Array.IndexOf(c.mi, -1) >= 0);
+            hands.RemoveAll(c => c.c == null || System.Array.IndexOf(c.mi, -1) >= 0);
+            limitLimbs = limbs.ToArray();
+            limitHands = hands.ToArray();
+            kneeMi = new[] { Mi("Left Lower Leg Stretch"), Mi("Right Lower Leg Stretch") };
+        }
+        int[] kneeMi;
+        readonly float[] kneeE = new float[2];
+
+        // ---------------- 무릎 뒤로 꺾임(2026-12-08 11차) ----------------
+        // 전투 칼 런지(F207~209·F335~337·F366~369) Left Lower Leg Stretch +1.05~1.09 — 클립의 뒷다리가 곧게 편 것보다 더 뒤로 꺾여 있다
+        // (6차부터 늘 10~11프레임). 돌림·비틀기(사슬 움직임)는 무릎 각을 못 바꾼다 → 넘은 만큼 무릎을 굽히고 허벅지를 돌려 발목 자리를 되돌린다
+        // (곧은 다리 근처라 몇 도 굽혀도 엉덩관절↔발목 거리는 1mm 안쪽으로 바뀜). 굽힘 각은 근육값의 연속 함수(부드러운 한계)라 상태 없이 이어진다.
+        // 무릎 근육은 사슬 움직임으로 안 바뀌므로 사슬 풀기 뒤 마지막으로 읽은 값을 그대로 쓴다. 넘은 다리가 있을 때만 GetHumanPose 한 번 더(굽힘 기울기).
+        bool FixKneeHyper(bool allowUnbend)
+        {
+            if (kneeMi == null || limitPose.muscles == null || kneeMi[0] < 0 || kneeMi[1] < 0) return false;
+            float lim = muscleLimit, band = Mathf.Clamp(muscleSoftBand, 0f, lim * 0.5f);
+            var m = limitPose.muscles;
+            bool any = false;
+            var e = kneeE;
+            // 12차: 반대쪽(무릎을 끝까지 넘게 굽힘, 공중 암살 Right Lower Leg Stretch −1.03)은 발을 디디지 않을 때만 편다 — 펴면 엉덩관절↔발목 거리가 늘어 디딘 발이 움직인다
+            for (int i = 0; i < 2; i++)
+            {
+                float v = m[kneeMi[i]];
+                e[i] = v > lim - band || (allowUnbend && v < -(lim - band)) ? SoftLimit(v, lim, band) - v : 0f;
+                if (Mathf.Abs(e[i]) > 1e-4f) any = true;
+            }
+            if (!any) return false;
+            Transform[] ups = { lUpperLeg, rUpperLeg }, lows = { lLowerLeg, rLowerLeg }, feet = { lFoot, rFoot };
+            Quaternion[] su = new Quaternion[2], sl = new Quaternion[2], sf = new Quaternion[2];
+            float[] s0 = { m[kneeMi[0]], m[kneeMi[1]] };
+            const float D = 5f;
+            for (int i = 0; i < 2; i++)
+            {
+                if (Mathf.Abs(e[i]) <= 1e-4f || ups[i] == null || lows[i] == null || feet[i] == null) continue;
+                su[i] = ups[i].localRotation; sl[i] = lows[i].localRotation; sf[i] = feet[i].localRotation;
+                Vector3 hinge = ups[i].rotation * (i == 0 ? lKneeAxisLocal : rKneeAxisLocal);
+                lows[i].rotation = Quaternion.AngleAxis(D, hinge) * lows[i].rotation;
+            }
+            var m2 = ReadMuscles();
+            for (int i = 0; i < 2; i++)
+            {
+                if (Mathf.Abs(e[i]) <= 1e-4f || ups[i] == null || lows[i] == null || feet[i] == null) continue;
+                float j = (m2[kneeMi[i]] - s0[i]) / D;
+                ups[i].localRotation = su[i]; lows[i].localRotation = sl[i]; feet[i].localRotation = sf[i];
+                if (Mathf.Abs(j) < 1e-4f) continue;
+                float deg = Mathf.Clamp(e[i] / j, -30f, 30f);
+                Vector3 pa = ups[i].position, ank = feet[i].position;
+                Quaternion fr = feet[i].rotation;
+                Vector3 hinge = ups[i].rotation * (i == 0 ? lKneeAxisLocal : rKneeAxisLocal);
+                lows[i].rotation = Quaternion.AngleAxis(deg, hinge) * lows[i].rotation;
+                Vector3 cur = feet[i].position - pa;
+                if (cur.sqrMagnitude > 1e-8f) ups[i].rotation = Quaternion.FromToRotation(cur, ank - pa) * ups[i].rotation;
+                feet[i].rotation = fr;
+            }
+            return true; // 굽혔든 아니든 굽힘 기울기를 재느라 다시 읽었으니 손목은 새로 읽게
+        }
+
+        void FixMeasuredLimits(float dt)
+        {
+            if (!measuredLimitFix || limitHph == null || !clampMuscles) return;
+            // 평소(넘은 곳 없음)에는 한 프레임에 GetHumanPose 한 번. 팔 돌림이 손목 근육값도 바꾸므로 팔·다리를 고쳤으면 손목은 다시 읽는다
+            bool moved = SolveLimitChains(limitLimbs, false, dt);
+            moved |= FixKneeHyper(!feetPlanted);
+            SolveLimitChains(limitHands, !moved && limitLimbs != null && limitLimbs.Length > 0, dt);
+        }
+
+        // ---------------- 부드러운 한계(2026-12-08 7차) ----------------
+        // 6차 전투 "보정이 만든 뼈 튐" 전투 기본 105→140, 선공 109→155(RightUpperArm 회전 62건, RightHand 위치 40·회전 37건).
+        // 근거(전투 선공 events): F72 Right Arm Down-Up 0.22→−0.54 한 프레임(뼈 36.8°/프레임, 클립 4.8°), F76~F85 Right Arm Twist −0.98→+0.97→−0.81
+        // (8프레임 안에 한계에서 한계로), F82~83 RightUpperArm 71.6·82.0°/프레임, Right Hand In-Out −0.86→+0.28 — 모두 "보정".
+        // 6차 실측 보정은 넘은 프레임에만 한계까지 딱 잘라(최대 40°×2번) 돌렸다: 한계에 닿는 순간·떨어지는 순간 보정 각이 0↔수십 도로 바뀌고,
+        // 돌림(swivel)은 팔꿈치 방향(Arm Down-Up·Front-Back)까지 바꾼다. → ① 목표를 한계의 (1 − 띠)부터 tanh로 한계에 수렴하는 연속 곡선으로,
+        // ② 풀어 낸 보정 각을 프레임 사이에 SmoothDamp(measuredFixSmooth초)로 따라가 각속도가 이어지게(넘은 곳이 없어지면 같은 곡선으로 0으로).
+        [Tooltip("부드러운 한계 띠(근육값): 한계 − 띠부터 tanh로 한계에 수렴(7차)")]
+        public float muscleSoftBand = 0.08f;
+        [Tooltip("실측 보정 각을 따라가는 시간(초, SmoothDamp, 7차)")]
+        public float measuredFixSmooth = 0.04f;
+        [Tooltip("실측 보정 각의 최대 각속도(도/초, 7차)")]
+        public float measuredFixMaxSpeed = 900f;
+
+        /// <summary>|x| ≤ lim − band는 그대로, 그 밖은 lim에 수렴(기울기 연속, 넘지 않음)</summary>
+        static float SoftLimit(float x, float lim, float band)
+        {
+            if (band <= 1e-5f) return Mathf.Clamp(x, -lim, lim);
+            float k = lim - band, ax = Mathf.Abs(x);
+            if (ax <= k) return x;
+            return Mathf.Sign(x) * (k + band * (float)System.Math.Tanh((ax - k) / band));
+        }
+
+        /// <summary>lo(음수)~hi(양수) 비대칭 부드러운 한계(각도). bandLo·bandHi는 양수</summary>
+        static float SoftLimit2(float x, float lo, float hi, float bandLo, float bandHi)
+        {
+            float kh = hi - bandHi, kl = lo + bandLo;
+            if (kh <= kl) return Mathf.Clamp(x, lo, hi);
+            if (x > kh) return bandHi <= 1e-5f ? Mathf.Min(x, hi) : kh + bandHi * (float)System.Math.Tanh((x - kh) / bandHi);
+            if (x < kl) return bandLo <= 1e-5f ? Mathf.Max(x, lo) : kl - bandLo * (float)System.Math.Tanh((kl - x) / bandLo);
+            return x;
+        }
+
+        /// <summary>보정 각 따라가기(8차): 목표가 같은 부호로 더 크면 즉시(범위 넘지 않게), 아니면 SmoothDamp로 천천히 뺀다</summary>
+        float FollowFix(float x, float want, ref float vel, float sm, float dt)
+        {
+            if (Mathf.Abs(want) >= Mathf.Abs(x) && (x == 0f || Mathf.Sign(want) == Mathf.Sign(x)))
+            {
+                vel = dt > 1e-5f ? (want - x) / dt : 0f;
+                vel = Mathf.Clamp(vel, -measuredFixMaxSpeed, measuredFixMaxSpeed);
+                return want;
+            }
+            return Mathf.SmoothDamp(x, want, ref vel, sm, measuredFixMaxSpeed, dt);
+        }
+
+        float[] ReadMuscles()
+        {
+            limitHph.GetHumanPose(ref limitPose);
+            return limitPose.muscles;
+        }
+
+        void SaveChain(LimitChain ch)
+        {
+            if (ch.a != null) ch.sa = ch.a.localRotation;
+            if (ch.b != null) ch.sb = ch.b.localRotation;
+            ch.sc = ch.c.localRotation;
+        }
+
+        void RestoreChain(LimitChain ch)
+        {
+            if (ch.a != null) ch.a.localRotation = ch.sa;
+            if (ch.b != null) ch.b.localRotation = ch.sb;
+            ch.c.localRotation = ch.sc;
+        }
+
+        /// <summary>움직임 k(0 = 돌림/손목 축0, 1 = 가운데 비틀기/손목 축1)를 deg만큼. 팔·다리는 끝 뼈의 월드 회전을 되돌려 둔다(위치는 축 위라 그대로)</summary>
+        static void ChainMove(LimitChain ch, int k, float deg)
+        {
+            if (Mathf.Abs(deg) < 1e-4f) return;
+            if (ch.hand)
+            {
+                Vector3 hx = ch.c.rotation * (k == 0 ? ch.ax0 : ch.ax1);
+                ch.c.rotation = Quaternion.AngleAxis(deg, hx) * ch.c.rotation;
+                return;
+            }
+            if (k == 2)
+            {
+                // 끝 뼈(손·발)를 가운데 뼈(아래팔·정강이) 축으로 돌림 — 손목·발목 자리는 그대로, 손·발 방향만
+                Vector3 bx = ch.c.position - ch.b.position;
+                if (bx.sqrMagnitude < 1e-6f) return;
+                ch.c.rotation = Quaternion.AngleAxis(deg, bx.normalized) * ch.c.rotation;
+                return;
+            }
+            Quaternion cr = ch.c.rotation;
+            Transform pivot = k == 0 ? ch.a : ch.b;
+            Vector3 ax = ch.c.position - pivot.position;
+            if (ax.sqrMagnitude < 1e-4f) return;
+            pivot.rotation = Quaternion.AngleAxis(deg, ax.normalized) * pivot.rotation;
+            ch.c.rotation = cr;
+        }
+
+        /// <summary>넘은 사슬을 고친다. reuse = 방금 읽은 근육값(limitPose)을 그대로 씀. 돌려주는 값 = 무언가 움직였나</summary>
+        bool SolveLimitChains(LimitChain[] list, bool reuse, float dt)
+        {
+            if (list == null || list.Length == 0) return false;
+            float lim = muscleLimit, band = Mathf.Clamp(muscleSoftBand, 0f, lim * 0.5f);
+            var m = reuse && limitPose.muscles != null ? limitPose.muscles : ReadMuscles();
+            bool any = false, busy = false;
+            foreach (var ch in list)
+            {
+                ch.active = false;
+                // 7차: 부드러운 띠(한계 − band)에 들어온 사슬부터 다룬다 — 한계에 닿는 순간 갑자기 걸리지 않게
+                for (int i = 0; i < ch.mi.Length; i++) { ch.m0[i] = m[ch.mi[i]]; if (Mathf.Abs(ch.m0[i]) > lim - band + 0.002f) ch.active = true; }
+                ch.want0 = 0f; ch.want1 = 0f; ch.want2 = 0f;
+                any |= ch.active;
+                busy |= ch.active || Mathf.Abs(ch.x0) > 0.01f || Mathf.Abs(ch.x1) > 0.01f || Mathf.Abs(ch.v0) > 0.5f || Mathf.Abs(ch.v1) > 0.5f
+                     || Mathf.Abs(ch.x2) > 0.01f || Mathf.Abs(ch.v2) > 0.5f;
+            }
+            if (!busy) return false;
+            if (any)
+            {
+                // 유한 차분: 띠에 든 사슬들을 같이 움직여 한 번에 잰다(사슬끼리는 서로의 근육값을 바꾸지 않음)
+                const float D = 5f;
+                for (int k = 0; k < 3; k++)
+                {
+                    bool anyK = false;
+                    foreach (var ch in list) if (ch.active && (k < 2 || ch.k2)) { SaveChain(ch); ChainMove(ch, k, D); anyK = true; }
+                    if (!anyK) continue;
+                    m = ReadMuscles();
+                    foreach (var ch in list)
+                    {
+                        if (!ch.active || (k == 2 && !ch.k2)) continue;
+                        var j = k == 0 ? ch.j0 : k == 1 ? ch.j1 : ch.j2;
+                        for (int i = 0; i < ch.mi.Length; i++) j[i] = (m[ch.mi[i]] - ch.m0[i]) / D;
+                        RestoreChain(ch);
+                    }
+                }
+                foreach (var ch in list)
+                {
+                    if (!ch.active) continue;
+                    if (SolveChainStep(ch, ch.m0, lim, band, out float s0, out float s1, out float s2)) { ch.want0 = s0; ch.want1 = s1; ch.want2 = s2; }
+                }
+            }
+            // 보정 각은 프레임 사이에 SmoothDamp로 이어서 쓴다(띠를 벗어나면 목표 0으로 같은 곡선). 비틀림 근육은 각도에 거의 선형이라
+            // 한 번 풀어 낸 값으로 충분 — 6차의 "다시 읽어 두 번째 풀기"(GetHumanPose 1번 더)는 뺐다
+            bool moved = false;
+            float sm = Mathf.Max(0.005f, measuredFixSmooth);
+            foreach (var ch in list)
+            {
+                // 8차: 7차는 늘어나는 보정도 SmoothDamp(0.04초)로 늦게 따라가 그동안 근육값이 한계를 넘었다(범위 넘음 6차→7차 전투 16→85·17→100, 조작 10→62).
+                // 목표(부드러운 한계 곡선 위 값)는 근육값의 연속 함수라 늘어날 때는 바로 따라가도 튀지 않는다 → 늘어날 때(같은 부호로 더 큼)는 즉시, 줄어들 때만 SmoothDamp.
+                ch.x0 = FollowFix(ch.x0, ch.want0, ref ch.v0, sm, dt);
+                ch.x1 = FollowFix(ch.x1, ch.want1, ref ch.v1, sm, dt);
+                ch.x2 = ch.k2 ? FollowFix(ch.x2, ch.want2, ref ch.v2, sm, dt) : 0f;
+                if (Mathf.Abs(ch.x0) < 1e-3f && Mathf.Abs(ch.x1) < 1e-3f && Mathf.Abs(ch.x2) < 1e-3f) continue;
+                ChainMove(ch, 0, ch.x0);
+                ChainMove(ch, 1, ch.x1);
+                if (ch.k2) ChainMove(ch, 2, ch.x2);
+                moved = true;
+            }
+            // 8차: 두 번째 풀기 되살림. 띠 밖 근육을 "그대로" 붙잡는 가중(0.15) 때문에 한 번 풀기로는 넘은 양의 일부만 들어가
+            // 7차부터 비틀림이 다시 넘었다(8차 전투 Right Upper Leg Twist +1.37·Right Arm Twist +1.18·Left Forearm Twist −1.16,
+            // 공중 암살 Right Forearm Twist −1.19 46프레임 — 6차는 다시 읽어 한 번 더 풀어 이 근육들이 남지 않았다).
+            // 다시 읽은 값의 남은 차이(부드러운 한계 − 근육값)는 근육값의 연속 함수라, 같은 야코비안으로 바로 더해도 튀지 않는다.
+            // 더한 각은 보정 상태(x)에도 넣어 다음 프레임에 줄어들 때 SmoothDamp로 이어지게 한다.
+            for (int pass = 0; pass < 2 && any && moved; pass++)
+            {
+                bool still = false;
+                m = ReadMuscles();
+                foreach (var ch in list)
+                {
+                    if (!ch.active) continue;
+                    bool over = false;
+                    for (int i = 0; i < ch.mi.Length; i++) { ch.m0[i] = m[ch.mi[i]]; if (Mathf.Abs(ch.m0[i]) > lim - band + 0.002f) over = true; }
+                    if (!over || !SolveChainStep(ch, ch.m0, lim, band, out float d0, out float d1, out float d2)) continue;
+                    still = true;
+                    // 합친 상한은 6차와 같게(한 번 풀기 40° × 2번). 8차 첫 시험은 합친 상한도 40°로 둬 전투 F90~98 Right Upper Leg Twist가
+                    // 6차(1.02)와 달리 1.35에 그대로 남았다(두 번째 풀기 전후 값이 같음 = 상한에 걸림)
+                    d0 = Mathf.Clamp(d0, -measuredFixMaxTotal - ch.x0, measuredFixMaxTotal - ch.x0);
+                    d1 = Mathf.Clamp(d1, -measuredFixMaxTotal - ch.x1, measuredFixMaxTotal - ch.x1);
+                    d2 = Mathf.Clamp(d2, -measuredFixMaxTotal - ch.x2, measuredFixMaxTotal - ch.x2);
+                    ChainMove(ch, 0, d0); ChainMove(ch, 1, d1);
+                    if (ch.k2) { ChainMove(ch, 2, d2); ch.x2 += d2; }
+                    ch.x0 += d0; ch.x1 += d1;
+                }
+                if (!still) break; // 모두 띠 안 — 더 읽지 않음
+            }
+            return moved || any; // 유한 차분으로 다시 읽었으면(limitPose가 흔든 자세 값) 손목은 새로 읽게
+        }
+
+        [Tooltip("세 번째 움직임(손·발 방향을 바꾸는 돌림) 벌점 — 클수록 두 움직임으로 안 될 때만 쓴다(11차)")]
+        public float limitEndRotCost = 1f;
+
+        /// <summary>한 사슬의 정규방정식(움직임 2개, k2면 3개): 목표 = 부드러운 한계 곡선 위 값(가중 1), 띠 밖 근육은 되도록 그대로(가중 0.15).
+        /// 세 번째 움직임은 손·발 방향을 바꾸므로 벌점(limitEndRotCost × 자기 대각)을 더해 앞의 두 움직임으로 모자랄 때 주로 쓴다. 각(도)을 돌려줌</summary>
+        bool SolveChainStep(LimitChain ch, float[] mv, float lim, float band, out float w0, out float w1, out float w2)
+        {
+            w0 = 0f; w1 = 0f; w2 = 0f;
+            float a00 = 1e-6f, a01 = 0f, a02 = 0f, a11 = 1e-6f, a12 = 0f, a22 = 1e-6f, g0 = 0f, g1 = 0f, g2 = 0f;
+            for (int i = 0; i < ch.mi.Length; i++)
+            {
+                float e = SoftLimit(mv[i], lim, band) - mv[i];
+                float w = Mathf.Abs(e) > 1e-5f ? 1f : 0.15f;
+                float x0 = ch.j0[i], x1 = ch.j1[i], x2 = ch.k2 ? ch.j2[i] : 0f;
+                a00 += w * x0 * x0; a01 += w * x0 * x1; a02 += w * x0 * x2;
+                a11 += w * x1 * x1; a12 += w * x1 * x2; a22 += w * x2 * x2;
+                g0 += w * x0 * e; g1 += w * x1 * e; g2 += w * x2 * e;
+            }
+            float reg = (a00 + a11) * 1e-3f;
+            a00 += reg; a11 += reg;
+            if (!ch.k2) { a02 = 0f; a12 = 0f; a22 = 1f; g2 = 0f; }
+            else a22 += a22 * Mathf.Max(0f, limitEndRotCost) + reg;
+            // 3×3 대칭 — 크라메르
+            float c00 = a11 * a22 - a12 * a12, c01 = a02 * a12 - a01 * a22, c02 = a01 * a12 - a02 * a11;
+            float det = a00 * c00 + a01 * c01 + a02 * c02;
+            if (Mathf.Abs(det) < 1e-15f) return false;
+            float c11 = a00 * a22 - a02 * a02, c12 = a01 * a02 - a00 * a12, c22 = a00 * a11 - a01 * a01;
+            w0 = Mathf.Clamp((c00 * g0 + c01 * g1 + c02 * g2) / det, -measuredFixMaxDeg, measuredFixMaxDeg);
+            w1 = Mathf.Clamp((c01 * g0 + c11 * g1 + c12 * g2) / det, -measuredFixMaxDeg, measuredFixMaxDeg);
+            w2 = ch.k2 ? Mathf.Clamp((c02 * g0 + c12 * g1 + c22 * g2) / det, -measuredFixMaxDeg, measuredFixMaxDeg) : 0f;
+            return true;
+        }
+
+        // ---------------- 근육 가동 범위 보정 ----------------
+        // 2026-12-08 4차: 동작 검수(MotionAuditRecorder) 모든 프레임에서 엄지 첫 마디(Thumb 1 Stretched)가 −2.12/−2.05로 범위 밖이었다.
+        // 원인: GHOST-7 클립(VARCO)의 엄지는 모델 바인드 자세 그대로인데, 자동 생성 아바타의 엄지 근육 0점·범위(HumanTrait 기본)로 재면
+        // 그 자세가 한계의 2배 넘게 꺾인 것으로 읽힌다(상체 마스크는 손가락을 포함 — 빌더 412줄은 손가락을 켠다, 마스크 문제 아님).
+        // 그 밖에 전투 클립의 어깨(Shoulder Front-Back −2.2), 칼 쥔 손가락 가운데 마디(−1.2), 뛰어넘기 클립의 손가락 벌림(+2.4)·손목(+1.6),
+        // 뛰어넘기 상체 세우기 뒤 윗가슴(−1.98)도 범위를 넘었다.
+        // → 시작할 때 아바타로 각 근육의 0점 자세·±1 자세를 실제로 만들어(HumanPoseHandler.SetHumanPose) 근육 축과 한계각을 재 두고,
+        //   매 프레임 뼈의 그 축 회전각이 한계를 넘으면 넘는 만큼만 되돌린다. 넘친 만큼은 이웃 마디가 받아(가운데 마디 → 첫 마디,
+        //   윗가슴 → 가슴 → 척추, 머리 → 목) 손끝·머리 방향은 거의 그대로, 어깨(쇄골)는 위팔이 받아 팔 방향을 유지한다.
+        //   비틀림 근육(Arm/Forearm/Upper Leg/Lower Leg Twist)은 두 뼈에 나눠 실리는 계산이라 한 뼈로 잴 수 없어 넣지 않았고(6차: FixMeasuredLimits가 실측값으로 다룸),
+        //   다리(허벅지·무릎)는 발 고정 IK가 바닥 접촉을 맡으므로 무릎 펴짐 상한(LegIK)으로만 다룬다.
+        [Header("근육 가동 범위 보정(2026-12-08 4차, 플레이어)")]
+        public bool clampMuscles = true;
+        [Tooltip("엄지 첫 마디를 둘 한계 비율(1 = 아바타 한계). 바인드 자세 엄지가 한계의 2.1배라 자연스러운 안쪽까지 들인다")]
+        public float thumbLimit = 0.85f;
+        [Tooltip("그 밖 근육의 한계 비율(측정 도구 판정 1.02보다 안쪽)")]
+        public float muscleLimit = 0.97f;
+
+        class MuscleLimit
+        {
+            public string name;             // 근육 이름(실측 보정이 손목 축을 찾을 때)
+            public Transform bone, spillTo; // spillTo: 넘친 만큼을 받을 뼈(부모 = 같은 축으로 더 굽힘, 자식 = 월드 방향 유지)
+            public bool spillToChild;
+            public Quaternion zero;         // 모든 근육 0일 때 로컬 회전
+            public Vector3 axis;            // 0점 자세 기준 근육 축(+1 쪽이 +각)
+            public float aPos, aNeg;        // +1·−1에서의 각(도, aNeg < 0)
+            public float lim;
+        }
+        MuscleLimit[] bodyLimits = new MuscleLimit[0], footLimits = new MuscleLimit[0], thighLimits = new MuscleLimit[0];
+
+        // (근육 이름, 넘친 몫 받는 곳 0 = 없음 1 = 부모 2 = 자식). 자식 쪽 근육을 먼저 둬서 부모가 받은 몫까지 다시 검사한다.
+        static readonly (string name, int spill)[] BodyMuscleList = BuildBodyMuscleList();
+        static readonly string[] FootMuscleList = { "Left Foot Up-Down", "Left Foot Twist In-Out", "Right Foot Up-Down", "Right Foot Twist In-Out" };
+        static readonly string[] ThighMuscleList = { "Left Upper Leg Front-Back", "Right Upper Leg Front-Back" };
+
+        // ---------------- 허벅지 앞뒤 범위: 골반이 나눠 받기(2026-12-08 5차) ----------------
+        // 남은 범위 넘음 1위: 걷기·달리기에서 뒤로 뻗은 디딘 다리의 Upper Leg Front-Back +1.3(조작 48·47프레임, 경사로 19·10). 클립 자체가 넘고
+        // (4차 전에도 +1.37~+1.45), 그 순간 발은 디뎌 붙잡혀 있어 허벅지만 되돌리면 발이 끌린다(미끄러짐 되살아남).
+        // → 넘친 각을 골반이 같은 축으로 받는다: 골반을 돌리고 두 허벅지·척추의 월드 방향은 되돌려 놓으니, 다리·상체 모양과 발 자리는 그대로이고
+        //   엉덩관절 각만 범위 안으로 든다(달리는 사람의 골반 앞 기울기). 골반 몫은 thighPelvisMax°까지 — 넘으면 남긴다(골반이 크게 흔들려 보이지 않게).
+        //   엉덩관절 자리가 골반 원점 둘레로 조금 움직인 것은 뒤의 RepinFeet가 디딘 발을 다시 붙잡는다.
+        [Tooltip("허벅지 앞뒤 범위 넘음을 골반이 받아 줄 수 있는 최대 각(도)")]
+        public float thighPelvisMax = 24f; // 11차: 10°에 걸려 조작 달리기 뒷다리 +1.14가 남아 18°, 14차: 경사로 −1.08·+1.16이 남아 24°
+        [Tooltip("허벅지 앞뒤 골반 나눔 목표 비율(한계 × 이 값, 12차)")]
+        public float thighSpillLim = 0.93f;
+
+        void SpillThighToPelvis()
+        {
+            if (!clampMuscles || thighLimits.Length == 0 || hips == null || lUpperLeg == null || rUpperLeg == null) return;
+            float worst = 0f; Vector3 wAxis = Vector3.zero;
+            for (int i = 0; i < thighLimits.Length; i++)
+            {
+                var m = thighLimits[i];
+                float th = TwistDeg(Quaternion.Inverse(m.zero) * m.bone.localRotation, m.axis);
+                // 12차: 한 뼈 측정은 실측(GetHumanPose)보다 덜 넘게 읽혀(공중 암살 실측 −1.05 남음) 목표를 thighSpillLim배 안쪽으로
+                float e = th - Mathf.Clamp(th, m.lim * thighSpillLim * m.aNeg, m.lim * thighSpillLim * m.aPos);
+                if (Mathf.Abs(e) > Mathf.Abs(worst)) { worst = e; wAxis = m.bone.rotation * m.axis; }
+            }
+            if (Mathf.Abs(worst) < 0.05f) return;
+            float a = Mathf.Clamp(worst, -thighPelvisMax, thighPelvisMax);
+            Quaternion sR = spine != null ? spine.rotation : Quaternion.identity, lR = lUpperLeg.rotation, rR = rUpperLeg.rotation;
+            hips.rotation = Quaternion.AngleAxis(a, wAxis) * hips.rotation; // 부모가 같은 축으로 더 돌면 자식 관절각이 그만큼 준다(ClampMuscles 부모 몫과 같은 방식)
+            if (spine != null) spine.rotation = sR;
+            lUpperLeg.rotation = lR; rUpperLeg.rotation = rR;
+        }
+
+        static (string, int)[] BuildBodyMuscleList()
+        {
+            var l = new System.Collections.Generic.List<(string, int)>();
+            foreach (var s in new[] { "Left", "Right" })
+            {
+                l.Add(($"{s} Thumb 3 Stretched", 1)); l.Add(($"{s} Thumb 2 Stretched", 1));
+                l.Add(($"{s} Thumb 1 Stretched", 0)); l.Add(($"{s} Thumb Spread", 0));
+                foreach (var f in new[] { "Index", "Middle", "Ring", "Little" })
+                {
+                    l.Add(($"{s} {f} 3 Stretched", 1)); l.Add(($"{s} {f} 2 Stretched", 1));
+                    l.Add(($"{s} {f} 1 Stretched", 0)); l.Add(($"{s} {f} Spread", 0));
+                }
+                l.Add(($"{s} Shoulder Down-Up", 2)); l.Add(($"{s} Shoulder Front-Back", 2));
+                l.Add(($"{s} Arm Down-Up", 0)); l.Add(($"{s} Arm Front-Back", 0));
+                l.Add(($"{s} Forearm Stretch", 0));
+                l.Add(($"{s} Hand Down-Up", 0)); l.Add(($"{s} Hand In-Out", 0));
+            }
+            l.Add(("Head Nod Down-Up", 1)); l.Add(("Head Tilt Left-Right", 1)); l.Add(("Head Turn Left-Right", 1));
+            l.Add(("Neck Nod Down-Up", 0)); l.Add(("Neck Tilt Left-Right", 0)); l.Add(("Neck Turn Left-Right", 0));
+            l.Add(("UpperChest Front-Back", 1)); l.Add(("UpperChest Left-Right", 1)); l.Add(("UpperChest Twist Left-Right", 1));
+            l.Add(("Chest Front-Back", 1)); l.Add(("Chest Left-Right", 1)); l.Add(("Chest Twist Left-Right", 1));
+            l.Add(("Spine Front-Back", 0)); l.Add(("Spine Left-Right", 0)); l.Add(("Spine Twist Left-Right", 0));
+            return l.ToArray();
+        }
+
+        /// <summary>쿼터니언 q의 axis 축 성분 회전각(도, −180~180, 비틀림 분해)</summary>
+        static float TwistDeg(Quaternion q, Vector3 axis)
+        {
+            float p = q.x * axis.x + q.y * axis.y + q.z * axis.z;
+            float a = 2f * Mathf.Atan2(p, q.w) * Mathf.Rad2Deg;
+            if (a > 180f) a -= 360f; else if (a < -180f) a += 360f;
+            return a;
+        }
+
+        /// <summary>
+        /// 아바타로 근육별 0점·±1 자세를 만들어 축과 한계각을 잰다(시작 때 한 번, 바인드 자세에서). 잰 뒤 모든 뼈를 원래대로 되돌린다.
+        /// Unity 근육 → 뼈 회전은 로컬 = 0점 × AngleAxis(근육 × 한계각, 축)이라 ±1 두 자세로 축·한계각이 정확히 나온다.
+        /// </summary>
+        void CalibrateMuscles()
+        {
+            if (!clampMuscles || animator.avatar == null || !animator.avatar.isHuman) return;
+            var root = animator.transform;
+            var all = root.GetComponentsInChildren<Transform>(true);
+            var sp = new Vector3[all.Length]; var sr = new Quaternion[all.Length]; var ss = new Vector3[all.Length];
+            for (int i = 0; i < all.Length; i++) { sp[i] = all[i].localPosition; sr[i] = all[i].localRotation; ss[i] = all[i].localScale; }
+            var body = new System.Collections.Generic.List<MuscleLimit>();
+            var feet = new System.Collections.Generic.List<MuscleLimit>();
+            var thighs = new System.Collections.Generic.List<MuscleLimit>();
+            HumanPoseHandler h = null;
+            try
+            {
+                h = new HumanPoseHandler(animator.avatar, root);
+                var hp = new HumanPose();
+                h.GetHumanPose(ref hp);
+                var zeroM = new float[hp.muscles.Length];
+                foreach (var e in BodyMuscleList) { var m = MeasureMuscle(h, ref hp, zeroM, e.name, e.spill); if (m != null) body.Add(m); }
+                foreach (var n in FootMuscleList) { var m = MeasureMuscle(h, ref hp, zeroM, n, 0); if (m != null) feet.Add(m); }
+                foreach (var n in ThighMuscleList) { var m = MeasureMuscle(h, ref hp, zeroM, n, 0); if (m != null) thighs.Add(m); }
+            }
+            catch (System.Exception ex) { Debug.LogWarning("[ShadowProtocol] 근육 범위 측정 실패: " + ex.Message); body.Clear(); feet.Clear(); thighs.Clear(); }
+            finally
+            {
+                if (h != null) h.Dispose();
+                for (int i = 0; i < all.Length; i++) { all[i].localPosition = sp[i]; all[i].localRotation = sr[i]; all[i].localScale = ss[i]; }
+            }
+            bodyLimits = body.ToArray();
+            footLimits = feet.ToArray();
+            thighLimits = thighs.ToArray();
+        }
+
+        MuscleLimit MeasureMuscle(HumanPoseHandler h, ref HumanPose hp, float[] zeroM, string name, int spill)
+        {
+            int mi = System.Array.IndexOf(HumanTrait.MuscleName, name);
+            if (mi < 0) return null;
+            int bi = HumanTrait.BoneFromMuscle(mi);
+            if (bi < 0) return null;
+            var bone = animator.GetBoneTransform((HumanBodyBones)bi);
+            if (bone == null) return null;
+            hp.muscles = (float[])zeroM.Clone();
+            h.SetHumanPose(ref hp);
+            Quaternion z = bone.localRotation;
+            hp.muscles[mi] = 1f; h.SetHumanPose(ref hp);
+            Quaternion pos = Quaternion.Inverse(z) * bone.localRotation;
+            hp.muscles[mi] = -1f; h.SetHumanPose(ref hp);
+            Quaternion neg = Quaternion.Inverse(z) * bone.localRotation;
+            pos.ToAngleAxis(out float aP, out Vector3 axis);
+            if (aP > 180f) { aP = 360f - aP; axis = -axis; }
+            if (aP < 0.5f || float.IsNaN(axis.x)) return null; // 이 뼈를 움직이지 않는 근육(아바타에 그 뼈 없음)
+            axis.Normalize();
+            float aN = TwistDeg(neg, axis);
+            if (aN > -0.5f) aN = -aP;
+            Transform to = null; bool child = false;
+            if (spill == 1) to = bone.parent;
+            else if (spill == 2) { to = bone == lShoulder ? lUpperArm : bone == rShoulder ? rUpperArm : null; child = true; }
+            bool thumb1 = name.EndsWith("Thumb 1 Stretched");
+            return new MuscleLimit { name = name, bone = bone, spillTo = to, spillToChild = child, zero = z, axis = axis, aPos = aP, aNeg = aN, lim = thumb1 ? thumbLimit : muscleLimit };
+        }
+
+        void ClampMuscles(MuscleLimit[] list)
+        {
+            if (!clampMuscles || list == null) return;
+            for (int i = 0; i < list.Length; i++)
+            {
+                var m = list[i];
+                float th = TwistDeg(Quaternion.Inverse(m.zero) * m.bone.localRotation, m.axis);
+                // 7차: 딱 자르기 대신 부드러운 한계(한계 − muscleSoftBand부터 tanh로 수렴) — 한계에 닿고 떨어지는 순간 각속도가 끊겨
+                // 뼈 튐이 되던 것(조작 RightFoot 회전 49건·RightLowerLeg 회전 40건, 발 범위 보정)을 줄인다. 한계는 넘지 않는다
+                float b = Mathf.Min(muscleSoftBand, m.lim * 0.5f);
+                float c = SoftLimit2(th, m.lim * m.aNeg, m.lim * m.aPos, -b * m.aNeg, b * m.aPos);
+                float e = th - c;
+                if (Mathf.Abs(e) < 0.01f) continue;
+                Vector3 w = m.bone.rotation * m.axis; // 로컬 오른쪽 곱 회전의 월드 축
+                if (m.spillTo != null && !m.spillToChild) m.spillTo.rotation = Quaternion.AngleAxis(e, w) * m.spillTo.rotation; // 부모가 같은 축으로 더 돈다
+                m.bone.rotation = Quaternion.AngleAxis(-e, w) * m.bone.rotation; // (부모가 돈 만큼 되돌려) 이 뼈의 월드 방향은 그대로·관절각만 줄어듦
+                if (m.spillTo != null && m.spillToChild) m.spillTo.rotation = Quaternion.AngleAxis(e, w) * m.spillTo.rotation; // 자식(위팔)의 월드 방향 유지
+            }
+        }
+
+        // ---------------- 자세 튐 완화(관성 블렌드, AAA 게임의 inertialization) ----------------
+        // 2026-12-08 4차: 암살 시작(F31) 한 프레임에 웅크림 보정(골반 6cm·보폭 IK)·발 고정이 한꺼번에 꺼져 다리 근육이 0.6~1.1 튀었고,
+        // 뛰어넘기·슬라이드 시작/끝(클립 전환 0.06초 + 보정 켜고 끔)도 같았다. 튀는 순간 직전 프레임 자세와의 차이를 기억해
+        // popBlendTime초에 걸쳐 0으로 줄인다(새 동작은 그대로 진행되고, 차이만 부드럽게 사라짐).
+        // 2026-12-08 5차: 4차의 "뼈 각속도가 한 프레임에 10° 넘게 바뀌면 튐" 감지가 칼 공격·막기(IK 0.1초 들어감) 같은 의도된 빠른 동작에도
+        // 매 프레임 다시 걸려, 매번 "직전에 보인 자세"로 차이를 다시 잡으니 자세가 얼어붙었다(칼 공격 Right Forearm Stretch 폭 −0.55~0.98 → −0.01~0.76,
+        // 막기 무릎 0.83→0.39가 0.83→0.71, 막기 팔 0.97→−0.34가 0.97→0.7). → 각속도 감지를 없애고 "사건"에서만 건다:
+        //   ① 보정 방식이 바뀜(클립 재생 overlaySuppressed, 파쿠르 보정, 암살 보정, 제압, 발 고정 허용 — 켜고 끌 때 웅크림 IK·팔 보정이 한 프레임에 빠짐)
+        //   ② 애니메이터 0번 레이어 상태가 크로스페이드 없이 바로 바뀜(Play 등 순간 전환). 크로스페이드가 있는 전환(공격·막기·피격)은 제외.
+        //   ③ 순간 이동(1m 넘게)은 블렌드하지 않고 기록을 비운다(옛 자리 자세를 끌고 오지 않게).
+        // 차이는 "직전 프레임 자세 + 직전 속도로 한 프레임 외삽한 자세 − 지금 자세"로 잡아 속도까지 이어지게 하고, 블렌드 중에는 다시 잡지 않는다
+        // (사건이 또 오면 그때의 보인 자세 기준으로 새로 잡음 — 매 프레임이 아니므로 얼지 않는다).
+        [Header("자세 튐 완화(2026-12-08 4차, 5차 사건 기반, 플레이어)")]
+        public bool popFilter = true;
+        [Tooltip("튐을 지우는 시간(초)")]
+        public float popBlendTime = 0.22f;
+        [Tooltip("외삽할 때 한 프레임 회전 상한(도)")]
+        public float popExtrapMaxDeg = 12f;
+        Transform[] popBones;
+        Quaternion[] popPrevFinal, popPrev2Final, popOffset;
+        Vector3 popPrevHipFinal, popPrev2HipFinal, popHipOffset, popMoverPos;
+        bool popHasPrev, popHasPrev2;
+        int popLastMode = -1, popLastCur, popLastNext;
+        float popT = -1f;
+        float popHipDropApplied; // 이번 프레임 FeetPass가 더한 골반 내림(m) — 기록할 때 빼서 다음 프레임에 두 번 더하지 않게
+
+        /// <summary>보정 방식 묶음(사건 감지용 비트): 클립 재생·파쿠르·암살·제압·발 고정 허용</summary>
+        int PoseMode(bool lockAllowed)
+        {
+            int m = 0;
+            if (overlaySuppressed) m |= 1;
+            if (vaultWeight > 0.01f || slideWeight > 0.01f) m |= 2;
+            if (assassinT >= 0f) m |= 4;
+            if (strikeT >= 0f) m |= 8;
+            if (lockAllowed) m |= 16;
+            return m;
+        }
+
+        void PopFilter(float dt, int mode)
+        {
+            if (popBones == null || hips == null || Time.deltaTime <= 1e-5f) return; // 일시정지 프레임은 건너뜀
+            // ③ 순간 이동: 블렌드하지 않고 기록을 비운다
+            if (popHasPrev && (mover.position - popMoverPos).sqrMagnitude > 1f) { popHasPrev = false; popHasPrev2 = false; popT = -1f; }
+            popMoverPos = mover.position;
+            // ① 보정 방식이 바뀜
+            bool trigger = popLastMode >= 0 && mode != popLastMode;
+            popLastMode = mode;
+            // ② 0번 레이어가 크로스페이드 없이 바로 다른 상태로(전환이 끝나 다음 상태가 현재가 되는 것은 정상이라 제외)
+            if (animator != null && animator.isActiveAndEnabled && animator.runtimeAnimatorController != null)
+            {
+                int cur = animator.GetCurrentAnimatorStateInfo(0).fullPathHash;
+                bool inTr = animator.IsInTransition(0);
+                int next = inTr ? animator.GetNextAnimatorStateInfo(0).fullPathHash : 0;
+                if (popLastCur != 0 && cur != popLastCur && cur != popLastNext && !inTr) trigger = true;
+                popLastCur = cur; popLastNext = next;
+            }
+
+            if (trigger && popHasPrev && popFilter)
+            {
+                // 차이 = (직전에 보인 자세를 직전 속도로 한 프레임 외삽) × 지금 자세⁻¹(부모 기준).
+                Vector3 hipRaw = hips.localPosition;
+                for (int i = 0; i < popBones.Length; i++)
+                {
+                    if (popBones[i] == null) continue;
+                    Quaternion pred = popPrevFinal[i];
+                    if (popHasPrev2)
+                    {
+                        Quaternion d = popPrevFinal[i] * Quaternion.Inverse(popPrev2Final[i]);
+                        d.ToAngleAxis(out float a, out Vector3 ax);
+                        if (a > 180f) a -= 360f;
+                        if (!float.IsNaN(ax.x) && !float.IsInfinity(ax.x))
+                            pred = Quaternion.AngleAxis(Mathf.Clamp(a, -popExtrapMaxDeg, popExtrapMaxDeg), ax) * popPrevFinal[i];
+                    }
+                    popOffset[i] = pred * Quaternion.Inverse(popBones[i].localRotation);
+                }
+                Vector3 hipPred = popPrevHipFinal + (popHasPrev2 ? Vector3.ClampMagnitude(popPrevHipFinal - popPrev2HipFinal, 0.05f) : Vector3.zero);
+                popHipOffset = hipPred - hipRaw;
+                popT = 0f;
+            }
+            if (popT >= 0f)
+            {
+                popT += dt;
+                float x = popT / Mathf.Max(0.02f, popBlendTime);
+                if (x >= 1f) popT = -1f;
+                else
+                {
+                    // 첫 프레임 k≈1(외삽 자세 = 속도 이어짐), 기울기 0에서 시작해 부드럽게 0으로
+                    float k = 1f - Mathf.SmoothStep(0f, 1f, x);
+                    for (int i = 0; i < popBones.Length; i++)
+                    {
+                        var b = popBones[i];
+                        if (b == null) continue;
+                        b.localRotation = Quaternion.Slerp(Quaternion.identity, popOffset[i], k) * b.localRotation;
+                    }
+                    hips.localPosition += popHipOffset * k;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 화면에 보인 최종 자세를 기록(FinishPlayerPose 끝). 4차는 발 고정 전 자세를 기록해, 발 고정·바닥 맞춤이 만든 다리 변화(암살 시작 때
+        /// 발 고정이 꺼짐 등)는 블렌드할 수 없었다. 골반 위치는 FeetPass가 더한 골반 내림을 빼고 기록한다(다음 프레임에 또 더해지므로).
+        /// </summary>
+        void PopRecordFinal()
+        {
+            if (popBones == null || hips == null || Time.deltaTime <= 1e-5f) return;
+            for (int i = 0; i < popBones.Length; i++)
+                if (popBones[i] != null) { popPrev2Final[i] = popPrevFinal[i]; popPrevFinal[i] = popBones[i].localRotation; }
+            popPrev2HipFinal = popPrevHipFinal;
+            Vector3 hp = hips.localPosition;
+            if (popHipDropApplied > 1e-5f && hips.parent != null) hp -= hips.parent.InverseTransformVector(Vector3.down * popHipDropApplied);
+            popPrevHipFinal = hp;
+            popHasPrev2 = popHasPrev;
+            popHasPrev = true;
+        }
+
+        // ---------------- 다리 IK(무릎 경첩, 비틀림 유지) ----------------
+        // 2026-12-08 4차: 예전 TwoBoneIK(극 벡터 방식)는 ① 목표가 닿지 않으면 무릎을 끝까지 펴(Lower Leg Stretch +1.09, 클립보다 더 폄)
+        // 굽는 면이 정해지지 않아 허벅지↔정강이 비틀림이 한 프레임에 ±2.7 뒤집혔고(칼 런지 F210), ② 극 방향이 클립 무릎 면과 조금만 달라도
+        // IK를 켜고 끌 때(발 고정 붙임·뗌) 허벅지가 다리 축으로 돌아 걸음마다 Upper Leg Twist가 0.4~1.0 튀었다.
+        // → 무릎은 지금 굽은 면(거의 곧으면 허벅지 기준 경첩 축)으로만 굽히거나 펴서 거리를 맞추고, 허벅지는 최소 회전으로 발을 목표로 돌린다
+        //   (목표가 지금 발 자리면 아무것도 안 바뀜 = 켜고 꺼도 안 튐). 지금보다 더 펴는 것은 다리 길이의 legMaxExtend까지만.
+        [Tooltip("다리 IK가 무릎을 펼 수 있는 최대 비율(골반→발목 거리 / 다리 길이). 지금 자세가 더 펴져 있으면 그만큼까지")]
+        public float legMaxExtend = 0.993f;
+
+        [Tooltip("디딘 발(고정 중)을 붙잡을 때 다리 IK가 펼 수 있는 최대 비율(2026-12-08 5차: 디딘 발 고정이 무릎 펴짐 상한보다 우선)")]
+        public float legPinExtend = 0.9995f;
+
+        /// <summary>다리 IK. maxExtend &lt; 0이면 legMaxExtend. 돌려주는 값 = 닿지 못한 거리(m, 0 = 닿음)</summary>
+        float LegIK(Transform up, Transform low, Transform foot, Vector3 target, float weight, float maxExtend = -1f)
+        {
+            if (up == null || low == null || foot == null || weight <= 0.001f) return 0f;
+            target = Vector3.Lerp(foot.position, target, weight);
+            float ext = maxExtend > 0f ? maxExtend : legMaxExtend;
+            float shortfall = 0f;
+            // 2026-12-08 5차: 거의 곧은 다리(굽힘 4° 안)는 경첩 축과 굽은 면 법선을 섞은 축으로 돌리는데, 그 축이 허벅지·정강이 면에 수직이 아니면
+            // 무릎 각이 계산만큼 바뀌지 않아 발이 목표에 몇 mm~1cm 못 미쳤다(디딘 발이 끌림) → 두 번 풀어 남은 오차를 없앤다.
+            for (int iter = 0; iter < 2; iter++)
+            {
+                Vector3 pa = up.position, pb = low.position, pc = foot.position;
+                float lab = (pb - pa).magnitude, lbc = (pc - pb).magnitude;
+                if (lab < 1e-4f || lbc < 1e-4f) return 0f;
+                float len = lab + lbc, dNow = (pc - pa).magnitude;
+                Vector3 at = target - pa;
+                float d = at.magnitude;
+                if (d < 1e-4f) return 0f;
+                float cap = Mathf.Min(len - 1e-3f, Mathf.Max(dNow, len * ext));
+                float dc = Mathf.Clamp(d, Mathf.Abs(lab - lbc) + 1e-3f, cap);
+                shortfall = Mathf.Max(0f, d - dc);
+                // 1) 무릎 굽힘: 굽은 면의 법선(굽힘 방향이 경첩과 같은 쪽일 때) 또는 경첩 축
+                Vector3 hinge = up.rotation * (up == lUpperLeg ? lKneeAxisLocal : rKneeAxisLocal);
+                Vector3 thigh = pb - pa, shin = pc - pb;
+                Vector3 c = Vector3.Cross(thigh, shin);
+                float bend = Vector3.Angle(thigh, shin);
+                // 4° 넘게 굽어 있으면 그 굽은 면 그대로(방향이 어떻든 뒤집지 않음), 거의 곧으면 경첩 축. 그 사이는 같은 쪽일 때만 섞는다
+                float useC = c.sqrMagnitude > 1e-10f ? Mathf.InverseLerp(1f, 4f, bend) : 0f;
+                if (useC < 1f && Vector3.Dot(c, hinge) < 0f) useC = 0f;
+                Vector3 axis = (hinge.normalized * (1f - useC) + (useC > 0f ? c.normalized * useC : Vector3.zero)).normalized;
+                float flexNow = Vector3.SignedAngle(thigh, shin, axis);
+                float cosK = Mathf.Clamp((lab * lab + lbc * lbc - dc * dc) / (2f * lab * lbc), -1f, 1f);
+                float flexWant = 180f - Mathf.Acos(cosK) * Mathf.Rad2Deg; // 0 = 곧음
+                if (Mathf.Abs(flexWant - flexNow) > 0.01f) low.rotation = Quaternion.AngleAxis(flexWant - flexNow, axis) * low.rotation;
+                // 2) 허벅지 최소 회전으로 발을 목표 방향에
+                Vector3 cur = foot.position - pa;
+                Vector3 want = at / d * dc;
+                if (cur.sqrMagnitude > 1e-8f) up.rotation = Quaternion.FromToRotation(cur, want) * up.rotation;
+                if ((foot.position - (pa + want)).sqrMagnitude < 1e-8f) break; // 0.1mm 안이면 끝
+            }
+            return shortfall;
         }
 
         /// <summary>발목·발끝 본 중 가장 낮은 높이(발끝이 바닥을 뚫지 않게)</summary>
@@ -984,6 +2462,21 @@ namespace ShadowProtocol
             pb = b.position; pc = c.position;
             Vector3 wantC = pa + dir * lat;
             b.rotation = Quaternion.FromToRotation(pc - pb, wantC - pb) * b.rotation;
+        }
+
+        /// <summary>
+        /// 팔 IK 섞기(2026-12-08 6차): 가중치를 목표 위치에 섞는 TwoBoneIK는 가중치가 0을 갓 넘는 순간에도 팔꿈치를 극 벡터 면으로 옮겨
+        /// (손은 거의 그대로인데 위팔이 어깨→손 축으로 크게 돎) 막기·암살 팔이 들어가고 빠질 때 튀었다(전투 RightUpperArm 회전 37프레임·최대 54°/프레임,
+        /// RightHand 위치 40프레임, 공중 암살 시작 F32~35 왼팔 근육 1.48). → 가중 1로 푼 회전과 원래 회전을 뼈마다 Slerp한다(가중 0에서 원래 자세 그대로).
+        /// </summary>
+        static void TwoBoneIKBlend(Transform a, Transform b, Transform c, Vector3 target, Vector3 pole, float weight)
+        {
+            if (a == null || b == null || c == null || weight <= 0.001f) return;
+            Quaternion la = a.localRotation, lb = b.localRotation;
+            TwoBoneIK(a, b, c, target, pole, 1f);
+            if (weight >= 0.999f) return;
+            a.localRotation = Quaternion.Slerp(la, a.localRotation, weight);
+            b.localRotation = Quaternion.Slerp(lb, b.localRotation, weight);
         }
 
         static void Rotate(Transform bone, Vector3 axis, float angle)

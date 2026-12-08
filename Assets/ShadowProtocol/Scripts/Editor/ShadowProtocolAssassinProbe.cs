@@ -25,14 +25,17 @@ namespace ShadowProtocol.EditorTools
         static PlayerTools tools;
         static GuardAI guard;
 
-        public static void Ground(string guard = "Guard_Yard") => Begin(false, guard, Vector3.zero, Vector3.zero);
+        public static void Ground(string guard = "Guard_Yard") { drag = false; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        /// <summary>지상 암살 뒤 기절체 끌기(2026-12-08): 쓰러지면 잡고 뒷걸음 90프레임·돌며 70° 끌고 내려놓음. 두 손 가운데 ↔ 경비 목 거리를 기록</summary>
+        public static void GroundDrag(string guard) { drag = true; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        static bool drag; static int dragFrame; static Vector3 dragDir;
         public static void Air(string guard, Vector3 playerAt, Vector3 guardAt) => Begin(true, guard, playerAt, guardAt);
         public static void Resume() { holding = false; PauseAtFrame = -1; }
 
         static void Begin(bool isAir, string g, Vector3 p, Vector3 gp)
         {
             air = isAir; guardName = g; playerPos = p; guardPos = gp;
-            Frame = 0; started = false; holding = false; endFrame = -1;
+            Frame = 0; started = false; holding = false; endFrame = -1; dragFrame = -1;
             log = new StringBuilder();
             Running = true;
             EditorApplication.update -= Tick;
@@ -92,6 +95,7 @@ namespace ShadowProtocol.EditorTools
                     player.transform.rotation = Quaternion.LookRotation(guard.transform.forward);
                 }
                 cc.enabled = true;
+                if (!air) cc.Move(Vector3.down * 0.3f); // 경비 루트 높이(길찾기 높이, 바닥보다 4cm 위)로 옮기면 떠 있다가 암살이 끝날 때 뚝 떨어져 다리가 튀었다(끌기 9차 F184) → 바닥에 붙인다
                 player.ResetMotion();
                 Physics.SyncTransforms();
                 // 경비가 한 프레임 움직인 뒤 판정
@@ -109,7 +113,7 @@ namespace ShadowProtocol.EditorTools
                     cc2.enabled = false;
                     player.transform.position = guard.transform.position - guard.transform.forward * 1.3f;
                     player.transform.rotation = Quaternion.LookRotation(guard.transform.forward);
-                    cc2.enabled = true; Physics.SyncTransforms();
+                    cc2.enabled = true; cc2.Move(Vector3.down * 0.3f); Physics.SyncTransforms();
                 }
                 Vector3 dd = player.transform.position - guard.transform.position;
                 log.AppendLine($"경비 상태={guard.State} 봄={guard.CanSeePlayer} 각도={Vector3.Angle(guard.transform.forward, new Vector3(dd.x, 0, dd.z)):0} 높이차={dd.y:0.00}");
@@ -124,11 +128,43 @@ namespace ShadowProtocol.EditorTools
             string name = st.IsName("AssassinGround") ? "Ground" : st.IsName("AssassinAir") ? "Air" : st.IsName("Locomotion") ? "Loco" : "?";
             if (Frame % 3 == 0 || !tools.InTakedown)
                 log.AppendLine($"F{Frame} t={Time.time:0.00} {name} n={st.normalizedTime:0.00} pos={player.transform.position.x:0.00},{player.transform.position.y:0.00},{player.transform.position.z:0.00} 경비쓰러짐={guard.ShowDown} 거리={Vector3.Distance(player.transform.position, guard.transform.position):0.00} inTD={tools.InTakedown}");
+            if (!tools.InTakedown && drag) { DragStep(); return; }
             if (!tools.InTakedown)
             {
                 if (endFrame < 0) endFrame = Frame + 20;
                 if (Frame >= endFrame) Stop();
             }
         }
+
+        static void DragStep()
+        {
+            player.VirtualCrouch = false;
+            if (dragFrame < 0)
+            {
+                if (!guard.ShowDown && Frame < 400) return;
+                bool ok = tools.ToggleDrag();
+                Vector3 a = player.transform.position - guard.transform.position; a.y = 0f;
+                dragDir = a.sqrMagnitude > 1e-4f ? a.normalized : -player.transform.forward;
+                log.AppendLine($"F{Frame} 끌기 시작 ok={ok} 거리={Vector3.Distance(player.transform.position, guard.transform.position):0.00}");
+                dragFrame = 0;
+                return;
+            }
+            dragFrame++;
+            player.VirtualMoveIsWorld = true;
+            Vector3 d = dragFrame < 110 ? dragDir : Quaternion.AngleAxis(Mathf.Min(1f, (dragFrame - 110) / 40f) * 70f, Vector3.up) * dragDir;
+            player.VirtualMove = dragFrame > 20 && dragFrame < 190 ? new Vector2(d.x, d.z) : Vector2.zero;
+            if (dragFrame % 6 == 0)
+            {
+                var pa = player.GetComponentInChildren<Animator>(); var ga = guard.GetComponentInChildren<Animator>();
+                Transform lh = pa.GetBoneTransform(HumanBodyBones.LeftHand), rh = pa.GetBoneTransform(HumanBodyBones.RightHand), nk = ga.GetBoneTransform(HumanBodyBones.Neck), hp = ga.GetBoneTransform(HumanBodyBones.Hips);
+                Vector3 mid = (lh.position + rh.position) * 0.5f;
+                Vector3 pv = player.PlanarVelocity;
+                log.AppendLine($"F{Frame} 끌기{dragFrame} 손가운데↔경비목 {Vector3.Distance(mid, nk.position) * 100:0}cm 손높이 {mid.y - player.transform.position.y:0.00} 목높이 {nk.position.y - player.transform.position.y:0.00} 골반높이 {hp.position.y - player.transform.position.y:0.00} 플레이어↔골반 {Vector3.Distance(Flat(player.transform.position), Flat(hp.position)):0.00} 속도 {pv.magnitude:0.00} 뒷걸음 {(Vector3.Dot(pv, player.transform.forward) < 0f)} 정면↔진행 {(pv.sqrMagnitude > 1e-4f ? Vector3.Angle(Flat(player.transform.forward), pv) : 0f):0}° 정면↔골반 {Vector3.Angle(Flat(player.transform.forward), Flat(hp.position - player.transform.position)):0}°");
+            }
+            if (dragFrame == 210) { tools.ToggleDrag(); log.AppendLine($"F{Frame} 내려놓음"); }
+            if (dragFrame >= 240) Stop();
+        }
+
+        static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
     }
 }

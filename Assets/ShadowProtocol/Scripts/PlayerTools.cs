@@ -30,7 +30,12 @@ namespace ShadowProtocol
         [Header("제압·끌기")]
         public float takedownNoise = 2.5f;
         public float dragSpeedMultiplier = 0.55f;
-        public float dragDistance = 1.15f;
+        public float dragDistance = 1.15f; // (옛 방식: 루트 사이 거리, 2026-12-08부터 안 씀)
+        [Tooltip("끌기: 잡는 점(두 손 가운데)이 플레이어 앞으로 떨어진 거리 / 바닥에서 높이(m)")]
+        public float dragReach = 0.42f, dragHoldHeight = 0.6f, dragTurnSpeed = 260f;
+        CharacterProceduralPose dragPose, myPose;
+        float dragGripDrop; // 플레이어 손을 잡는 점보다 내린 양(m)
+        float dragAdj; // 목이 잡는 점에 오도록 몸을 끄는 방향으로 당긴 누적값(m). 옆 성분은 쌓지 않는다(쌓으면 몸이 옆으로 밀려 끄는 방향이 돌아가는 되먹임, 끌기 5차)
 
         public int Throwables
         {
@@ -130,7 +135,7 @@ namespace ShadowProtocol
             }
             else
             {
-                if (pendingRelease < 0f) player.FaceDirection = null;
+                if (pendingRelease < 0f && Dragging == null) player.FaceDirection = null; // 끄는 중엔 UpdateDrag가 몸 쪽을 보게 둔다
                 ShowArc(false);
             }
 
@@ -426,7 +431,10 @@ namespace ShadowProtocol
             if (g == null) return false;
             Vector3 f = g.transform.position - transform.position;
             f.y = 0f;
-            if (f.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(f.normalized, Vector3.up);
+            // 2026-12-08 4차: 클립 암살(AssassinRoutine)은 몸을 0.25초에 걸쳐 돌린다 — 여기서 한 프레임에 돌리면 몸 전체가 뚝 돌아
+            // 손·발이 한 프레임에 수십 cm 움직였다. 클립이 없는 예비 제압(TakedownRoutine)만 바로 돌린다.
+            bool smoothTurn = air || HasAssassinClip();
+            if (!smoothTurn && f.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(f.normalized, Vector3.up);
             // 판정(기절)은 바로, 쓰러지는 모습은 찌르는 순간에 맞춘다
             if (air)
             {
@@ -609,6 +617,16 @@ namespace ShadowProtocol
             bool ccWas = cc != null && cc.enabled;
             if (cc != null) cc.enabled = false; // 난간·상자를 넘어 내려간다
             Vector3 start = transform.position;
+            Quaternion startRot = transform.rotation;
+            // 지상: 목적지 높이를 바닥에 맞춘다. dest는 경비 루트(길찾기 높이, 바닥보다 4cm 위) 기준이라 플레이어가 떠 있다가
+            // 끝나는 순간 한 프레임에 떨어져 다리가 튀었다(끌기 10차 F183→F184 0.08→0.04) → 출발점과 목적지 바닥 높이 차이만큼만 옮긴다
+            if (hop <= 0f)
+            {
+                float fd = FloorY(dest, g), fs = FloorY(start, g);
+                dest.y = start.y + (float.IsNaN(fd) || float.IsNaN(fs) ? 0f : fd - fs);
+            }
+            // 몸 돌리기: 찌르기 전 turnTime초에 걸쳐(처음·끝 부드럽게) 경비 쪽으로. 한 프레임에 돌리면 몸 전체가 튀었다(2026-12-08 4차)
+            float turnTime = Mathf.Min(0.25f, impact * 0.6f);
             float t = 0f;
             while (t < impact && g != null)
             {
@@ -617,7 +635,11 @@ namespace ShadowProtocol
                 float k = Mathf.Clamp01(t / impact);
                 transform.position = hop > 0f ? AirArc(start, dest, k) : Vector3.Lerp(start, dest, Mathf.SmoothStep(0f, 1f, k));
                 Vector3 look = face ?? g.transform.position - transform.position; look.y = 0f;
-                if (look.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+                if (look.sqrMagnitude > 0.001f)
+                {
+                    float turnK = turnTime > 0.001f ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / turnTime)) : 1f;
+                    transform.rotation = Quaternion.Slerp(startRot, Quaternion.LookRotation(look.normalized, Vector3.up), turnK);
+                }
                 yield return null;
             }
             transform.position = dest;
@@ -649,6 +671,19 @@ namespace ShadowProtocol
             InTakedown = false;
         }
 
+        /// <summary>그 자리 바닥 높이(트리거·플레이어·경비 제외, 못 찾으면 NaN)</summary>
+        float FloorY(Vector3 at, GuardAI g)
+        {
+            var hits = Physics.RaycastAll(at + Vector3.up * 0.6f, Vector3.down, 1.6f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.NegativeInfinity;
+            foreach (var h in hits)
+            {
+                if (h.collider.transform.IsChildOf(transform) || (g != null && h.collider.transform.IsChildOf(g.transform))) continue;
+                if (h.point.y > best) best = h.point.y;
+            }
+            return best > float.NegativeInfinity ? best : float.NaN;
+        }
+
         static void SetGuardAnimSpeed(GuardAI g, float s)
         {
             var a = g != null ? g.GetComponentInChildren<Animator>() : null;
@@ -664,6 +699,11 @@ namespace ShadowProtocol
             if (Dragging != null)
             {
                 Dragging.BeingDragged = false;
+                if (dragPose != null) dragPose.dragHeld = false;
+                if (myPose != null) myPose.dragging = false;
+                player.FaceDirection = null;
+                player.FaceTurnSpeedOverride = 0f;
+                dragPose = null;
                 Debug.Log($"[ShadowProtocol] 기절체 내려놓음: {Dragging.name} ({Dragging.transform.position.x:0.0}, {Dragging.transform.position.z:0.0})");
                 Dragging = null;
                 player.SpeedMultiplier = 1f;
@@ -674,6 +714,9 @@ namespace ShadowProtocol
             if (DragCandidate == null) return false;
             Dragging = DragCandidate;
             Dragging.BeingDragged = true;
+            dragPose = Dragging.GetComponentInChildren<CharacterProceduralPose>();
+            dragAdj = 0f; dragGripDrop = 0f;
+            if (myPose == null) myPose = GetComponentInChildren<CharacterProceduralPose>();
             player.SpeedMultiplier = dragSpeedMultiplier;
             player.BlockRun = true;
             return true;
@@ -683,17 +726,41 @@ namespace ShadowProtocol
         {
             if (Dragging == null) return;
             if (!Dragging.IsKnockedOut) { ToggleDrag(); return; }
-            Vector3 target = transform.position - transform.forward * dragDistance;
-            Vector3 cur = Dragging.transform.position;
-            Vector3 next = Vector3.Lerp(cur, target, 1f - Mathf.Exp(-6f * Time.deltaTime));
-            // 바닥 높이에 맞춘다
-            if (Physics.Raycast(next + Vector3.up * 1f, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore) && !hit.collider.transform.IsChildOf(transform))
-                next.y = hit.point.y;
-            Dragging.transform.position = next;
-            Vector3 away = next - transform.position;
-            away.y = 0f;
-            if (away.sqrMagnitude > 0.01f)
-                Dragging.transform.rotation = Quaternion.Slerp(Dragging.transform.rotation, Quaternion.LookRotation(-away.normalized, Vector3.up), 1f - Mathf.Exp(-4f * Time.deltaTime));
+            // 2026-12-08: 몸을 보고 뒷걸음으로 끌며, 두 손이 경비 옷깃(목 뿌리)을 쥔다. 경비는 골반을 바닥에 둔 채 상체를 들어 목 뿌리가 잡는 점에 온다
+            // (CharacterProceduralPose.GuardDragLift·ApplyDragPose). 여기서는 잡는 점과 경비 루트 자리·방향을 정한다.
+            Transform gt = Dragging.transform;
+            bool info = dragPose != null && dragPose.dragInfo;
+            Vector3 hipsLocal = info ? dragPose.dragHipsLocal : Vector3.zero;
+            Vector3 hipsW = gt.TransformPoint(hipsLocal);
+            Vector3 to = hipsW - transform.position; to.y = 0f;
+            Vector3 dir = to.sqrMagnitude > 0.01f ? to.normalized : -transform.forward; // 몸은 끈에 매달린 듯 플레이어 뒤를 따라 돈다
+            player.FaceDirection = dir;
+            player.FaceTurnSpeedOverride = dragTurnSpeed;
+            float floorY = transform.position.y;
+            Vector3 hold = transform.position + dir * dragReach; hold.y = floorY + dragHoldHeight;
+            float L = info ? dragPose.dragTorsoLen : 0.5f;
+            float hipsH = Mathf.Max(0.05f, hipsLocal.y);
+            float dy = hold.y - (floorY + hipsH);
+            float horiz = Mathf.Sqrt(Mathf.Max(L * L - dy * dy, 0.04f));
+            Vector3 hipsT = hold + dir * horiz; // 골반은 잡는 점에서 상체 길이만큼 더 멀리(상체가 비스듬히 들림)
+            Quaternion rotT = Quaternion.LookRotation(-dir, Vector3.up); // 골반→목이 플레이어 쪽을 향하게
+            if (info && dragPose.dragTorsoDirLocal.sqrMagnitude > 1e-4f)
+                rotT *= Quaternion.Inverse(Quaternion.LookRotation(dragPose.dragTorsoDirLocal.normalized, Vector3.up));
+            if (dragPose != null) dragAdj = Mathf.Clamp(dragAdj + Vector3.Dot(dragPose.dragNeckErr, dir) * (8f * Time.deltaTime), -0.4f, 0.4f);
+            Vector3 rootT = hipsT - rotT * hipsLocal + dir * dragAdj;
+            rootT.y = floorY;
+            if (Physics.Raycast(rootT + Vector3.up * 1f, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore)
+                && !hit.collider.transform.IsChildOf(transform) && !hit.collider.transform.IsChildOf(gt))
+                rootT.y = hit.point.y;
+            // 따라오는 빠르기: 10/s는 걷는 동안(0.94m/s) 몸이 약 9cm 뒤처져 목이 잡는 점보다 11cm 낮게 끌렸다(끌기 3차) → 25/s
+            float k = 1f - Mathf.Exp(-25f * Time.deltaTime);
+            gt.rotation = Quaternion.Slerp(gt.rotation, rotT, k);
+            gt.position = Vector3.Lerp(gt.position, rootT, k);
+            if (dragPose != null) { dragPose.dragHeld = true; dragPose.dragHold = hold; }
+            // 손은 경비 목 높이까지 따라 내려간다(경비 상체가 잡는 점까지 다 들리지 않은 만큼, 지난 프레임 값을 부드럽게)
+            float drop = dragPose != null ? Mathf.Clamp(dragPose.dragNeckErr.y, 0f, 0.25f) : 0f;
+            dragGripDrop = Mathf.Lerp(dragGripDrop, drop, 1f - Mathf.Exp(-12f * Time.deltaTime));
+            if (myPose != null) { myPose.dragging = true; myPose.dragHold = hold - Vector3.up * dragGripDrop; }
         }
     }
 }

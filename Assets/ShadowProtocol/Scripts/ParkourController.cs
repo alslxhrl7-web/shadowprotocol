@@ -218,7 +218,10 @@ namespace ShadowProtocol
             float dApex = Mathf.Clamp(Vector3.Dot((top + far) * 0.5f - start, dir), 0.3f, dist - 0.3f);
             float cApex = Mathf.Max(0.2f, motion.VaultDistance(a, motion.vaultApex));
             float kPre = dApex / cApex, kPost = (dist - dApex) / Mathf.Max(0.2f, clipDist - cApex);
-            float rate = Mathf.Clamp(player.PlanarVelocity.magnitude / 3.0f, 0.9f, 1.25f); // 클립 도움닫기 약 3 m/s 기준
+            // 클립 도움닫기 약 3 m/s 기준. 2026-12-08 동작 검수: 0.9~1.25배면 1.08~1.5초로 AAA 뛰어넘기(0.6~0.8초)보다 한참 길어
+            // 하한·상한을 올렸다(0.96~1.23초). 몸 이동(vaultForward·골반 높이)과 애니메이터가 같은 rate로 가서 발이 어긋나지 않고,
+            // 상자 접촉 보정(contactLift)은 매 프레임 실제 뼈를 보므로 빨라져도 발·손이 상자를 뚫지 않는다.
+            float rate = Mathf.Clamp(player.PlanarVelocity.magnitude / 3.0f, ShadowProtocolParkourTiming.VaultRateMin, ShadowProtocolParkourTiming.VaultRateMax);
             float extraH = Mathf.Max(0f, (top.y - start.y) - ShadowProtocolParkourTiming.VaultClipObstacleHeight);
             float hip0 = motion.vaultHipHeight.Evaluate(a), hipTop = motion.vaultHipHeight.Evaluate(motion.vaultApex);
             float f0 = motion.vaultForward.Evaluate(a);
@@ -227,6 +230,12 @@ namespace ShadowProtocol
             anim.SetTrigger(HVault);
             var am = AudioManager.Instance;
             BeginContactLift(top, start.y);
+            if (pose != null)
+            {
+                // 상체 세우기·왼손 짚기 보정(CharacterProceduralPose.ApplyVaultFix)
+                pose.vaultHasBox = liftActive; pose.vaultBox = liftBox;
+                pose.vaultClipTime = a; pose.vaultClipWeight = 1f;
+            }
             float ct = a;
             bool firstFrame = true;
             Vector3 lastP = start; float lastSpeed = 0f;
@@ -235,6 +244,7 @@ namespace ShadowProtocol
                 // 첫 프레임은 제자리: 이 프레임에 PlayerController가 이미 한 걸음 옮겼으므로 클립 이동까지 더하면 한 프레임에 두 번 움직여 튄다(실측 0.07~0.21m)
                 if (!firstFrame) ct = Mathf.Min(b, ct + Time.deltaTime * rate);
                 firstFrame = false;
+                if (pose != null) pose.vaultClipTime = ct;
                 float raw = motion.vaultForward.Evaluate(ct) - f0;
                 float fwd = raw <= cApex ? raw * kPre : dApex + (raw - cApex) * kPost;
                 float bell = Mathf.Clamp01((motion.vaultHipHeight.Evaluate(ct) - hip0) / Mathf.Max(0.05f, hipTop - hip0));
@@ -271,6 +281,8 @@ namespace ShadowProtocol
             NoiseSystem.Emit(transform.position, vaultNoise, gameObject);
             if (am != null) am.PlayAt(am.canLand, transform.position, 0.6f, 1f, 12f, 0.6f);
             ActionDirector.Instance.Impact(0.3f);
+            // 보정은 0으로 바로 끄지 않고 CharacterProceduralPose가 0.15초에 걸쳐 뺀다(클립→이동 동작 전환 동안 허리가 다시 접히지 않게)
+            if (pose != null) { pose.vaultClipWeight = 0f; pose.vaultHasBox = false; }
             if (pose != null) pose.overlaySuppressed = false;
             player.MotionLocked = false;
             cooldown = 0.2f;
@@ -315,7 +327,23 @@ namespace ShadowProtocol
                 if (dt > 0f && step / dt > 1f && actual.magnitude < step / dt * 0.3f) { blocked = true; break; }
                 yield return null;
             }
-            if (blocked) anim.CrossFade("Locomotion", 0.2f, 0);
+            if (blocked)
+            {
+                anim.CrossFade("Locomotion", 0.2f, 0);
+                // 2026-12-08 7차: 막혀서 끝나면 상체 세우기(slideUpright)가 1인 채로 한 프레임에 0이 되어, 끝 0.25초에 팔 벌림 상한을 들이는
+                // 6차 보정(CharacterProceduralPose.AssistPose)이 한 번도 걸리지 않았다 — 6차 슬라이드 F317~318 팔 벌어짐 50.41°·41.34°가
+                // 5차와 소수 둘째 자리까지 같고 F312~319 팔 근육값도 같음(시험 슬라이드는 0.82초 만에 끝남, 클립 구간은 약 1.46초).
+                // → 막혀도 클립 재생 상태(Busy·overlaySuppressed)를 0.25초 더 두고 세우기를 1→0으로 빼며 팔 상한을 들인다(제자리, 중력만).
+                float su = pose != null ? pose.slideUpright : 0f, tOut = 0f;
+                while (pose != null && su > 0.001f && tOut < 0.25f)
+                {
+                    tOut += Time.deltaTime;
+                    pose.slideUpright = su * (1f - Mathf.Clamp01(tOut / 0.25f));
+                    vy = cc.isGrounded ? -2f : vy + player.gravity * Time.deltaTime;
+                    cc.Move(Vector3.up * vy * Time.deltaTime);
+                    yield return null;
+                }
+            }
             if (pose != null) pose.slideUpright = 0f;
             player.ForceCrouch = false;
             if (pose != null) pose.overlaySuppressed = false;

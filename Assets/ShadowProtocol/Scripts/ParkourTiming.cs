@@ -79,6 +79,10 @@ namespace ShadowProtocol
         public const float VaultEndSec = 1.65f;
         public const float VaultStart = VaultStartSec / VaultClipLength;
         public const float VaultEnd = VaultEndSec / VaultClipLength;
+        /// <summary>뛰어넘기 재생 배율 하한·상한(도움닫기 속도/3 m/s를 이 범위로). 2026-12-08: 0.9~1.25 → 1.1~1.4(1.35초 구간이 0.96~1.23초).
+        /// 구간(VaultStartSec/EndSec)은 그대로 둔다 — 바꾸면 애니메이터 전환(offset·exitTime)을 빌더로 다시 만들어야 하고,
+        /// 1.65초 전에 끊으면 착지 자세(1.5초) 도중에 이동 동작으로 넘어간다.</summary>
+        public const float VaultRateMin = 1.1f, VaultRateMax = 1.4f;
 
         public const float SlideClipLength = 1.533f;
         public const float SlideStartSec = 0.05f;

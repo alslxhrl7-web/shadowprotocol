@@ -46,6 +46,8 @@ namespace ShadowProtocol
         Animator anim;
         Vector3 last;
         float speed, crouch, crouchVel, layerW, throwTimer, talkTimer, lastV;
+        PlayerTools dragTools;
+        bool dragBack; // 끄는 중 마지막 이동이 뒷걸음이었음(멈춰도 걷기 클립 거꾸로 재생 유지)
         bool hasCrouch, hasThrow, hasSearch, hasDown;
 
         public Animator Animator => anim;
@@ -137,6 +139,16 @@ namespace ShadowProtocol
                 { animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale); }
                 else if (walkNatural > 0f && v > walkNatural * 0.35f)
                 { animSpeed = walkNatural; scale = Mathf.Clamp(v / walkNatural, 0.55f, maxMoveScale); }
+                // 기절체 끌기(2026-12-08): 몸 쪽을 보고 뒷걸음 — 걷기 클립을 거꾸로 재생(MoveScale 음수)해 발이 몸 이동과 같은 쪽으로 딛게
+                if (dragTools == null) dragTools = player.GetComponent<PlayerTools>();
+                // 멈출 때도 방향을 유지한다: 속도가 줄어 걷기 분기에서 빠지면 scale이 +1로 돌아가 걷기 동작이 섞여 있는 동안
+                // 재생 방향이 2프레임 만에 뒤집혀 다리가 튀었다(끌기 9차 멈춤 F276 허벅지 18°/프레임) → 끄는 동안 마지막으로 뒤로 걸었으면 음수 유지
+                if (dragTools != null && dragTools.Dragging != null)
+                {
+                    if (v > 0.1f) dragBack = Vector3.Dot(player.PlanarVelocity, player.transform.forward) < 0f;
+                    if (dragBack) scale = -scale;
+                }
+                else dragBack = false;
                 // 클립이 바뀌는 순간만 부드럽게(0.08초). 단 멈춤(대기) 쪽으로 내려갈 때는 0.03초:
                 // 몸은 제동 16 m/s²로 0.1초 만에 서는데 0.08초 감쇠면 선 뒤 2~3프레임 걷기 동작이 남았다(2026-12-04, 발은 발 고정 IK가 붙든다)
                 float curSpeed = anim.GetFloat(HSpeed);
@@ -144,6 +156,8 @@ namespace ShadowProtocol
                 // 웅크려 멈추면 대기 = 한쪽 무릎 꿇기(골반 19cm 내려감)라 빠르면 골반이 프레임당 8cm 떨어졌다 → 0.12초로 천천히 꿇는다
                 // (0.12는 멈춘 뒤 웅크려 걷기 동작이 3~4프레임 남아 0.07로 절충)
                 float dmp = toIdle ? (crouch > 0.5f ? 0.07f : 0.03f) : paramDamp;
+                // 끄는 중(뒷걸음 0.94 m/s)에는 멈춤도 평소 감쇠로: 0.03초면 걷기→대기가 1~2프레임에 바뀌어 놓인 발이 클립을 따라 초속 5m로 움직였다(끌기 11차 멈춤)
+                if (toIdle && dragTools != null && dragTools.Dragging != null) dmp = paramDamp;
                 anim.SetFloat(HSpeed, animSpeed, dmp, dt);
                 anim.SetFloat(HMoveScale, scale, dmp, dt);
             }

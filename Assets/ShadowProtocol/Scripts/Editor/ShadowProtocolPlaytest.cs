@@ -34,6 +34,7 @@ namespace ShadowProtocol.EditorTools
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("지상 암살", () => ShadowProtocolAssassinProbe.Ground("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+            Probe("기절체 끌기", () => ShadowProtocolAssassinProbe.GroundDrag("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("공중 암살", () => ShadowProtocolAssassinProbe.Air("Guard_Center", new Vector3(4f, 3.25f, -9.9f), new Vector3(4f, 0.08f, -6.8f)), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
         };
 
@@ -48,6 +49,13 @@ namespace ShadowProtocol.EditorTools
 
         static double phaseStart;
         static MotionAuditRecorder recorder;
+        // 적 NPC 동작 검수(2026-12-08): 전투·암살 시험의 상대 경비도 같은 기록기로 잰다
+        static readonly System.Collections.Generic.List<MotionAuditRecorder> guardRecorders = new System.Collections.Generic.List<MotionAuditRecorder>();
+        static string[] AuditGuards(string caseName) =>
+            caseName.StartsWith("전투") ? new[] { "Guard_Yard" } :
+            caseName.StartsWith("지상 암살") ? new[] { "Guard_West" } :
+            caseName.StartsWith("공중 암살") ? new[] { "Guard_Center" } :
+            caseName.StartsWith("기절체 끌기") ? new[] { "Guard_West" } : new string[0];
         static int settleFrames;
 
         static ShadowProtocolPlaytest()
@@ -109,7 +117,13 @@ namespace ShadowProtocol.EditorTools
                     if (++settleFrames < 30) return;
                     phaseStart = EditorApplication.timeSinceStartup;
                     SessionState.SetString(KPhase, "run");
-                    if (SessionState.GetBool(KAudit, false)) recorder = MotionAuditRecorder.Attach(c.name.Split('(')[0].Trim().Replace(' ', '_'), "Captures/motion_audit");
+                    if (SessionState.GetBool(KAudit, false))
+                    {
+                        string cn = c.name.Split('(')[0].Trim().Replace(' ', '_');
+                        recorder = MotionAuditRecorder.Attach(cn, "Captures/motion_audit");
+                        guardRecorders.Clear();
+                        foreach (var gn in AuditGuards(c.name)) { var gr = MotionAuditRecorder.AttachGuard(cn, "Captures/motion_audit", gn); if (gr != null) guardRecorders.Add(gr); }
+                    }
                     try { c.start(); }
                     catch (Exception e) { Append(c.name, "시작 실패: " + e); Next(idx); }
                     break;
@@ -120,6 +134,8 @@ namespace ShadowProtocol.EditorTools
                     string rep = "";
                     try { rep = c.report(); } catch (Exception e) { rep = "보고 읽기 실패: " + e.Message; }
                     if (recorder != null) { rep += "\n" + recorder.Flush(); recorder = null; }
+                    foreach (var gr in guardRecorders) if (gr != null) rep += "\n[적 " + gr.gameObject.name + "] " + gr.Flush();
+                    guardRecorders.Clear();
                     Append(c.name, (timedOut ? $"[실제 시간 {CaseTimeout:0}초 초과로 중단]\n" : "") + (!EditorApplication.isPlaying ? "[플레이 모드가 먼저 끝남]\n" : "") + rep);
                     Next(idx);
                     break;

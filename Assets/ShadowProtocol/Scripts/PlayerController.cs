@@ -55,6 +55,7 @@ namespace ShadowProtocol
 
         /// <summary>값이 있으면 이동 방향 대신 이 방향을 바라본다(조준·던지기)</summary>
         [System.NonSerialized] public Vector3? FaceDirection;
+        [System.NonSerialized] public float FaceTurnSpeedOverride; // >0이면 FaceDirection을 이 빠르기(°/s)로 본다(기절체 끌기: 잡는 순간 몸이 휙 돌며 다리가 튀지 않게)
 
 
         // 테스트/봇용 가상 입력. UseVirtualInput이 켜져 있으면 Input 대신 이 값으로 같은 이동 코드를 탄다.
@@ -195,7 +196,7 @@ namespace ShadowProtocol
             face.y = 0f;
             if ((IsMoving || FaceDirection.HasValue) && face.sqrMagnitude > 0.0001f)
             {
-                float rate = FaceDirection.HasValue ? turnSpeed
+                float rate = FaceDirection.HasValue ? (FaceTurnSpeedOverride > 0f ? FaceTurnSpeedOverride : turnSpeed)
                     : Mathf.Lerp(turnSpeedWalk, turnSpeedRun, Mathf.InverseLerp(walkSpeed, runSpeed, planarVel.magnitude));
                 Quaternion targetRot = Quaternion.LookRotation(face.normalized, Vector3.up);
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, rate * dt);
