@@ -861,6 +861,8 @@ namespace ShadowProtocol
             public bool hasCorr;
             // 2026-12-08 7차: 바닥 뚫음 올림(m, 속도 제한)·디딘 채 깊이 묻힌 시간(초)·붙는 순간 밀어 줄 남은 거리(m)·지난 프레임 다리가 못 닿은 거리(m)
             public float liftOut, buriedT, settleLeft, overReach;
+            // 2026-12-08: 고정이 꺼진 동안 걸러 낸 발 아래 바닥 높이(m)와 그 값이 있는지
+            public float groundS; public bool hasGroundS;
         }
         FootLock lLock, rLock;
         float reachDrop, reachDropVel; // 디딘 다리가 닿도록 골반을 내린 높이(m, 5차)
@@ -966,6 +968,7 @@ namespace ShadowProtocol
             bool grounded = playerCC != null && playerCC.isGrounded;
             float flatRef = transform.position.y - hipDrop - reachDrop; // 디딘 다리 닿기로 내린 만큼도 클립 발이 같이 내려갔다(5차)
             float vBody = player.PlanarVelocity.magnitude;
+            float gBody = lockAllowed ? 0f : GroundY(mover.position, fallback); // 고정이 꺼진 동안 옆 턱 판정 기준(몸 아래 바닥)
             foreach (var f in new[] { lLock, rLock })
             {
                 Vector3 clipPos = f.foot.position;
@@ -975,10 +978,23 @@ namespace ShadowProtocol
                 float soleAbs = SoleY(f) - ground;           // 실제 바닥 대비
                 float soleRel = SoleY(f) - flatRef;          // 클립 바닥 대비(판정용)
                 float offset = (lockAllowed && grounded && Mathf.Abs(ground - flatRef) < 0.4f) ? ground - flatRef : 0f;
+                // 2026-12-08 고정이 꺼진 동안(뛰어넘기·암살 클립)의 발 아래 바닥:
+                //  ① 옆 턱: 바닥 광선은 발 위 0.6m에서 내려 쏘므로, 착지 직전 상자 옆을 지나는 클립 발 아래에서 상자 윗면을 잡아 발을 50cm 넘게
+                //     끌어올렸다(모든 뛰어넘기 왼발 141~158cm/프레임²) → 발 아래 바닥이 몸 아래 바닥보다 25cm 넘게 높고 발이 그 면보다 25cm 넘게
+                //     아래면 옆 턱으로 보고 몸 아래 바닥을 쓴다.
+                //  ② 바닥이 갑자기 바뀜: 공중 암살로 캣워크에서 뛰어내리며 발이 난간 옆 구조물 위를 지나는 순간 바닥이 3.20 → 3.65로 바뀌어,
+                //     풀리는 발(pk)과 바닥 아래 발 올리기가 한 프레임에 24cm 뛰었다(무릎 26°/프레임, 슬로 모션 구간이라 기록 도구 수정 전엔 안 보였음)
+                //     → 바닥이 높아질 때는 발마다 groundFollowSpeed(m/s) 이하로만 따라간다(디딘·고정 중엔 그대로).
+                if (!lockAllowed && !f.locked)
+                {
+                    float gWant = (SoleY(f) - ground < -0.25f && ground > gBody + 0.25f) ? Mathf.Min(ground, gBody) : ground;
+                    // 높아질 때만 속도 제한(낮아질 때는 바로: 난간 너머로 떨어질 때 뒤처진 바닥이 발을 끌어올리지 않게)
+                    f.groundS = f.hasGroundS && gWant > f.groundS ? Mathf.MoveTowards(f.groundS, gWant, groundFollowSpeed * dt) : gWant;
+                    f.hasGroundS = true;
+                    soleAbs = SoleY(f) - f.groundS;
+                }
+                else { f.groundS = ground; f.hasGroundS = true; }
                 float sole = lockAllowed ? soleRel : soleAbs;
-                // 2026-12-08 파쿠르: 고정이 꺼진 동안(뛰어넘기·암살) 바닥 광선은 발 위 0.6m에서 내려 쏘므로, 착지 직전 상자 옆을 지나는 클립 발 아래에서
-                // 상자 윗면을 바닥으로 잡아 발을 50cm 넘게 끌어올렸다(모든 뛰어넘기 왼발 141~158cm/프레임²) → 25cm 넘게 아래면 옆 턱으로 보고 올리지 않는다
-                if (!lockAllowed && sole < -0.25f) sole = 0.005f;
 
                 // 막기 자세로 발을 옮겨 딛는 중(ApplyCombatPose)에는 고정하지 않는다 — 옮긴 자리에서 다시 디뎌 고정된다
                 bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping;
@@ -1147,6 +1163,21 @@ namespace ShadowProtocol
                     if (need > 0f) lift += need;
                 }
                 target.y += offset + lift;
+                // 고정이 꺼진 채 풀리는 발(2026-12-08): 공중 암살은 몸이 초속 12m로 솟구치는데 놓기는 시간(0.12초) 기준이라, 디뎠던 캣워크 쪽으로
+                // 끌리는 발 목표가 다리 길이 밖으로 나가 다리가 다 펴졌다가, 다시 닿는 거리에 들어오는 순간 무릎이 프레임마다 15°씩 접혔다
+                // (다 펴진 다리 근처 IK는 거리 조금에 무릎이 크게 바뀜). → 목표를 다리 길이의 releaseReach 안으로 당긴다(클립 다리가 더 펴져 있으면 그만큼).
+                if (!lockAllowed && f.w > 0.001f)
+                {
+                    Vector3 hp = f.up.position;
+                    float legLen = (f.low.position - hp).magnitude + (f.foot.position - f.low.position).magnitude;
+                    // 딱 자르면 목표가 상한에 붙어 있다 떨어지는 순간 무릎 속도가 0 → 12°/프레임으로 뛰었다 → 상한 releaseSoft(m) 앞부터 지수로 눌러 속도를 잇는다
+                    float dClip = (clipPos - hp).magnitude;
+                    float maxR = Mathf.Max(legLen * releaseReach, dClip + 0.005f);
+                    float s0 = Mathf.Max(maxR - releaseSoft, dClip);
+                    Vector3 ht = target - hp;
+                    float dTg = ht.magnitude, span = maxR - s0;
+                    if (dTg > s0 && span > 1e-4f) target = hp + ht / dTg * (s0 + span * (1f - Mathf.Exp(-(dTg - s0) / span)));
+                }
                 if ((target - clipPos).sqrMagnitude > 1e-8f || f.w > 0.001f)
                 {
                     // 무릎 방향은 클립이 굽힌 면 그대로(LegIK: 경첩 굽힘 + 허벅지 최소 회전). 2026-12-08 4차: 극 벡터 방식은 다리가 거의 다 펴지면
@@ -1265,6 +1296,10 @@ namespace ShadowProtocol
         public float lockReleaseMotion = 0.12f;
         [Tooltip("암살 클립 재생(clipTakedown)이 시작될 때 발 고정을 놓는 시간(초)")]
         public float lockReleaseClip = 0.5f;
+        [Tooltip("고정이 꺼진 채 풀리는 발의 목표를 다리 길이의 이 비율 안으로 당긴다(2026-12-08, 공중 암살 이륙)")]
+        public float releaseReach = 0.95f;
+        [Tooltip("그 상한 몇 m 앞부터 부드럽게 눌러 줄지")]
+        public float releaseSoft = 0.08f;
         [Tooltip("놓는 발의 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준 비율, 0.2 = 놓기 0.2초 중 첫 0.04초, 8차)")]
         public float releasePinFade = 0.2f;
         [Tooltip("기절체 끌기 중 놓을 때 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준, 끌기 12차: 0.2면 2프레임에 빠져 발이 튐)")]
@@ -1341,6 +1376,8 @@ namespace ShadowProtocol
 
         [Tooltip("바닥 뚫은 발을 올리는 최대 속도(m/s, 2026-12-08 7차)")]
         public float liftOutSpeed = 1.5f;
+        [Tooltip("고정이 꺼진 동안(뛰어넘기·암살 클립) 발 아래 바닥 높이를 따라가는 최대 속도(m/s) — 난간·상자 위를 지날 때 발이 한 프레임에 튀지 않게(2026-12-08)")]
+        public float groundFollowSpeed = 1.5f;
         [Tooltip("디딘 발이 떠 있을 때 내리는 최대 높이(m, 8차)")]
         public float plantDownMax = 0.08f;
 

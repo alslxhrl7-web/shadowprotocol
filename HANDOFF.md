@@ -319,3 +319,51 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
     - 봇 HallQuiet·OfficeTools WON(발각 0), 캣워크 18/18, 사람처럼 19/19, 뛰어넘기 6/6, 제자리 3/3, 난간 4/4, 경사로 10/10.
     - 뼈 튐: 뛰어넘기 105 → 101, 제자리 51, 난간 60(가동 범위 넘음 0), 사람처럼 220 → 210, HallQuiet 765 → 758, OfficeTools 539 → 559(범위 넘음 1프레임: 허벅지 앞뒤 +1.03, 경사로처럼 실행마다 흔들리는 종류), 경사로 190 → 192. 전투·암살·끌기는 같다.
   - 자료: `Captures/playtest_report_p1~p6.txt`, 사진 `Captures/motion_audit/제자리_뛰어넘기/`, `난간_넘어_내려가기/`.
+- **손대지 않았던 것 마저 고치기(2026-12-09, 사용자 지시 "이전 작업에 손 안 댄 것도 고쳐")**:
+  - **기록 도구 빈칸(F34)**: `MotionAuditRecorder`가 `Time.deltaTime < 0.005`인 프레임을 모두 건너뛰었다. 원래 뜻은 "시간이 멈춘 프레임(0) 건너뛰기"였다.
+    - 그래서 암살 슬로 모션(시간 배율 0.25 밑) 동안 약 50프레임(게임 시간 0.255초)이 빠졌고, 그 움직임이 한 프레임에 몰려 튐으로 잡혔다.
+    - 지금은 `deltaTime <= 1e-5`만 건너뛴다. 시각은 `Time.timeAsDouble`로 뺀다(짧은 프레임에서 float 정밀도 오차를 막으려고).
+    - 근육 2차 차분도 뼈 튐과 같이 프레임 길이로 환산한다(`((m−p1)/dA − (p1−p2)/dB) × RefDt`). 프레임이 0.02초로 고르면 예전 값과 똑같다.
+    - 문턱값(`LimitOver`·`PopD2`·`BoneRotPop`·`BonePosPop`)은 그대로다. 사용자 허락을 받고 바꿨다.
+    - 영향: 슬로 모션·짧은 프레임이 이제 기록된다. 지상 암살은 105 → 204프레임, 공중 암살은 133 → 232프레임, 경사로는 554 → 632프레임이다.
+  - **기록을 고치자 드러난 공중 암살 이륙 다리 튐**(전에는 빠진 프레임 안에 숨어 있었음):
+    - ① 무릎 26°/프레임: 캣워크에서 뛰어오르며 발이 난간 옆 구조물 위를 지나는 순간, 발 아래 바닥이 3.20 → 3.65m로 바뀌었다. 그러자 풀리는 발의 바닥 쪽 섞기(pk)와 바닥 아래 발 올리기가 한 프레임에 24cm 뛰었다.
+      → 고정이 꺼진 동안 바닥이 높아질 때는 발마다 `groundFollowSpeed`(1.5m/s) 이하로만 따라간다(`FootLock.groundS`). 낮아질 때는 바로 따라간다(난간 너머로 떨어질 때 뒤처진 바닥이 발을 끌어올리지 않게).
+    - 옆 턱 판정(파쿠르 작업의 뛰어넘기 착지 왼발 141cm)도 같은 자리로 옮겼다: 발 아래 바닥이 몸 아래 바닥(`gBody`)보다 25cm 넘게 높고 발이 그 면보다 25cm 넘게 아래면, 몸 아래 바닥을 쓴다. 처음엔 "25cm 넘게 아래"만 봐서, 평평한 바닥에서도 꺼질 수 있었다.
+    - ② 정강이 216°/프레임: 몸은 초속 12m로 솟구치는데(궤적 0.6초에 1.3m) 발 고정은 시간(0.12초) 기준으로 놓는다. 그래서 끌리는 발 목표가 다리 길이 밖으로 나가 다리가 다 펴졌다가, 다시 닿는 거리에 들어오는 순간 무릎이 급히 접혔다(다 펴진 다리 근처 IK는 거리 조금에 무릎이 크게 바뀐다).
+      → 고정이 꺼진 채 풀리는 발의 목표를 다리 길이의 `releaseReach`(95%) 안으로 당기되, 상한 `releaseSoft`(8cm) 앞부터 지수로 눌러 속도가 이어지게 했다(클립 다리가 더 펴져 있으면 그만큼까지).
+    - 해 보고 되돌린 것:
+      - 디뎠던 바닥 높이로 섞기: 새 튐이 생김.
+      - IK 상한만 부드럽게: 효과 없음.
+      - 몸 이동 거리로 놓기(0.15·0.4m, SmoothStep, 사건 프레임 빼기): 이륙 첫 프레임에 몸이 30cm 옮겨져, 한 번에 풀면 시작이 튀고 늦게 풀면 다시 펴졌다 접힘.
+    - 결과: 이륙 뒤 다리 튐 최대가 216°/프레임 → 12.8°/프레임이 됐다. 보정 튐 프레임 수는 25로, 남은 것은 기준을 조금 넘는 작은 것들이다. 뛰어넘기 보정 튐 83 → 75, 제자리 45 → 35, 난간 53 → 47.
+  - **끌다 멈출 때 정강이(F276, 지금 F375)**: 클립 자체의 걷기→대기 전환에서 발이 방향을 뒤집으며 초속 3m로 움직였다(클립 5.6cm, 최종 8.4cm).
+    - 끄는 중 멈춤 감쇠를 0.08 → `dragStopDamp` 0.16초로 늘렸다. 결과는 4.5cm(클립 3.0)로, 클립 자체 튐으로 내려왔다.
+    - 대신 발을 디딜 때 기준을 겨우 넘는 보정 튐 2개(4.2cm, 8.1°/프레임)가 생겨, 보정 튐 1 → 2가 됐다. 0.12초와 0.2초도 시험했는데 둘 다 더 나빴다.
+    - 멈출 때 재생 배율을 유지하는 방법도 시험했지만 결과가 같아 되돌렸다.
+  - 전체 시험(`playtest_report_full8.txt`, full7 대비):
+    - 봇 HallQuiet·OfficeTools WON(발각 0), 캣워크 18/18, 사람처럼 19/19, 뛰어넘기 6/6, 제자리 3/3, 난간 4/4, 경사로 10/10.
+    - OfficeTools 범위 넘음 1 → 0.
+    - 경사로 범위 넘음 1 → 9: 늘어난 것은 프레임 길이 0.002초 프레임(t=10.37~10.38)이다. 전에는 건너뛰던 프레임으로, 같은 기존 현상(허벅지 앞뒤 +1.06~1.10)이 더 많은 프레임에서 보이는 것이다.
+    - 전투·지상 암살은 같다.
+- **시험 실행 오류 분석(2026-12-09, 사용자 지시 "에러 메시지 분석하고 해결하고 왜 생겼는지 적어놔")**:
+  - ① **Unity가 1시간 멈춤**(로그 마지막 줄 `Reloading assemblies after forced synchronous recompile.` / `Begin MonoManager ReloadAssembly`):
+    - 왜: Unity를 띄운 직후 별도 가져오기 프로세스(AssetImportWorker)가 검색 색인(`UnityEditor.QuickSearchModule` 가져오기, 로그의 `[Worker0] Imported GUID … ASIAI`)을 만드는 중이었다. 시험이 그 사이 플레이 모드에 들어가 스크립트를 다시 불러오다가 둘이 서로 막혔다.
+    - 시험 코드는 `isCompiling`·`isUpdating`만 기다리는데, 이 가져오기는 별도 프로세스라 거기에 잡히지 않는다. 정상 실행(r2)도 같은 가져오기가 있었지만 다시 불러오기 전에 끝났다(경합이라 가끔 난다).
+    - 그런데도 1시간을 버린 까닭: 시험을 시간 제한 없이 띄우고 "오래 걸리는 것"으로만 여겨 로그를 보지 않았다.
+    - 해결: `ShadowProtocolPlaytest.RunAll`이 처음 플레이 모드에 들어가기 전에 `StartQuiet`(15초)를 기다린다. 실행은 `Tools/run_playtest.sh`로 해서, 로그가 240초 늘지 않으면 끈다.
+  - ② **컴파일 오류 `error CS0136: A local or parameter named 'dT' cannot be declared in this scope`**:
+    - 왜: `FeetPass` 안에 이미 `Vector3 dT`(발 수평 이동)가 있는데, 같은 범위에 `float dT`를 새로 선언했다. → `dTg`로 바꿨다.
+    - 그 뒤 10분 넘게 기다린 까닭: 시험은 `-batchmode` 없이 Unity 창을 띄우므로(플레이 모드 필요), 컴파일 오류가 나면 Unity가 끝나지 않고 오류 상태로 기다린다.
+    - 해결: `Tools/run_playtest.sh`가 로그에서 `error CS`를 보면 바로 끄고 오류 줄을 보여 준다. 일부러 오류 파일을 넣어 확인했다(몇 초 만에 끔).
+  - ③ **`An error occurred while resolving packages: com.claudehand.tools: The file [...claude-hand\unity\com.claudehand.tools\package.json] cannot be found`**:
+    - 왜: `Packages/manifest.json`이 다른 PC 경로의 패키지(`file:../../../claude-hand/...`)를 가리키는데, 이 PC엔 그 폴더가 없다.
+    - 그래서 시험마다 이 줄을 빼고 끝나면 `git checkout -- Packages`로 되돌린다. 그런데 한 번은 앞의 파이썬 코드 수정이 `AssertionError`(바꿀 문자열이 원본과 달랐음: `: -1f, !lockAllowed)`를 `, -1f, !lockAllowed)`로 찾음)로 멈춰, 패키지 빼기까지 건너뛴 채 Unity가 떴다. 그러자 패키지 오류 상태로 기다렸다.
+    - 해결: `Tools/run_playtest.sh`는 패키지를 빼지 못하면 Unity를 띄우지 않는다. 로그에 패키지 오류가 보여도 바로 끈다. 근본 해결은 manifest의 이 줄을 저장소에서 빼거나 경로를 맞추는 것인데, 다른 PC의 claude-hand 작업을 위한 줄이라 사용자 결정으로 남긴다.
+  - ④ **`Assets/_Recovery/0.unity`(장면 백업)가 생김**:
+    - 왜: 멈춘 Unity를 강제로 끄면 Unity가 장면 복구 파일을 남긴다(시험용 장면).
+    - 해결: 백업은 작업 임시 폴더로 옮겼다. `Tools/run_playtest.sh`는 끌 때 지운다.
+  - ⑤ 시험 끝 경고 `JobTempAlloc has allocations that are more than the maximum lifespan` / `There are remaining Allocations on the JobTempAlloc`:
+    - 왜: Unity 내부(렌더·작업 시스템)가 종료할 때 내는 경고다. 우리 코드에서 나는 것이 아니고, 이전 실행에도 늘 있었다. 시험 결과와 무관하다.
+  - 실행법: `Tools/run_playtest.sh <이름> [거르기] [최대 초]`(Git Bash). 예: `Tools/run_playtest.sh full9 "" 1800`.
+  - 자료: `Captures/playtest_report_r1~r28.txt`, `playtest_report_full8.txt`, 로그 `Captures/playtest_r1.log`(①), `playtest_r22.log`(②), `playtest_r15.log`(③).

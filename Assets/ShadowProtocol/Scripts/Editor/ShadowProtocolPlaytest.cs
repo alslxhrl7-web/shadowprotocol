@@ -16,7 +16,9 @@ namespace ShadowProtocol.EditorTools
     [InitializeOnLoad]
     public static class ShadowProtocolPlaytest
     {
-        const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only", KAudit = "SP_PT_Audit";
+        const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only", KAudit = "SP_PT_Audit", KReady = "SP_PT_Ready";
+        /// <summary>처음 플레이 모드에 들어가기 전 기다리는 시간(초) — 아래 RunAll 주석</summary>
+        const float StartQuiet = 15f;
         const string ReportPath = "Captures/playtest_report.txt";
         const double CaseTimeout = 900; // 실제 시간(초)
 
@@ -80,6 +82,10 @@ namespace ShadowProtocol.EditorTools
             int o = Array.IndexOf(args, "-playtest-only");
             SessionState.SetString(KOnly, o >= 0 && o + 1 < args.Length ? args[o + 1] : "");
             SessionState.SetBool(KAudit, Array.IndexOf(args, "-playtest-audit") >= 0);
+            // 2026-12-09: Unity를 띄운 직후엔 별도 가져오기 프로세스(AssetImportWorker)가 검색 색인(Unity Search)을 만드는데,
+            // 그 사이 플레이 모드에 들어가 스크립트를 다시 불러오면 "Begin MonoManager ReloadAssembly"에서 둘이 막혀 1시간 멈췄다.
+            // 이 가져오기는 isCompiling·isUpdating에 잡히지 않으므로 처음 한 번은 StartQuiet초 기다린다.
+            SessionState.SetFloat(KReady, (float)EditorApplication.timeSinceStartup + StartQuiet);
             Application.logMessageReceived -= OnLog;
             Application.logMessageReceived += OnLog;
             EditorApplication.update -= Tick;
@@ -108,6 +114,7 @@ namespace ShadowProtocol.EditorTools
                     string only = SessionState.GetString(KOnly, "");
                     if (only.Length > 0 && Array.FindIndex(only.Split(','), w => c.name.Contains(w.Trim())) < 0) { SessionState.SetInt(KIdx, idx + 1); return; }
                     if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+                    if (EditorApplication.timeSinceStartup < SessionState.GetFloat(KReady, 0f)) return; // 처음 한 번 검색 색인 가져오기가 끝나길 기다림
                     SessionState.SetString(KErr, "");
                     SessionState.SetString(KPhase, "settle");
                     settleFrames = 0;

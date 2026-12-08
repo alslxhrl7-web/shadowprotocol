@@ -37,6 +37,7 @@ namespace ShadowProtocol
         HumanPoseHandler hph;
         HumanPose pose;
         float[] p1, p2;
+        double t1, t2; // p1·p2를 기록한 게임 시각(근육 2차 차분을 프레임 길이로 환산)
         int frame, overFrames, popFrames, bonePopFrames, bonePopOursFrames, bonePopClipFrames, popNoBoneFrames;
         readonly StringBuilder csv = new StringBuilder(), events = new StringBuilder(), boneCsv = new StringBuilder();
         readonly System.Collections.Generic.Dictionary<string, float> worstOver = new System.Collections.Generic.Dictionary<string, float>();
@@ -61,7 +62,7 @@ namespace ShadowProtocol
         Quaternion[] boneRot;
         Vector3[] bonePos, boneAngVel, boneLinVel;
         bool boneHasPrev, boneHasVel;
-        float boneLastTime;
+        double boneLastTime;
         Camera cam;
         RenderTexture rt;
         Texture2D tex;
@@ -144,8 +145,10 @@ namespace ShadowProtocol
         /// </summary>
         bool MeasureBones()
         {
-            float now = Time.time;
-            float dt = boneHasPrev ? now - boneLastTime : 0f;
+            // 2026-12-08: 슬로 모션 프레임(dt 0.002초)도 기록하므로 시각은 double로 뺀다(t=200초 float 정밀도 1.5e-5초가 dt의 1%라)
+            double nowD = Time.timeAsDouble;
+            float now = (float)nowD;
+            float dt = boneHasPrev ? (float)(nowD - boneLastTime) : 0f;
             bool pop = false, ours = false, clipPop = false;
             bool useRaw = rawCaptured;
             int worstR = -1, worstP = -1; float wr = 0f, wp = 0f, wrOver = 0f, wpOver = 0f;
@@ -203,7 +206,7 @@ namespace ShadowProtocol
             }
             if (boneHasPrev && dt > 1e-5f) { boneHasVel = true; if (useRaw && rawHasPrev) rawHasVel = true; }
             if (useRaw) rawHasPrev = true;
-            boneHasPrev = true; boneLastTime = now;
+            boneHasPrev = true; boneLastTime = nowD;
             if (ours) bonePopOursFrames++;
             if (clipPop && !ours) bonePopClipFrames++;
             boneCsv.Append(frame).Append(',').Append(now.ToString("0.000")).Append(',').Append(dt.ToString("0.0000")).Append(',')
@@ -215,7 +218,10 @@ namespace ShadowProtocol
 
         void LateUpdate()
         {
-            if (an == null || Time.deltaTime < 0.005f) return; // 에디터 단계 진행의 0프레임은 건너뜀
+            // 시간이 멈춘 프레임(에디터 단계 진행·일시 정지 dt 0)만 건너뛴다. 2026-12-08 전에는 dt 0.005초 미만을 모두 건너뛰어,
+            // 암살 슬로 모션(시간 배율 0.25 밑) 동안 약 50프레임·게임 시간 0.255초가 빠지고 그 움직임이 한 프레임에 몰려 튐으로 잡혔다(F34).
+            if (an == null || Time.deltaTime <= 1e-5f) return;
+            double tNow = Time.timeAsDouble;
             frame++;
             hph.GetHumanPose(ref pose);
             var m = pose.muscles;
@@ -234,7 +240,10 @@ namespace ShadowProtocol
                 }
                 if (p2 != null)
                 {
-                    float d2 = m[i] - 2f * p1[i] + p2[i];
+                    // 2차 차분 = 근육 속도(값/초)가 지난 구간과 얼마나 달라졌는지 × 기준 프레임 RefDt(뼈 튐과 같은 환산).
+                    // 프레임 길이가 0.02초로 고르면 예전 m − 2p1 + p2와 같다(2026-12-08, 슬로 모션 프레임도 기록하면서)
+                    float dA = Mathf.Max(1e-5f, (float)(tNow - t1)), dB = Mathf.Max(1e-5f, (float)(t1 - t2));
+                    float d2 = ((m[i] - p1[i]) / dA - (p1[i] - p2[i]) / dB) * RefDt;
                     if (Mathf.Abs(d2) > PopD2) { pop = true; events.AppendLine($"F{frame} t={Time.time:0.00} 튐 {n} 2차차분 {d2:+0.00;-0.00} (값 {p2[i]:0.00}→{p1[i]:0.00}→{m[i]:0.00})"); }
                 }
             }
@@ -244,6 +253,7 @@ namespace ShadowProtocol
             if (bonePop) bonePopFrames++;
             if (pop && !bonePop) popNoBoneFrames++; // 근육 값만 튀고 뼈는 안 튐(③ 근육 분해)
             p2 = p1; p1 = (float[])m.Clone();
+            t2 = t1; t1 = tNow;
             if (frame % shotEvery == 0) Shoot();
         }
 

@@ -23,6 +23,8 @@ namespace ShadowProtocol
         public float maxMoveScale = 1.8f;
         [Tooltip("플레이어 Speed·MoveScale 파라미터 감쇠 시간(초)")]
         public float paramDamp = 0.08f;
+        [Tooltip("기절체를 끌다 멈출 때 걷기→대기 전환 감쇠(초)")]
+        public float dragStopDamp = 0.16f;
         [Tooltip("감속 중일 때 이만큼(초) 뒤의 속도로 동작을 고른다(애니메이터 1프레임 지연·감쇠를 메워 멈춘 몸에 걷기 동작이 남지 않게)")]
         public float stopLead = 0.03f;
 
@@ -162,7 +164,8 @@ namespace ShadowProtocol
                 // (0.12는 멈춘 뒤 웅크려 걷기 동작이 3~4프레임 남아 0.07로 절충)
                 float dmp = toIdle ? (crouch > 0.5f ? 0.07f : 0.03f) : paramDamp;
                 // 끄는 중(뒷걸음 0.94 m/s)에는 멈춤도 평소 감쇠로: 0.03초면 걷기→대기가 1~2프레임에 바뀌어 놓인 발이 클립을 따라 초속 5m로 움직였다(끌기 11차 멈춤)
-                if (toIdle && dragTools != null && dragTools.Dragging != null) dmp = paramDamp;
+                // 2026-12-08: 0.08초여도 멈추는 순간 클립 발이 방향을 뒤집으며 초속 3m로 움직여(끌기 F375 정강이 8.4cm/프레임², 클립 자체 5.6) → dragStopDamp초
+                if (toIdle && dragTools != null && dragTools.Dragging != null) dmp = dragStopDamp;
                 // 암살 크로스페이드 동안은 나가는 이동 상태를 그대로 둔다(끌기 27차: 끌려가는 몸 이동으로 Speed가 0→0.3 오르며 웅크려 걷기가 섞여 골반이 더 솟음)
                 if (Time.time >= HoldCrouchUntil)
                 {
