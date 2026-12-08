@@ -839,6 +839,7 @@ namespace ShadowProtocol
             public Quaternion lockRot, lastRot = Quaternion.identity;
             public float lockYaw;
             public float dbgSole, dbgV; // 시험 도구 추적용
+            public float lastKnee, prevKnee; // 지난·그 전 프레임 최종 자세의 무릎 안쪽 각(°, 180 = 곧음). 끌기 놓기 판정용
             public bool stepArc; // 바닥에 있는 채로 놓았으면 짧게 들어 옮겨 딛는다
             public bool hasPrev;
             public float w;
@@ -860,7 +861,7 @@ namespace ShadowProtocol
         float reachDrop, reachDropVel; // 디딘 다리가 닿도록 골반을 내린 높이(m, 5차)
         [Tooltip("디딘 다리가 다 펴져도 발이 안 끌리게 골반을 내릴 수 있는 최대 높이(m)")]
         public float reachDropMax = 0.05f;
-        Vector3 feetMoverPos; bool hasFeetMoverPos;
+        Vector3 feetMoverPos; Quaternion feetMoverRot = Quaternion.identity; bool hasFeetMoverPos; float prevMoverSpd;
         float ankleH = -1f, hipDrop, hipDropVel;
         CharacterController playerCC;
         [System.NonSerialized] public string dbgHip = "";
@@ -907,16 +908,32 @@ namespace ShadowProtocol
                 float a = lFoot.position.y - (lToe != null ? lToe.position.y : lFoot.position.y);
                 ankleH = Mathf.Clamp(a, 0f, 0.15f);
             }
-            // 순간 이동(체크포인트 부활·시험 배치·암살 맞춤 등 한 프레임 1m 넘게): 발 고정을 바로 비운다.
-            // 2026-12-08 동작 검수: 고정 가중치가 0.2초에 걸쳐 풀리는 동안 다리가 옛 발자리(몇 m 뒤)로 뻗어 L자로 앉은 자세가 됐다
-            if (hasFeetMoverPos && (mover.position - feetMoverPos).sqrMagnitude > 1f)
+            // 순간 이동(체크포인트 부활·시험 배치·암살 맞춤 등 한 프레임 0.5m 넘게, 달리기 한 프레임은 0.3m 안).
+            // 2026-12-08 동작 검수: 고정 가중치가 0.2초에 걸쳐 풀리는 동안 다리가 옛 발자리(몇 m 뒤)로 뻗어 L자로 앉은 자세가 됐다 → 처음엔 고정을 비웠는데,
+            // 그러면 붙잡혀 있던 다리가 한 프레임에 클립 자세로 돌아가 튀었다(끌기 시험 F31 허벅지 72°/프레임·발 45cm/프레임²)
+            // → 고정점·지난 프레임 발 자리를 몸이 옮겨진 만큼(위치·회전) 같이 옮긴다: 몸 기준 다리 자세가 그대로 이어지고 옛 자리로 뻗지도 않는다
+            // 15차: 시험이 경비 옆 30cm로 다시 옮기는 경우를 놓쳤다 → 0.5m가 아니어도 수평 15cm 넘게, 지난 프레임 속도의 3배+2.5m/s보다 빠르면 순간 이동으로 본다
+            // (가속으로는 한 프레임에 속도가 그만큼 뛸 수 없다. 속도로 재야 프레임이 멈칫해 dt가 길어진 프레임을 순간 이동으로 오인하지 않는다.
+            //  수평만: 계단에서 컨트롤러가 한 프레임에 높이를 올리는 것은 순간 이동이 아니다)
+            float moverStep = hasFeetMoverPos ? (mover.position - feetMoverPos).magnitude : 0f;
+            Vector3 moverFlat = hasFeetMoverPos ? mover.position - feetMoverPos : Vector3.zero; moverFlat.y = 0f;
+            float moverSpd = dt > 1e-5f ? moverFlat.magnitude / dt : 0f;
+            bool teleported = hasFeetMoverPos && (moverStep > 0.5f || (moverFlat.magnitude > 0.15f && moverSpd > prevMoverSpd * 3f + 2.5f));
+            prevMoverSpd = teleported ? 0f : moverSpd;
+            if (teleported)
+            {
+                Quaternion dq = mover.rotation * Quaternion.Inverse(feetMoverRot);
+                Vector3 oldP = feetMoverPos, newP = mover.position;
+                Vector3 Map(Vector3 v) => v == Vector3.zero ? v : newP + dq * (v - oldP);
+                float dYaw = Mathf.DeltaAngle(feetMoverRot.eulerAngles.y, mover.eulerAngles.y);
                 foreach (var f in new[] { lLock, rLock })
                 {
-                    f.locked = false; f.w = 0f; f.armed = true; f.stepArc = false; f.hasPrev = false; f.lastTarget = Vector3.zero; f.pinW = 0f; f.reachNeed = 0f;
-                    f.lastToe = Vector3.zero; f.anchorVel = Vector3.zero; f.visVel = Vector3.zero; f.plantK = 0f; f.swingKs = 0f; f.hasCorr = false; f.corrVel = Vector3.zero;
-                    f.liftOut = 0f; f.buriedT = 0f; f.settleLeft = 0f; f.overReach = 0f;
+                    f.lockPos = Map(f.lockPos); f.lockToe = Map(f.lockToe); f.lastTarget = Map(f.lastTarget); f.lastToe = Map(f.lastToe); f.prevClip = Map(f.prevClip);
+                    f.lockRot = dq * f.lockRot; f.lastRot = dq * f.lastRot; f.lockYaw += dYaw;
+                    f.anchorVel = dq * f.anchorVel; f.visVel = dq * f.visVel;
                 }
-            feetMoverPos = mover.position; hasFeetMoverPos = true;
+            }
+            feetMoverPos = mover.position; feetMoverRot = mover.rotation; hasFeetMoverPos = true;
             float fallback = mover.position.y;
             // 경사 발 맞춤(2026-12-03): 발 아래 바닥이 몸 중심 아래 바닥보다 낮으면(경사로 내리막 쪽 발) 그만큼 골반을 내려
             // 발이 닿게 한다. 난간 끝처럼 바닥이 멀면(광선이 못 찾으면) 중심 바닥으로 대신하므로 내려가지 않는다.
@@ -1014,8 +1031,11 @@ namespace ShadowProtocol
                              || (f.overReach > 0.005f && sole > plantEnter && vBody > 0.3f)
                              // 기절체 끌기(뒷걸음 = 걷기 클립 거꾸로): 클립 발이 들리기 전에 바닥을 낮게 쓸며 멀어져, 위 조건(들림)을 기다리는 동안
                              // 디딘 다리가 다 펴지고(무릎 171°, 4~5cm 모자람) 놓자마자 한꺼번에 접혔다(끌기 10차 F240~243 무릎 166→132°).
-                             // 1cm 모자랄 때 놓아도 이미 171°라 놓는 동안 펴짐 상한(166°)에 4프레임 걸렸다가 접혔다(13차 F237~242) → 다 펴지기 전(펴짐 비율 dragReleaseExtend) 놓는다
-                             || (dragging && vBody > 0.3f && other.locked && other.w > 0.9f && (f.overReach > 0.005f || LegExtendRatio(f) > dragReleaseExtend))))
+                             // 1cm 모자랄 때 놓아도 이미 171°라 놓는 동안 펴짐 상한(166°)에 4프레임 걸렸다가 접혔다(13차 F237~242) → 다 펴지기 전 놓는다.
+                             // 15차: 펴짐 비율(클립 엉덩관절↔목표 거리)로 재면 실제 무릎과 어긋나 160°에서야 걸렸다 → 지난 프레임 실제 무릎 각(lastKnee)으로 판정.
+                             // 16차: 무릎이 프레임마다 7~9°씩 펴져 150°를 넘은 다음 프레임엔 157°, 놓는 동안 상한 166°에 부딪혀 멈췄다가 접혔다(정강이 9°/프레임)
+                             // → 이번 프레임 무릎을 지난 변화로 예측해 dragReleaseKnee를 넘기 전에 놓는다
+                             || (dragging && vBody > 0.3f && other.locked && other.w > 0.9f && (f.overReach > 0.005f || f.lastKnee + Mathf.Max(0f, f.lastKnee - f.prevKnee) > dragReleaseKnee))))
                     {
                         f.locked = false;
                         f.buriedT = 0f; f.overReach = 0f;
@@ -1086,7 +1106,9 @@ namespace ShadowProtocol
                 float swingRaw = lockAllowed && !f.locked
                     ? Mathf.InverseLerp(plantV, swingV, Mathf.Max(vClip, vOut)) * Mathf.InverseLerp(0.1f, 0.3f, vBody) : 0f;
                 // 6차: 들기 세기는 속도에서 바로 나와 출발 프레임(몸속도 0→2.5m/s 한 번에)에 0→1로 뛰어 발이 3cm 한 번에 들렸다 → 0.03초 올림·0.06초 내림
-                f.swingKs = Mathf.MoveTowards(f.swingKs, swingRaw, dt / (swingRaw > f.swingKs ? 0.03f : 0.06f));
+                // 끌기 16차: 끌며 뒷걸음질할 때 놓은 발이 0.03초 만에 들려 발이 8°/프레임 돌았고(F176), 멈출 때 0.06초 만에 내려 정강이가 튀었다(F276)
+                // → 끄는 중(느린 뒷걸음 0.94m/s)엔 0.1초 올림·0.12초 내림
+                f.swingKs = Mathf.MoveTowards(f.swingKs, swingRaw, dt / (swingRaw > f.swingKs ? (dragging ? 0.1f : 0.03f) : (dragging ? 0.12f : 0.06f)));
                 float swingK = f.swingKs;
                 if (swingK > 0f) lift = Mathf.Max(lift, (swingClearance - sole) * swingK);
                 // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다(호는 곡선 가중 ws로 — 시작 순간 올라가는 속도 0)
@@ -1190,16 +1212,8 @@ namespace ShadowProtocol
             }
         }
 
-        [Tooltip("기절체 끌기: 디딘 다리가 이만큼 펴지면(엉덩관절→발목 거리 / 다리 길이, 0.97 ≈ 무릎 152°) 놓는다")]
-        public float dragReleaseExtend = 0.97f;
-
-        /// <summary>디딘 다리 펴짐 비율: 엉덩관절→지난 프레임 발목 목표 거리 / (허벅지 + 정강이 길이)</summary>
-        static float LegExtendRatio(FootLock f)
-        {
-            if (f.lastTarget == Vector3.zero) return 0f;
-            float len = Vector3.Distance(f.up.position, f.low.position) + Vector3.Distance(f.low.position, f.foot.position);
-            return len > 1e-4f ? Vector3.Distance(f.up.position, f.lastTarget) / len : 0f;
-        }
+        [Tooltip("기절체 끌기: 디딘 다리의 무릎 안쪽 각이 이만큼(°) 넘게 펴지면 놓는다(지난 프레임 최종 자세 기준)")]
+        public float dragReleaseKnee = 145f;
 
         /// <summary>
         /// 디딘 발의 발끝을 고정점(수평)에 붙잡는다: 발 회전은 그대로 두고 발목 자리만 옮겨 다리 IK(2026-12-08 5차).
@@ -1346,6 +1360,8 @@ namespace ShadowProtocol
                     f.lastToe = t;
                 }
                 f.lastRot = f.foot.rotation;
+                f.prevKnee = f.lastKnee;
+                f.lastKnee = Vector3.Angle(f.up.position - f.low.position, f.foot.position - f.low.position);
             }
         }
 
