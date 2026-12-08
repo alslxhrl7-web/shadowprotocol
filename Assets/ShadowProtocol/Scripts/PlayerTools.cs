@@ -327,7 +327,14 @@ namespace ShadowProtocol
         static readonly int HAssassinStand = Animator.StringToHash("AssassinStand");
         Animator assassinAnim;
         StabProps stabProps;
-        bool assassinChecked, hasAssassinClip, hasStandStab;
+        bool assassinChecked, hasAssassinClip, hasStandStab, hasCrouchParam;
+        static readonly int HCrouchParam = Animator.StringToHash("Crouch");
+        [Tooltip("지상 암살: 웅크린 채 시작할 때 크로스페이드 시간(초). 선 채로는 0.2초")]
+        public float groundAssassinCrouchFade = 0.4f;
+        [Tooltip("지상 암살(클립): 시작 때 애니메이터 속도를 0.15→1로 올리는 시간(초)")]
+        public float assassinEaseIn = 0.12f;
+        bool assassinEase;
+        const float AssassinEaseStart = 0.15f;
 
         bool HasAssassinClip()
         {
@@ -339,6 +346,7 @@ namespace ShadowProtocol
                 {
                     if (p.nameHash == HAssassinGround) hasAssassinClip = true;
                     else if (p.nameHash == HAssassinStand) hasStandStab = true; // 지상은 서서 찌르기 클립
+                    else if (p.nameHash == HCrouchParam) hasCrouchParam = true;
                 }
             return hasAssassinClip;
         }
@@ -595,7 +603,7 @@ namespace ShadowProtocol
             bool prevInput = player.InputEnabled;
             player.InputEnabled = false;
             player.MotionLocked = true;
-            if (pose != null) pose.overlaySuppressed = trigger != 0; // 클립이 자세를 맡는다(없으면 절차적 팔)
+            if (pose != null) { pose.overlaySuppressed = trigger != 0; pose.clipTakedown = trigger != 0 && trigger == HAssassinGround; } // 클립이 자세를 맡는다(없으면 절차적 팔). clipTakedown: 지상만 발 고정을 천천히 놓음
             ActionDirector.Instance.Takedown(player, g, trigger != 0);
             if (trigger != 0 && assassinAnim != null)
             {
@@ -607,7 +615,18 @@ namespace ShadowProtocol
                     bool ground = trigger == HAssassinGround;
                     float off = ground ? (hasStandStab ? 0f : ShadowProtocolAssassinTiming.GroundStartFrame / ShadowProtocolAssassinTiming.Fps)
                                        : ShadowProtocolAssassinTiming.AirStartFrame / ShadowProtocolAssassinTiming.Fps;
-                    assassinAnim.CrossFadeInFixedTime(trigger, ground ? 0.2f : 0.12f, 0, off);
+                    // 끌기 27차: 깊게 웅크린 자세(골반 0.39m)에서 선 찌르기(약 1.0m)로 0.2초 만에 넘어가면 골반이 첫 프레임부터 초속 3~5m로
+                    // 솟아(크로스페이드 가중치는 직선이라 속도가 계단처럼 뜀) 제압 시작 F32에 몸통 전체가 10cm/프레임² 튀었다
+                    // → 웅크린 만큼 크로스페이드를 길게(최대 groundAssassinCrouchFade초). 찌르는 13프레임(0.43초) 전에 다 넘어간다.
+                    float cr = hasCrouchParam ? Mathf.Clamp01(assassinAnim.GetFloat(HCrouchParam)) : 0f;
+                    float fade = ground ? Mathf.Lerp(0.2f, groundAssassinCrouchFade, cr) : 0.12f;
+                    // 크로스페이드 가중치는 직선이라 첫 프레임부터 골반이 초속 1.5m로 솟고, 고정된 발 위로 다리가 초당 400~600° 펴지며 튀었다(끌기 27차 F32)
+                    // → 지상은 처음 assassinEaseIn초 동안 애니메이터 속도를 0.15→1로 부드럽게(SmoothStep) 올려 크로스페이드가 천천히 출발하게 한다
+                    //   (시작 0.15, 찌르는 프레임이 약 0.05초 늦음). 시작 지점을 그만큼 앞당겨 메우거나 공중에도 쓰면 오히려 튐이 늘었다(공중 뼈 튐 20→46프레임, 28·29차).
+                    bool ease = ground && assassinEaseIn > 0f;
+                    assassinAnim.CrossFadeInFixedTime(trigger, fade, 0, off);
+                    if (anim != null) anim.HoldCrouchUntil = Time.time + fade + (ease ? assassinEaseIn * 0.4f : 0f); // 서서히 출발하는 만큼 늦게 끝남
+                    if (ease) { assassinEase = true; assassinAnim.speed = AssassinEaseStart; }
                 }
                 else assassinAnim.SetTrigger(trigger);
             }
@@ -631,6 +650,12 @@ namespace ShadowProtocol
             while (t < impact && g != null)
             {
                 t += Time.deltaTime;
+                if (assassinEase && assassinAnim != null)
+                {
+                    float e = Mathf.Clamp01(t / assassinEaseIn);
+                    assassinAnim.speed = Mathf.Lerp(AssassinEaseStart, 1f, e * e * (3f - 2f * e));
+                    if (e >= 1f) { assassinAnim.speed = 1f; assassinEase = false; }
+                }
                 if (propsAt >= 0f && t >= propsAt) ShowStabProps(true);
                 float k = Mathf.Clamp01(t / impact);
                 transform.position = hop > 0f ? AirArc(start, dest, k) : Vector3.Lerp(start, dest, Mathf.SmoothStep(0f, 1f, k));
@@ -642,6 +667,7 @@ namespace ShadowProtocol
                 }
                 yield return null;
             }
+            if (assassinEase && assassinAnim != null) { assassinAnim.speed = 1f; assassinEase = false; }
             transform.position = dest;
             if (cc != null) cc.enabled = ccWas;
             if (propsAt >= 0f) ShowStabProps(true);
@@ -663,7 +689,7 @@ namespace ShadowProtocol
             float rest = Mathf.Max(0.2f, exit - impact);
             yield return new WaitForSeconds(rest);
             ShowStabProps(false);
-            if (pose != null) pose.overlaySuppressed = false;
+            if (pose != null) { pose.overlaySuppressed = false; pose.clipTakedown = false; }
             player.MotionLocked = false;
             player.ResetMotion();
             if (GameManager.GameplayActive) player.InputEnabled = prevInput;

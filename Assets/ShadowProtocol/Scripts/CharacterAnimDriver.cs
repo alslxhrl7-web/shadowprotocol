@@ -34,6 +34,8 @@ namespace ShadowProtocol
         public float ThrowReleaseDelay => throwReleaseDelay;
         /// <summary>상체 레이어를 계속 켠다(전투 막기). 상체 레이어에 Block 상태(클립)가 있을 때만 효과가 있다.</summary>
         [System.NonSerialized] public bool HoldUpperLayer;
+        /// <summary>이 시각(Time.time)까지 웅크림·이동 속도 값을 그대로 둔다 — 암살 크로스페이드 동안(PlayerTools)</summary>
+        [System.NonSerialized] public float HoldCrouchUntil = -1f;
 
         static readonly int HSpeed = Animator.StringToHash("Speed");
         static readonly int HCrouch = Animator.StringToHash("Crouch");
@@ -107,7 +109,10 @@ namespace ShadowProtocol
             {
                 // 2026-12-03: 지수 방식은 첫 프레임에 가장 크게 움직여(18%) 웅크림을 풀 때 골반이 한 프레임 9cm 튀었다
                 // → 처음엔 천천히 출발해 가속했다 멈추는 SmoothDamp(전체 시간은 비슷, 한 프레임 최대 약 3cm)
-                crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
+                // 끌기 27차: 암살이 시작되면 입력이 꺼져 웅크림이 풀리는데, 크로스페이드(웅크림 → 선 찌르기) 동안 나가는 쪽 웅크림까지 풀리면
+                // 골반이 두 겹으로 솟았다(제압 시작 F32~F33 초속 5~10m) → 크로스페이드가 끝날 때까지는 붙잡는다(그 뒤엔 이동 상태 가중치가 0이라 안 보임)
+                if (Time.time < HoldCrouchUntil) crouchVel = 0f;
+                else crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
             }
@@ -158,8 +163,12 @@ namespace ShadowProtocol
                 float dmp = toIdle ? (crouch > 0.5f ? 0.07f : 0.03f) : paramDamp;
                 // 끄는 중(뒷걸음 0.94 m/s)에는 멈춤도 평소 감쇠로: 0.03초면 걷기→대기가 1~2프레임에 바뀌어 놓인 발이 클립을 따라 초속 5m로 움직였다(끌기 11차 멈춤)
                 if (toIdle && dragTools != null && dragTools.Dragging != null) dmp = paramDamp;
-                anim.SetFloat(HSpeed, animSpeed, dmp, dt);
-                anim.SetFloat(HMoveScale, scale, dmp, dt);
+                // 암살 크로스페이드 동안은 나가는 이동 상태를 그대로 둔다(끌기 27차: 끌려가는 몸 이동으로 Speed가 0→0.3 오르며 웅크려 걷기가 섞여 골반이 더 솟음)
+                if (Time.time >= HoldCrouchUntil)
+                {
+                    anim.SetFloat(HSpeed, animSpeed, dmp, dt);
+                    anim.SetFloat(HMoveScale, scale, dmp, dt);
+                }
             }
             else
             {

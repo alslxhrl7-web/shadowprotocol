@@ -242,6 +242,7 @@ namespace ShadowProtocol
         [Tooltip("두 손 사이 반 너비(m, 옷깃 양쪽)")]
         public float dragGripHalf = 0.13f;
         [System.NonSerialized] public bool dragging;          // 플레이어: 지금 끄는 중(PlayerTools가 매 프레임)
+        [System.NonSerialized] public bool clipTakedown;      // 플레이어: 지상 암살 클립 재생 중(PlayerTools.AssassinRoutine) — 발 고정을 lockReleaseClip초에 놓음
         float dragW;
 
         void ApplyDragPose(float dt, Vector3 fwd, Vector3 right)
@@ -318,6 +319,10 @@ namespace ShadowProtocol
             popPrevFinal = new Quaternion[popBones.Length];
             popPrev2Final = new Quaternion[popBones.Length];
             popOffset = new Quaternion[popBones.Length];
+            popPred = new Quaternion[popBones.Length];
+            popIsLeg = new bool[popBones.Length];
+            for (int i = 0; i < popBones.Length; i++)
+                popIsLeg[i] = popBones[i] != null && (popBones[i] == lUpperLeg || popBones[i] == rUpperLeg || popBones[i] == lLowerLeg || popBones[i] == rLowerLeg || popBones[i] == lFoot || popBones[i] == rFoot);
             // 발끝(앞꿈치) 뼈의 발 기준 위치: 디딘 발은 이 점을 바닥에 붙잡는다(2026-12-08 5차)
             if (lFoot != null && lToe != null) lToeOffLocal = Quaternion.Inverse(lFoot.rotation) * (lToe.position - lFoot.position);
             if (rFoot != null && rToe != null) rToeOffLocal = Quaternion.Inverse(rFoot.rotation) * (rToe.position - rFoot.position);
@@ -1058,8 +1063,10 @@ namespace ShadowProtocol
                 // 놓기: 공격·구르기(MotionLocked, 클립이 몸을 크게 옮김)는 lockReleaseMotion초 — 5차는 0.2초 동안 옛 고정 자리로 다리를 끌어
                 // 칼 런지(전투 F199 공격 시작 → F209~210 놓기 끝)에 다리가 거의 다 펴진 채 허벅지 비틀림이 1.26→−0.03→1.86으로 뒤집혔다.
                 // 기절체 끌기(느린 뒷걸음)는 0.3초: 0.2초면 놓는 첫 2프레임에 발끝 붙잡기가 다 빠져 발이 4~6cm/프레임² 튀었다(끌기 12차)
-                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? lockReleaseMotion : dragging ? 0.3f : 0.2f));
+                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? (clipTakedown ? lockReleaseClip : lockReleaseMotion) : dragging ? 0.3f : 0.2f));
                 // 섞기 곡선은 SmoothStep(놓기 시작·끝에서 속도 0): 직선 w는 놓는 첫 프레임에 발 속도가 (클립−고정점)/0.2초만큼 한 번에 생겼다
+                // 끌기 27차: 암살 클립(clipTakedown)은 lockReleaseClip초 — 웅크린 다리(클립과 약 80° 차이)를 0.12초에 놓으면 사건 다음 프레임부터
+                // 허벅지·발이 초당 600~900°로 돌기 시작해 제압 시작 F32에 12~18°/프레임 튀었다
                 float ws = f.w * f.w * (3f - 2f * f.w);
 
                 Vector3 target = clipPos;
@@ -1253,6 +1260,8 @@ namespace ShadowProtocol
         public float plantSettleTime = 0.08f;
         [Tooltip("공격·구르기(MotionLocked) 때 발 고정을 놓는 시간(초)")]
         public float lockReleaseMotion = 0.12f;
+        [Tooltip("암살 클립 재생(clipTakedown)이 시작될 때 발 고정을 놓는 시간(초)")]
+        public float lockReleaseClip = 0.5f;
         [Tooltip("놓는 발의 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준 비율, 0.2 = 놓기 0.2초 중 첫 0.04초, 8차)")]
         public float releasePinFade = 0.2f;
         [Tooltip("기절체 끌기 중 놓을 때 발끝 붙잡기를 빼는 구간(놓기 가중 w 기준, 끌기 12차: 0.2면 2프레임에 빠져 발이 튐)")]
@@ -1736,6 +1745,7 @@ namespace ShadowProtocol
             ClampMuscles(footLimits);
             RepinFeet(dt);
             FixMeasuredLimits(dt);
+            PopFilterLate();
             PopRecordFinal();
         }
 
@@ -2295,6 +2305,10 @@ namespace ShadowProtocol
         bool popHasPrev, popHasPrev2;
         int popLastMode = -1, popLastCur, popLastNext;
         float popT = -1f;
+        // 끌기 24차: 발 고정이 꺼지는 사건(암살·파쿠르 시작)에서는 다리 차이를 발 처리 뒤에 잡고 더한다(PopFilterLate).
+        // 발 처리 전에 다리를 직전 최종 자세(웅크린 발을 72° 고친 자세)로 되돌리면 발 처리가 그 위에 IK를 다시 걸어
+        // 오른발이 한 프레임에 16°(800°/s로 돌기 시작) 튀었다(지상 암살·끌기 시험 F31).
+        Quaternion[] popPred; bool[] popIsLeg; bool popLegsLate, popLatePending; float popKNow;
         float popHipDropApplied; // 이번 프레임 FeetPass가 더한 골반 내림(m) — 기록할 때 빼서 다음 프레임에 두 번 더하지 않게
 
         /// <summary>보정 방식 묶음(사건 감지용 비트): 클립 재생·파쿠르·암살·제압·발 고정 허용</summary>
@@ -2344,12 +2358,16 @@ namespace ShadowProtocol
                         if (!float.IsNaN(ax.x) && !float.IsInfinity(ax.x))
                             pred = Quaternion.AngleAxis(Mathf.Clamp(a, -popExtrapMaxDeg, popExtrapMaxDeg), ax) * popPrevFinal[i];
                     }
+                    popPred[i] = pred;
                     popOffset[i] = pred * Quaternion.Inverse(popBones[i].localRotation);
                 }
+                popLegsLate = (mode & 16) == 0; // 발 고정 허용이 꺼진 사건
+                popLatePending = popLegsLate;
                 Vector3 hipPred = popPrevHipFinal + (popHasPrev2 ? Vector3.ClampMagnitude(popPrevHipFinal - popPrev2HipFinal, 0.05f) : Vector3.zero);
                 popHipOffset = hipPred - hipRaw;
                 popT = 0f;
             }
+            popKNow = 0f;
             if (popT >= 0f)
             {
                 popT += dt;
@@ -2359,15 +2377,31 @@ namespace ShadowProtocol
                 {
                     // 첫 프레임 k≈1(외삽 자세 = 속도 이어짐), 기울기 0에서 시작해 부드럽게 0으로
                     float k = 1f - Mathf.SmoothStep(0f, 1f, x);
+                    popKNow = k;
                     for (int i = 0; i < popBones.Length; i++)
                     {
                         var b = popBones[i];
-                        if (b == null) continue;
+                        if (b == null || (popLegsLate && popIsLeg[i])) continue;
                         b.localRotation = Quaternion.Slerp(Quaternion.identity, popOffset[i], k) * b.localRotation;
                     }
                     hips.localPosition += popHipOffset * k;
                 }
             }
+        }
+
+        /// <summary>발 고정이 꺼진 사건의 다리 차이: 발 처리·다시 붙잡기·범위 보정이 끝난 자세 기준으로 잡고 더한다</summary>
+        void PopFilterLate()
+        {
+            if (popBones == null || !popLegsLate) return;
+            if (popKNow <= 0f) { popLatePending = false; return; }
+            for (int i = 0; i < popBones.Length; i++)
+            {
+                var b = popBones[i];
+                if (b == null || !popIsLeg[i]) continue;
+                if (popLatePending) popOffset[i] = popPred[i] * Quaternion.Inverse(b.localRotation);
+                b.localRotation = Quaternion.Slerp(Quaternion.identity, popOffset[i], popKNow) * b.localRotation;
+            }
+            popLatePending = false;
         }
 
         /// <summary>
