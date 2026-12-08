@@ -110,6 +110,9 @@ namespace ShadowProtocol
                 rHand = Find("RightHand", "hand_r", "Hand.R");
             }
             lookPhase = Random.value * 10f;
+            // 머리 꺾임 상한 기준: 바인드 자세(첫 평가 전)의 목 방향을 머리 로컬로 기억
+            if (neck != null && head != null && (head.position - neck.position).sqrMagnitude > 1e-6f)
+            { headUpLocal = Quaternion.Inverse(head.rotation) * (head.position - neck.position).normalized; hasHeadRef = true; }
 
             bones = new[] { hips, spine, lUpperArm, rUpperArm, lLowerArm, rLowerArm, lUpperLeg, rUpperLeg, lLowerLeg, rLowerLeg };
             rest = new Quaternion[bones.Length];
@@ -271,6 +274,8 @@ namespace ShadowProtocol
         [Tooltip("가속 1 m/s²당 앞으로 숙임(도)")]
         public float accelLean = 1.1f;
         public float maxAccelLean = 6f;
+        [Tooltip("급제동 때 상체를 뒤로 버티는 최대 각(도). 2026-12-08 동작 검수: 3.6°(가속의 0.6배)라 달리다 서면 0.2초 만에 꼿꼿이 선 것처럼 보였다")]
+        public float maxBrakeLean = 9f;
         float bank, leanPitch, prevYaw, prevSpeed;
         Vector3 prevLeanPos;
         bool leanInit;
@@ -291,7 +296,7 @@ namespace ShadowProtocol
 
             bool down = guard != null && guard.IsKnockedOut;
             float bankT = down ? 0f : Mathf.Clamp(Mathf.Atan2(spd * yawRate * Mathf.Deg2Rad, 9.81f) * Mathf.Rad2Deg * 0.5f, -maxBank, maxBank);
-            float pitchT = down ? 0f : Mathf.Clamp(acc * accelLean, -maxAccelLean * 0.6f, maxAccelLean);
+            float pitchT = down ? 0f : Mathf.Clamp(acc * accelLean, -maxBrakeLean, maxAccelLean);
             bank = Mathf.Lerp(bank, bankT, 1f - Mathf.Exp(-6f * dt));
             leanPitch = Mathf.Lerp(leanPitch, pitchT, 1f - Mathf.Exp(-5f * dt));
             if (Mathf.Abs(bank) < 0.05f && Mathf.Abs(leanPitch) < 0.05f) return;
@@ -315,13 +320,115 @@ namespace ShadowProtocol
         [Tooltip("고개를 들어 앞을 봄(도). 7차 클립 기준 0")]
         public float stealthHeadUp = 0f;
 
+        // 웅크려 걷기 보폭(2026-12-08 사용자 지시 "사람 기준 앉아서 걸을 때 보폭"): 클립은 앞뒤 발 간격 최대 0.82m(한 걸음 약 0.95m)의
+        // 깊은 런지라 뒷무릎이 바닥 13cm까지 내려가 무릎 꿇고 기는 것처럼 보였다. 걷는 동안만 발의 앞뒤 거리를 골반 기준으로 줄이고
+        // (CharacterAnimDriver가 그만큼 걸음을 빠르게 → 한 걸음 약 0.6m·분당 120걸음, 사람이 살금살금 걷는 정도) 골반을 조금 올린다.
+        // 자세(상체 숙임·골반 높이 기본)는 7차 클립 그대로. 덤프 계산(ShadowProtocolClipDump): 0.62·6cm면 무릎 최저 0.23m, 다리 최대 폄 0.77.
+        [Header("웅크려 걷기 보폭(2026-12-08)")]
+        [Tooltip("걷는 동안 발의 앞뒤 거리 배율(1 = 클립 그대로)")]
+        public float crouchStrideScale = 0.62f;
+        [Tooltip("걷는 동안 골반을 올림(m): 줄인 보폭에서 뒷무릎이 바닥에 닿지 않게")]
+        public float crouchStrideHipRaise = 0.06f;
+        float crouchMoveW;
+        /// <summary>지금 웅크려 걷기 보폭 배율(CharacterAnimDriver가 재생 속도를 이만큼 빠르게 해 발이 미끄러지지 않게)</summary>
+        public float CrouchStrideNow => Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * crouch);
+
+        // 서서 걷기 팔(2026-12-08 사용자 지시 "서서 걸어갈 때 팔 움직임을 사람처럼 부드럽게"): 클립 팔은 팔꿈치를 거의 편 채
+        // 몸 뒤쪽으로 더 흔들려 막대처럼 보였다. 사람은 팔꿈치를 15° 안팎 굽히고, 앞으로 올 때 더 굽히며, 앞뒤가 비슷하게 흔든다.
+        [Header("서서 걷기 팔(2026-12-08)")]
+        [Tooltip("걸을 때 팔 흔들림 중심을 앞으로(도)")]
+        public float walkArmForward = 6f;
+        [Tooltip("걸을 때 팔꿈치 기본 굽힘(도)")]
+        public float walkElbowBase = 14f;
+        // 2026-12-08 2차 검수: 클립 자체가 앞으로 올 때 팔꿈치를 약 19° 굽혀(Walk 덤프) 0.5배를 더하면 앞쪽에서 50° 가까이 굽어
+        // 아래팔이 들린 "물건 든" 모양이 됐다 → 0.3배·추가 상한 30°. 손 앞뒤 흔들림도 클립이 ±29°(손 0.55m)로 사람 보통 걸음(±20° 안팎)보다 커서 줄인다
+        [Tooltip("팔이 앞으로 온 각도 1°마다 팔꿈치를 더 굽힘(도)")]
+        public float walkElbowSwing = 0.3f;
+        [Tooltip("팔꿈치 추가 굽힘 상한(도)")]
+        public float walkElbowMax = 30f;
+        [Tooltip("걸을 때 클립 팔 앞뒤 흔들림 배율(1 = 클립 그대로)")]
+        public float walkArmSwingScale = 0.8f;
+
+        void ApplyWalkArms(Vector3 right, float w)
+        {
+            if (w <= 0.01f || hips == null || chest == null) return;
+            Vector3 down = (hips.position - chest.position).normalized;
+            WalkArm(lUpperArm, lLowerArm, lHand, right, down, w);
+            WalkArm(rUpperArm, rLowerArm, rHand, right, down, w);
+        }
+
+        void WalkArm(Transform upper, Transform lower, Transform hand, Vector3 right, Vector3 down, float w)
+        {
+            if (upper == null || lower == null) return;
+            Vector3 a = Vector3.ProjectOnPlane(lower.position - upper.position, right);
+            // 오른쪽 축 기준 음의 회전이 앞으로 → 앞으로 온 각도 = −부호각
+            float fwdAng = a.sqrMagnitude > 1e-6f ? -Vector3.SignedAngle(down, a, right) : 0f;
+            // 흔들림 줄이기: 앞으로 온 만큼 뒤로(양의 회전), 뒤로 간 만큼 앞으로 되돌린다
+            Rotate(upper, right, (fwdAng * (1f - walkArmSwingScale) - walkArmForward) * w);
+            // 팔꿈치: 앞으로 온 각도(줄인 뒤)에 따라 더 굽힘. 0°에서 꺾이지 않게 부드러운 max(폭 6°)
+            float x = fwdAng * walkArmSwingScale + walkArmForward;
+            float soft = 0.5f * (x + Mathf.Sqrt(x * x + 36f));
+            float elbow = (walkElbowBase + walkElbowSwing * soft) * w;
+            Rotate(lower, right, -Mathf.Min(elbow, walkElbowMax));
+        }
+
         /// <summary>뛰어넘기(0~1): 왼손을 장애물 위에 짚고 몸을 옆으로 눕혀 넘는다(ParkourController가 매 프레임 넣음)</summary>
         [System.NonSerialized] public float vaultWeight;
         /// <summary>슬라이딩(0~1): 상체를 뒤로 젖히고 오른팔을 앞으로 뻗어 균형, 몸을 낮춤</summary>
         [System.NonSerialized] public float slideWeight;
         /// <summary>파쿠르 클립 재생 중에는 기울기·웅크림 보정·절차적 파쿠르를 모두 끈다</summary>
         [System.NonSerialized] public bool overlaySuppressed;
+        /// <summary>슬라이드 클립 상체 세우기(0~1, ParkourController.SlideClip이 넣음). 2026-12-08 동작 검수: Mixamo "Running Slide"를
+        /// GHOST-7에 입히면 상체가 오른쪽 옆으로 65° 쓰러져(뒤로는 약 20°, 클립 덤프 ShadowProtocolClipDump 실측) 등이 위로 보이는
+        /// 엎어진 자세처럼 보였다 → 옆 기울기는 slideSideLean°만 남기고, 뒤로 기대는 각은 slideMaxRecline° 이하로 척추·가슴을 나눠 돌린다
+        /// (사람 슬라이드처럼 앞발을 뻗고 등을 뒤로 기댄 자세, 다리·미끄러짐은 클립 그대로)</summary>
+        [System.NonSerialized] public float slideUpright;
+        public float slideMaxRecline = 42f;
+        [Tooltip("슬라이드 때 남기는 옆 기울기(도)")]
+        public float slideSideLean = 12f;
+        // 2026-12-08 2차 검수: 머리 방향만 세우면 가슴이 여전히 오른쪽(옆 카메라 쪽)을 보고 왼팔이 뒤로 넘어가 바닥을 짚어
+        // 옆으로 엎드린 모양이 남았다. 클립 덤프: 슬라이드 중 어깨선이 진행 방향 기준 오른쪽으로 57°(0.33초)→80°(0.5초)→92°(0.77초) 돌아감
+        // → 척추 축으로 가슴을 되돌려 이 각도까지만 남긴다(골반·다리는 클립 그대로라 허리 비틀림이 커지지 않게 일부만 남김)
+        [Tooltip("슬라이드 때 남기는 가슴 비틀림(도, 진행 방향 기준)")]
+        public float slideMaxTwist = 30f;
         float parkourDrop;
+
+        /// <summary>슬라이드: 어깨선을 몸 오른쪽 축 쪽으로 되돌려(척추 축 회전) 가슴이 앞·위를 보게 한다. 척추·가슴에 반씩</summary>
+        void UntwistTorso(float w, float maxDeg)
+        {
+            if (hips == null || head == null || spine == null || lUpperArm == null || rUpperArm == null) return;
+            Vector3 axis = head.position - hips.position;
+            if (axis.sqrMagnitude < 1e-6f) return;
+            axis.Normalize();
+            Vector3 sh = Vector3.ProjectOnPlane(rUpperArm.position - lUpperArm.position, axis);
+            Vector3 rt = Vector3.ProjectOnPlane(mover.right, axis);
+            if (sh.sqrMagnitude < 1e-6f || rt.sqrMagnitude < 1e-6f) return;
+            float ang = Vector3.SignedAngle(sh, rt, axis);
+            float excess = ang - Mathf.Clamp(ang, -maxDeg, maxDeg);
+            if (Mathf.Abs(excess) < 0.01f) return;
+            var half = Quaternion.AngleAxis(excess * 0.5f * w, axis);
+            spine.rotation = half * spine.rotation;
+            if (chest != null && chest != spine) chest.rotation = half * chest.rotation;
+            else spine.rotation = half * spine.rotation;
+        }
+
+        void UprightTorso(float w, float maxDeg)
+        {
+            if (hips == null || head == null || spine == null) return;
+            Vector3 v = head.position - hips.position;
+            Vector3 up = Vector3.up, f = mover.forward, r = mover.right;
+            float y = Mathf.Max(Vector3.Dot(v, up), 0.01f), z = Vector3.Dot(v, f), x = Vector3.Dot(v, r);
+            // 오른쪽 축 기준 양의 회전 = 위가 앞으로 → 뒤로 back°는 음의 회전. 앞으로 숙인 경우는 옆만 뺀다
+            float back = Mathf.Atan2(-z, y) * Mathf.Rad2Deg;
+            Vector3 d = back > 0f ? Quaternion.AngleAxis(-Mathf.Min(back, maxDeg), r) * up : (up * y + f * z).normalized;
+            // 앞 축 기준 양의 회전 = 위가 왼쪽 → 머리가 있는 쪽(x 부호)으로 최대 slideSideLean°만 남긴다
+            float side = Mathf.Min(slideSideLean, Mathf.Abs(Mathf.Atan2(x, new Vector2(y, z).magnitude) * Mathf.Rad2Deg));
+            d = Quaternion.AngleAxis(-Mathf.Sign(x) * side, f) * d;
+            var half = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(v.normalized, d), 0.5f * w);
+            spine.rotation = half * spine.rotation;
+            if (chest != null && chest != spine) chest.rotation = half * chest.rotation;
+            else spine.rotation = half * spine.rotation;
+        }
 
         void ApplyParkour(Vector3 fwd, Vector3 right)
         {
@@ -375,6 +482,8 @@ namespace ShadowProtocol
             if (chest != null) Rotate(chest, right, lean * 0.4f);
             if (neck != null) Rotate(neck, right, -headUp * 0.5f);
             if (head != null) Rotate(head, right, -headUp * 0.5f);
+            // 걷기 팔: 걷는 빠르기에서 가장 크고 달리기(클립이 팔을 굽혀 흔듦)·경계 자세(따로 팔꿈치 30° 굽힘)로 갈수록 뺀다
+            ApplyWalkArms(right, walkT * (1f - runT) * w * (1f - Mathf.SmoothStep(0f, 1f, alertW)));
         }
 
         [Header("팔 벌림 상한(2026-12-03, GHOST-7)")]
@@ -451,13 +560,21 @@ namespace ShadowProtocol
         void ApplyStealthCrouch(Vector3 right, float w)
         {
             // 1) 클립이 딛은 발 위치·방향 기억 → 2) 골반 올림 → 3) 다리 IK로 발을 원래 자리에(미끄러짐 없음, 무릎이 덜 굽음)
-            if (hips != null && stealthHipRaise > 0f && lUpperLeg != null && lLowerLeg != null && lFoot != null && rUpperLeg != null && rLowerLeg != null && rFoot != null)
+            float mv = player != null ? player.PlanarVelocity.magnitude : 0f;
+            crouchMoveW = Mathf.MoveTowards(crouchMoveW, mv > 0.25f ? 1f : 0f, Time.deltaTime * 4f);
+            float stride = Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * w);
+            float raise = stealthHipRaise + crouchStrideHipRaise * crouchMoveW;
+            if (hips != null && (raise > 0f || stride < 0.999f) && lUpperLeg != null && lLowerLeg != null && lFoot != null && rUpperLeg != null && rLowerLeg != null && rFoot != null)
             {
                 Vector3 lp = lFoot.position, rp = rFoot.position;
                 Quaternion lr = lFoot.rotation, rr = rFoot.rotation;
+                // 보폭 줄이기: 발의 앞뒤 거리(골반 기준)만 줄인다(좌우·높이는 클립 그대로)
+                Vector3 f = mover.forward, hc = hips.position;
+                lp -= f * (Vector3.Dot(lp - hc, f) * (1f - stride));
+                rp -= f * (Vector3.Dot(rp - hc, f) * (1f - stride));
                 Vector3 kneeFwd = mover.forward * 0.4f;
                 Vector3 lPole = lLowerLeg.position + kneeFwd, rPole = rLowerLeg.position + kneeFwd;
-                hips.position += Vector3.up * (stealthHipRaise * w);
+                hips.position += Vector3.up * (raise * w);
                 TwoBoneIK(lUpperLeg, lLowerLeg, lFoot, lp, lPole, 1f);
                 TwoBoneIK(rUpperLeg, rLowerLeg, rFoot, rp, rPole, 1f);
                 lFoot.rotation = lr;
@@ -500,6 +617,7 @@ namespace ShadowProtocol
             public float w;
         }
         FootLock lLock, rLock;
+        Vector3 feetMoverPos; bool hasFeetMoverPos;
         float ankleH = -1f, hipDrop, hipDropVel;
         CharacterController playerCC;
         [System.NonSerialized] public string dbgHip = "";
@@ -546,6 +664,12 @@ namespace ShadowProtocol
                 float a = lFoot.position.y - (lToe != null ? lToe.position.y : lFoot.position.y);
                 ankleH = Mathf.Clamp(a, 0f, 0.15f);
             }
+            // 순간 이동(체크포인트 부활·시험 배치·암살 맞춤 등 한 프레임 1m 넘게): 발 고정을 바로 비운다.
+            // 2026-12-08 동작 검수: 고정 가중치가 0.2초에 걸쳐 풀리는 동안 다리가 옛 발자리(몇 m 뒤)로 뻗어 L자로 앉은 자세가 됐다
+            if (hasFeetMoverPos && (mover.position - feetMoverPos).sqrMagnitude > 1f)
+                foreach (var f in new[] { lLock, rLock })
+                { f.locked = false; f.w = 0f; f.armed = true; f.stepArc = false; f.hasPrev = false; f.lastTarget = Vector3.zero; }
+            feetMoverPos = mover.position; hasFeetMoverPos = true;
             float fallback = mover.position.y;
             // 경사 발 맞춤(2026-12-03): 발 아래 바닥이 몸 중심 아래 바닥보다 낮으면(경사로 내리막 쪽 발) 그만큼 골반을 내려
             // 발이 닿게 한다. 난간 끝처럼 바닥이 멀면(광선이 못 찾으면) 중심 바닥으로 대신하므로 내려가지 않는다.
@@ -679,9 +803,16 @@ namespace ShadowProtocol
                 {
                     Vector3 knee = f.low.position;
                     Vector3 mid = (f.up.position + clipPos) * 0.5f;
-                    Vector3 bendDir = knee - mid;
-                    if (bendDir.sqrMagnitude < 1e-6f) bendDir = mover.forward;
-                    TwoBoneIK(f.up, f.low, f.foot, target, knee + bendDir.normalized * 0.3f, 1f);
+                    // 무릎 방향: 클립 무릎이 엉덩이-발 선에서 벗어난 쪽. 2026-12-08 동작 검수: 다리가 거의 다 펴지면(칼 런지 시작 F50→51)
+                    // 이 벗어남이 1~2cm로 줄어 방향이 한 프레임에 뒤집혔다(허벅지 비틀림 −0.03→+1.86) → 벗어남이 작을수록
+                    // 몸 앞쪽(무릎이 늘 향하는 쪽)으로 섞는다. 6cm 넘게 굽어 있으면 클립 방향 그대로.
+                    Vector3 legAxis = clipPos - f.up.position;
+                    Vector3 bendDir = Vector3.ProjectOnPlane(knee - mid, legAxis);
+                    Vector3 fwdBend = Vector3.ProjectOnPlane(mover.forward, legAxis);
+                    if (fwdBend.sqrMagnitude < 1e-6f) fwdBend = mover.forward;
+                    float bendK = Mathf.InverseLerp(0.015f, 0.06f, bendDir.magnitude);
+                    Vector3 pole = bendDir.sqrMagnitude > 1e-8f ? Vector3.Slerp(fwdBend.normalized, bendDir.normalized, bendK) : fwdBend.normalized;
+                    TwoBoneIK(f.up, f.low, f.foot, target, knee + pole * 0.3f, 1f);
                 }
                 // 경사 발 기울이기: 바닥 가까이 있을수록 발바닥을 경사면과 평행하게
                 if (lockAllowed && Vector3.Angle(gNormal, Vector3.up) > 2f && Vector3.Angle(gNormal, Vector3.up) < 45f)
@@ -720,7 +851,7 @@ namespace ShadowProtocol
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
-            if (overlaySuppressed) { FeetPass(dt, false); return; } // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
+            if (overlaySuppressed) { if (slideUpright > 0.001f) { UprightTorso(slideUpright, slideMaxRecline); UntwistTorso(slideUpright, slideMaxTwist); } FeetPass(dt, false); return; } // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
             ApplyLean(dt, fwd, right);
             if (player != null)
             {
@@ -789,11 +920,32 @@ namespace ShadowProtocol
                 }
             }
 
+            if (player != null) ClampHeadTilt(maxHeadTilt);
+
             if (player != null)
             {
                 bool parkourNow = vaultWeight > 0.01f || slideWeight > 0.01f;
                 FeetPass(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
             }
+        }
+
+        // 머리 꺾임 상한(2026-12-08 동작 검수): 피격 클립에서 머리가 0.12초 만에 숙였다(−0.9) 뒤로 젖혀져(+1.6, 범위 밖)
+        // 목이 꺾인 채찍질처럼 보였다 → 머리가 목 방향(바인드 자세 기준)에서 이 각도 넘게 꺾이지 않게 한다(플레이어만)
+        [Header("머리 꺾임 상한(2026-12-08)")]
+        [Tooltip("머리가 목 방향에서 꺾일 수 있는 최대 각(도)")]
+        public float maxHeadTilt = 32f;
+        Vector3 headUpLocal; bool hasHeadRef;
+
+        void ClampHeadTilt(float maxDeg)
+        {
+            if (!hasHeadRef || neck == null || head == null) return;
+            Vector3 neckDir = head.position - neck.position;
+            if (neckDir.sqrMagnitude < 1e-6f) return;
+            Vector3 headUp = head.rotation * headUpLocal;
+            float ang = Vector3.Angle(headUp, neckDir);
+            if (ang <= maxDeg) return;
+            Vector3 to = Vector3.RotateTowards(headUp, neckDir.normalized, (ang - maxDeg) * Mathf.Deg2Rad, 0f);
+            head.rotation = Quaternion.FromToRotation(headUp, to) * head.rotation;
         }
 
         /// <summary>발목·발끝 본 중 가장 낮은 높이(발끝이 바닥을 뚫지 않게)</summary>

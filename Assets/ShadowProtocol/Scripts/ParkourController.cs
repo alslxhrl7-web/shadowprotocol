@@ -305,6 +305,8 @@ namespace ShadowProtocol
                 ct = Mathf.Min(b, ct + dt * rate);
                 float f = motion.slideForward.Evaluate(ct);
                 float step = f - prev; prev = f;
+                // 상체 세우기: 처음 0.1초에 들어가 끝 0.25초에 빠짐(상체가 눕는 구간은 클립 0.3~0.85초)
+                if (pose != null) pose.slideUpright = Mathf.Clamp01(Mathf.Min((ct - a) / 0.1f, (b - ct) / 0.25f));
                 vy = cc.isGrounded ? -2f : vy + player.gravity * dt;
                 cc.Move(dir * step + Vector3.up * vy * dt);
                 // 일어서는 구간 전까지 웅크린 키(낮은 틈 통과), 일어설 때 위가 막혀 있으면 PlayerController가 웅크린 채 둔다
@@ -314,6 +316,7 @@ namespace ShadowProtocol
                 yield return null;
             }
             if (blocked) anim.CrossFade("Locomotion", 0.2f, 0);
+            if (pose != null) pose.slideUpright = 0f;
             player.ForceCrouch = false;
             if (pose != null) pose.overlaySuppressed = false;
             player.MotionLocked = false;

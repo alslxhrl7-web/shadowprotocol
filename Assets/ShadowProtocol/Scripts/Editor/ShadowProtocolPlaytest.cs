@@ -11,12 +11,12 @@ namespace ShadowProtocol.EditorTools
     /// 시험마다 플레이 모드를 새로 열어 차례로 돌리고, 결과와 콘솔 오류·경고를 Captures/playtest_report.txt에 모은다.
     /// 메뉴 ShadowProtocol/Test/Run Playtest Suite, 또는 명령줄
     /// Unity.exe -projectPath . -executeMethod ShadowProtocol.EditorTools.ShadowProtocolPlaytest.RunAll -playtest-exit
-    /// (-playtest-exit면 끝나고 에디터를 닫는다. -playtest-only <글자>면 이름에 그 글자가 든 시험만. 플레이 모드 진입 때 도메인이 다시 올라오므로 진행 상태는 SessionState에 둔다)
+    /// (-playtest-exit면 끝나고 에디터를 닫는다. -playtest-only <글자,글자>면 이름에 그 글자가 든 시험만, -playtest-audit면 MotionAuditRecorder로 관절·튐·사진을 Captures/motion_audit에 남긴다. 플레이 모드 진입 때 도메인이 다시 올라오므로 진행 상태는 SessionState에 둔다)
     /// </summary>
     [InitializeOnLoad]
     public static class ShadowProtocolPlaytest
     {
-        const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only";
+        const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only", KAudit = "SP_PT_Audit";
         const string ReportPath = "Captures/playtest_report.txt";
         const double CaseTimeout = 900; // 실제 시간(초)
 
@@ -47,6 +47,7 @@ namespace ShadowProtocol.EditorTools
         static Case Probe(string name, Action start, Func<bool> running, Func<string> report) => new Case { name = name, start = start, running = running, report = report };
 
         static double phaseStart;
+        static MotionAuditRecorder recorder;
         static int settleFrames;
 
         static ShadowProtocolPlaytest()
@@ -68,6 +69,7 @@ namespace ShadowProtocol.EditorTools
             SessionState.SetBool(KExit, Array.IndexOf(args, "-playtest-exit") >= 0);
             int o = Array.IndexOf(args, "-playtest-only");
             SessionState.SetString(KOnly, o >= 0 && o + 1 < args.Length ? args[o + 1] : "");
+            SessionState.SetBool(KAudit, Array.IndexOf(args, "-playtest-audit") >= 0);
             Application.logMessageReceived -= OnLog;
             Application.logMessageReceived += OnLog;
             EditorApplication.update -= Tick;
@@ -94,7 +96,7 @@ namespace ShadowProtocol.EditorTools
                 case "enter":
                     if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
                     string only = SessionState.GetString(KOnly, "");
-                    if (only.Length > 0 && !c.name.Contains(only)) { SessionState.SetInt(KIdx, idx + 1); return; }
+                    if (only.Length > 0 && Array.FindIndex(only.Split(','), w => c.name.Contains(w.Trim())) < 0) { SessionState.SetInt(KIdx, idx + 1); return; }
                     if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
                     SessionState.SetString(KErr, "");
                     SessionState.SetString(KPhase, "settle");
@@ -107,6 +109,7 @@ namespace ShadowProtocol.EditorTools
                     if (++settleFrames < 30) return;
                     phaseStart = EditorApplication.timeSinceStartup;
                     SessionState.SetString(KPhase, "run");
+                    if (SessionState.GetBool(KAudit, false)) recorder = MotionAuditRecorder.Attach(c.name.Split('(')[0].Trim().Replace(' ', '_'), "Captures/motion_audit");
                     try { c.start(); }
                     catch (Exception e) { Append(c.name, "시작 실패: " + e); Next(idx); }
                     break;
@@ -116,6 +119,7 @@ namespace ShadowProtocol.EditorTools
                     if (EditorApplication.isPlaying && c.running() && !timedOut) return;
                     string rep = "";
                     try { rep = c.report(); } catch (Exception e) { rep = "보고 읽기 실패: " + e.Message; }
+                    if (recorder != null) { rep += "\n" + recorder.Flush(); recorder = null; }
                     Append(c.name, (timedOut ? $"[실제 시간 {CaseTimeout:0}초 초과로 중단]\n" : "") + (!EditorApplication.isPlaying ? "[플레이 모드가 먼저 끝남]\n" : "") + rep);
                     Next(idx);
                     break;

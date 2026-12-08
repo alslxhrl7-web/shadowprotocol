@@ -592,7 +592,16 @@ namespace ShadowProtocol
             if (trigger != 0 && assassinAnim != null)
             {
                 assassinAnim.SetFloat(HAssassinSpeed, speed);
-                assassinAnim.SetTrigger(trigger);
+                // 2026-12-08 동작 검수: 애니메이터의 Any State 전환(0.05초)으로 들어가면 웅크린 자세 → 선 자세(지상), 웅크림 → 도약(공중)이
+                // 한두 프레임에 바뀌어 튀었다 → 상태 이름(트리거와 같음)으로 직접 크로스페이드(지상 0.2초, 공중 0.12초), 시작 지점은 같게
+                if (assassinAnim.HasState(0, trigger))
+                {
+                    bool ground = trigger == HAssassinGround;
+                    float off = ground ? (hasStandStab ? 0f : ShadowProtocolAssassinTiming.GroundStartFrame / ShadowProtocolAssassinTiming.Fps)
+                                       : ShadowProtocolAssassinTiming.AirStartFrame / ShadowProtocolAssassinTiming.Fps;
+                    assassinAnim.CrossFadeInFixedTime(trigger, ground ? 0.2f : 0.12f, 0, off);
+                }
+                else assassinAnim.SetTrigger(trigger);
             }
             else if (pose != null) { pose.assassinReach = impact; pose.PlayAssassinate(g); }
 

@@ -228,3 +228,15 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
 - 고친 것: ① 공중 암살 착지 자리가 상자(Crate_E1) 안이라 조작 복귀 때 0.69m 튐 → `PlayerTools.AirLandingDir`가 착지 캡슐이 비는 방향(경비 중심으로 배치를 0/±30/±60/±90/±135/180° 돌림)을 고른다(튐 0). ② HDRP에서 효과 없는 `layerCullSpherical` 경고 제거.
 - 남은 것: 경사로 내리막 출발·경사 정지 때 디딘 발 미끄러짐 3프레임 최대 6cm(12-04 기록 1프레임 2.9cm보다 늘어남), 전투 경비 2명은 막기 없이 공격만 하는 시험에서 짐(밸런스 확인 필요), 암살 끝 높이 4cm 한 프레임 내려앉음, 봇 실행 중 유니티 내부 JobTempAlloc 경고.
 - 그래픽(Claude API 키 작업자 Opus 5.5가 작성, 검토 후 반영): 시작 표시판 색을 바랜 도료(0.13,0.17,0.24)로·남은 `_EmissionColor` 제거, 달빛 색을 `ShadowProtocolHDRP.MoonColor` 한 곳으로·0.9 lux·색 온도 끔, 하늘 지평선 0.040→0.068, SplitToning 아주 약하게. 반영은 `ShadowProtocol/HDRP/Apply To Open Scene`(씬 전체 다시 만들기 아님). 전후 그림 `Captures/gfx_20261208_*`. 자동 검증 PASS 164fps.
+
+## 9. 2026-12-08 동작 검수·수정 (API 작업자 Opus 검수 + 직접 확인)
+- 도구: `MotionAuditRecorder.cs`(에디터 전용, 매 프레임 휴머노이드 근육값·자세 튐·0.1초마다 앞/옆 사진) — Playtest `-playtest-audit`로 붙음 → `Captures/motion_audit/<시험>/`.
+  `Editor/ShadowProtocolClipDump.cs`: 클립만 게임 모델에 입혀 뼈 위치 CSV(`Captures/clip_dump/`) — 클립 자체 문제인지 게임 보정 문제인지 가를 때.
+- 고친 것(모두 `CharacterProceduralPose.cs` 중심):
+  - 슬라이드: Mixamo Running Slide가 GHOST-7에서 상체가 오른쪽 옆으로 65° 쓰러지고 어깨선이 92°까지 비틀려 엎어진 것처럼 보임 → `UprightTorso`(옆 12°만, 뒤로 최대 42°)·`UntwistTorso`(비틀림 30°까지), `ParkourController.SlideClip`이 `slideUpright` 가중.
+  - 웅크려 걷기 보폭: 클립이 한 걸음 약 0.95m 깊은 런지(뒷무릎 바닥 13cm) → 걷는 동안 발 앞뒤 거리 0.62배·골반 +6cm, `CharacterAnimDriver`가 `CrouchStrideNow`만큼 재생을 빠르게(한 걸음 약 0.6m·분당 120걸음).
+  - 서서 걷기 팔: 팔꿈치 편 막대 팔 → `ApplyWalkArms`(흔들림 중심 앞 6°, 팔꿈치 14°+앞으로 올 때 더, 흔들림 0.8배).
+  - 순간 이동(1m/프레임 넘음) 때 발 고정 즉시 초기화(배치 직후 다리를 옛 발자리로 뻗던 L자 자세), 머리 꺾임 상한 32°(피격 클립 목 채찍질 +1.6 → +0.8), 급제동 상체 버팀 9°, 다리 IK 무릎 방향을 다리가 펴질수록 몸 앞쪽으로 섞음.
+  - `PlayerTools.AssassinRoutine`: 암살 진입을 Any State 0.05초 대신 크로스페이드(지상 0.2·공중 0.12초) — 자세 튐 지상 17→8, 공중 39→22프레임.
+- 판정만(안 고침): 칼 런지 시작 허벅지 비틀림 한 프레임 1.9 변화는 무릎이 끝까지 펴질 때 근육값 분해가 비틀림을 허벅지↔정강이로 다시 나누는 계산 현상(사진상 무릎 돌아감 없음). 지상 암살 '순간 이동'은 기록 카메라가 캐릭터를 따라 돈 것(실제 1.27m를 슬로모션으로 접근).
+- 남은 것: 뛰어넘기가 허리 높이 장애물을 머리부터 수평 다이빙(클립 교체 필요), 막기 자세 없음, 피격 때 다리가 곧음(클립 수정 필요), 엄지·오른어깨 근육값이 늘 범위 밖(아바타 근육 범위 설정, 보기엔 정상).

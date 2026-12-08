@@ -13,6 +13,7 @@ namespace ShadowProtocol
         public Transform mover;
         public PlayerController player;
         public GuardAI guard;
+        CharacterProceduralPose pose;
 
         [Header("클립 고유 속도(m/s)")]
         public float runNatural = 3.2f;
@@ -64,6 +65,7 @@ namespace ShadowProtocol
             if (mover == null) mover = transform.parent != null ? transform.parent : transform;
             if (player == null) player = GetComponentInParent<PlayerController>();
             if (guard == null) guard = GetComponentInParent<GuardAI>();
+            pose = GetComponent<CharacterProceduralPose>();
             last = mover.position;
             if (anim.runtimeAnimatorController != null)
             {
@@ -127,7 +129,9 @@ namespace ShadowProtocol
                 scale = 1f;
                 if (crouch > 0.5f)
                 {
-                    if (v > crouchWalkNatural * 0.35f) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / crouchWalkNatural, 0.55f, maxMoveScale); }
+                    // 보폭을 줄인 만큼(CharacterProceduralPose.CrouchStrideNow) 걸음을 빠르게 — 발이 미끄러지지 않게(2026-12-08)
+                    float stride = pose != null ? pose.CrouchStrideNow : 1f;
+                    if (v > crouchWalkNatural * 0.35f) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / (crouchWalkNatural * stride), 0.55f, maxMoveScale); }
                 }
                 else if (player.IsRunning)
                 { animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale); }
