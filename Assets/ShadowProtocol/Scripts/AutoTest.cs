@@ -132,6 +132,8 @@ namespace ShadowProtocol
             string shotDir = ArgValue("-autotest-shots");
             if (!string.IsNullOrEmpty(shotDir) && player != null) yield return Shots(player, shownRenderers, shotDir);
             if (HasArg("-autotest-perf") && player != null) yield return Perf(player, shownRenderers);
+            if (HasArg("-autotest-passes") && player != null) yield return Passes(player, shownRenderers);
+            if (HasArg("-autotest-play") && player != null) yield return PlayLike(player, shownRenderers, oldVSync);
             yield return null;
             Application.Quit();
         }
@@ -245,6 +247,106 @@ namespace ShadowProtocol
             }
             foreach (var c in canvases) if (c != null) c.enabled = true;
             Debug.Log($"[AutoTest] 효과별 시간(ms, GPU/프레임/렌더 스레드, {Screen.width}×{Screen.height}){sb}");
+        }
+
+        /// <summary>-autotest-play: 실제 플레이와 같은 조건(HUD 켜짐, 경비 순찰, 품질 단계의 vSync)으로 8초씩 프레임 시간을 잰다.
+        /// vSync 켬/끔 두 번. 앞 측정들은 HUD를 끄고 vSync를 끈 GPU 순수 비용이다.</summary>
+        IEnumerator PlayLike(PlayerController player, List<Renderer> shown, int qualityVSync)
+        {
+            foreach (var g in new List<GuardAI>(GuardAI.All)) if (g != null) { g.enabled = true; var a = g.GetComponent<NavMeshAgent>(); if (a != null && a.isOnNavMesh) a.isStopped = false; }
+            foreach (var r in shown) if (r != null) r.enabled = true;
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (c.isRootCanvas) c.enabled = true;
+            var cc = player.GetComponent<CharacterController>();
+            player.enabled = true;
+            var tpc = FindAnyObjectByType<ThirdPersonCamera>();
+            var v = Views[1];
+            if (cc != null) cc.enabled = false;
+            player.transform.SetPositionAndRotation(new Vector3(v[0], v[1], v[2]), Quaternion.Euler(0f, v[3], 0f));
+            Physics.SyncTransforms();
+            if (cc != null) cc.enabled = true;
+            if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
+            var timings = new FrameTiming[1];
+            var sb = new StringBuilder();
+            foreach (int vs in new[] { qualityVSync, 0 })
+            {
+                QualitySettings.vSyncCount = vs;
+                var fr = new List<float>(); var gpu = new List<float>(); var cpu = new List<float>();
+                float t = 0f;
+                while (t < 8f)
+                {
+                    yield return null;
+                    t += Time.unscaledDeltaTime;
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (t < 2f) continue;
+                    fr.Add(Time.unscaledDeltaTime * 1000f);
+                    if (FrameTimingManager.GetLatestTimings(1, timings) > 0) { if (timings[0].gpuFrameTime > 0) gpu.Add((float)timings[0].gpuFrameTime); cpu.Add((float)timings[0].cpuMainThreadFrameTime); }
+                }
+                sb.Append($" [vSync {vs}] 프레임 {Avg(fr):0.0}ms = {1000f / Mathf.Max(0.01f, Avg(fr)):0}fps (느린 5% {Pct(fr, 0.95f):0.0}ms) GPU {Avg(gpu):0.0}ms CPU 주 스레드 {Avg(cpu):0.0}ms;");
+            }
+            QualitySettings.vSyncCount = qualityVSync;
+            Debug.Log($"[AutoTest] 실제 플레이 조건(02_main_hall, HUD·경비 켬, 화면 {Screen.currentResolution.refreshRateRatio.value:0}Hz, 품질 {QualitySettings.names[QualitySettings.GetQualityLevel()]}, 전체화면 {Screen.fullScreenMode}):{sb}");
+        }
+
+        /// <summary>-autotest-passes(개발 빌드 전용): HDRP 내부 측정기(HDProfileId 전체)를 켜고 5시점마다 렌더 단계별 GPU 시간(1초 평균) 상위 30개를 남긴다.
+        /// 단계가 겹쳐(바깥 단계가 안쪽을 포함) 합계는 프레임 시간보다 크다.</summary>
+        IEnumerator Passes(PlayerController player, List<Renderer> shown)
+        {
+            var idType = System.Type.GetType("UnityEngine.Rendering.HighDefinition.HDProfileId, Unity.RenderPipelines.HighDefinition.Runtime");
+            if (idType == null) { Debug.LogWarning("[AutoTest] HDProfileId 형식을 찾지 못함"); yield break; }
+            System.Reflection.MethodInfo getM = null;
+            foreach (var m in typeof(UnityEngine.Rendering.ProfilingSampler).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+                if (m.Name == "Get" && m.IsGenericMethodDefinition) { getM = m.MakeGenericMethod(idType); break; }
+            var samplers = new List<(string name, UnityEngine.Rendering.ProfilingSampler s)>();
+            foreach (var v in System.Enum.GetValues(idType))
+            {
+                var smp = getM.Invoke(null, new[] { v }) as UnityEngine.Rendering.ProfilingSampler;
+                if (smp == null) continue;
+                smp.enableRecording = true;
+                samplers.Add((v.ToString(), smp));
+            }
+            foreach (var g in new List<GuardAI>(GuardAI.All)) if (g != null) { g.enabled = false; var a = g.GetComponent<NavMeshAgent>(); if (a != null && a.isOnNavMesh) a.isStopped = true; }
+            foreach (var r in shown) if (r != null) r.enabled = true;
+            var cc = player.GetComponent<CharacterController>();
+            player.enabled = true;
+            var tpc = FindAnyObjectByType<ThirdPersonCamera>();
+            var canvases = new List<Canvas>();
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (c.enabled && c.isRootCanvas) canvases.Add(c);
+            foreach (var c in canvases) c.enabled = false;
+            QualitySettings.vSyncCount = 0;
+            var timings = new FrameTiming[1];
+            var sb = new StringBuilder();
+            for (int i = 0; i < 5; i++)
+            {
+                var v = Views[i];
+                if (cc != null) cc.enabled = false;
+                player.transform.SetPositionAndRotation(new Vector3(v[0], v[1], v[2]), Quaternion.Euler(0f, v[3], 0f));
+                Physics.SyncTransforms();
+                if (cc != null) cc.enabled = true;
+                if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
+                var sum = new float[samplers.Count];
+                var cpu = new float[samplers.Count];
+                var gpuF = new List<float>();
+                int frames = 0;
+                float t = 0f;
+                while (t < 2.5f)
+                {
+                    yield return null;
+                    t += Time.unscaledDeltaTime;
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (t < 1.5f) continue;
+                    frames++;
+                    for (int k = 0; k < samplers.Count; k++) { sum[k] += samplers[k].s.gpuElapsedTime; cpu[k] += samplers[k].s.cpuElapsedTime; }
+                    if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) gpuF.Add((float)timings[0].gpuFrameTime);
+                }
+                var idx = new List<int>();
+                for (int k = 0; k < samplers.Count; k++) if (sum[k] > 0f) idx.Add(k);
+                idx.Sort((x, y) => sum[y].CompareTo(sum[x]));
+                sb.Append(System.Environment.NewLine + $"[AutoTest] 단계별 {ViewNames[i]} (프레임 GPU {Avg(gpuF):0.00}ms, {frames}프레임 평균, GPU ms / CPU ms):");
+                for (int n = 0; n < Mathf.Min(30, idx.Count); n++)
+                    sb.Append(System.Environment.NewLine + $"    {sum[idx[n]] / Mathf.Max(1, frames),6:0.00}  {cpu[idx[n]] / Mathf.Max(1, frames),6:0.00}  {samplers[idx[n]].name}");
+            }
+            foreach (var c in canvases) if (c != null) c.enabled = true;
+            Debug.Log($"[AutoTest] 렌더 단계별 GPU 시간({Screen.width}×{Screen.height}, 측정기 {samplers.Count}개){sb}");
         }
 
         /// <summary>-autotest-shots &lt;폴더&gt;: 실제 실행 화면(실시간, HUD 숨김 — 키패드만 UI 포함)을 시점마다 3.5초 뒤 찍고 그 시점 GPU 시간을 잰다.

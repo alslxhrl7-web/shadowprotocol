@@ -390,8 +390,15 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
   - 원인: `ProjectSettings`의 `gpuSkinning 0`·`meshDeformation 0`(CPU 스키닝, 첫 커밋 빌트인 시절부터). → `ShadowProtocolHDRP.EnsurePipeline`이 `PlayerSettings.meshDeformation = GPUBatched`로 맞춘다.
   - 함께: SSGI 절반 해상도(`fullResolutionSS` 끔, 11~14 → 약 5ms).
   - 시험했지만 쓰지 않은 것: 스포트 그림자 캐시(정적 물체는 켤 때 한 번). GPU 스키닝 뒤 이득이 0.3~0.8ms뿐이라 캐시 아틀라스 VRAM 256MB와 움직이는 물체 그림자가 남을 위험을 감수할 값이 아니었다. 진단 함수 `ShadowProtocolHDRP.ReportDynamicCastersBatch`(그림자를 매 프레임 그리는 렌더러를 삼각형 순으로, `-report-all`이면 전체)는 남겼다.
-  - 남은 비용(1080p): SSGI 약 5.3ms, 볼륨 안개 약 2.5ms, 그림자 전체 약 2.5ms. 60fps를 확실히 하려면 SSGI를 끄는 품질 단계나 업스케일링이 필요하다.
+  - ~~남은 비용(1080p): SSGI 약 5.3ms … 60fps를 확실히 하려면 SSGI를 끄는 품질 단계가 필요하다~~ → 아래 "프레임 원인 재조사"로 정정. 18~20ms는 그 시각(16:51~17:03) PC 쪽 GPU 부하가 겹친 값이었다.
   - 씬 조명·볼륨만 다시 적용: `ShadowProtocolHDRP.ApplyToSceneBatch`(배치, 씬 전체 다시 만들기 없음).
   - 확인: `-autotest` PASS(경비 6명 NavMesh 위, 순찰 5명 이동, 오류 0), 6시점 화면이 바꾸기 전과 같음.
 - **키패드 창 겹침**(`GameUI.BuildPuzzles`): 버튼 기준점이 가운데라 첫 줄 위쪽이 입력 칸과 14px 겹쳤다 → 버튼을 40px 내리고 창 높이 700 → 750. 힌트 버튼 글자가 두 줄로 넘쳐 "힌트 +20초"로 줄이고, 소음 안내는 창 아래 안내문으로 옮겼다. 확인 `Captures/gfx_1209_ui/hdrp_06_puzzle_keypad.png`.
 - **다음 다듬기 후보**(우선순위): ① 60fps 확보용 그래픽 품질 단계(설정 화면, 보통 = SSGI 끔 등) ② 조명 아트 디렉션(홀 바닥 과노출, 구역별 명암·색 대비로 숨을 곳이 보이게) ③ 임시 티 나는 요소(시작 매트, 서버실 초록 큐브 — 주제가 정해지면 목표물과 함께) ④ 캣워크 근접 카메라에서 반투명 주인공의 안쪽 면 비침 ⑤ UI 디자인 통일(패널·글꼴·아이콘) ⑥ 타이틀·결과 화면 연출, 적응형 경비가 바뀐 내용을 결과 화면에서 보여 주기.
+- **프레임 원인 재조사**(사용자 "프레임 안 나오는 이유 찾아봐", 2026-12-09 18시):
+  - 같은 빌드·같은 5시점이 16:51~17:03 측정에서는 GPU 18~20ms, 17:58 이후에는 9.3~10.9ms. 게임 쪽 변경은 키패드 UI뿐(렌더링 무관). 그 사이 계속 전원 연결(`powercfg /batteryreport` 확인)이라 배터리 탓은 아니고, 당시 다른 프로그램의 GPU 사용 같은 외부 부하로 본다(원인 프로그램은 특정하지 못함). 측정 중 GPU는 118W·사용률 100%로 정상 동작(`nvidia-smi`).
+  - → 그 앞의 비교(인물 그림자 끔 −20ms, CPU → GPU 스키닝 2.5배)는 같은 실행 안의 상대 비교라 결론은 그대로지만, 절댓값(43~57ms)은 같은 외부 부하로 부풀었을 수 있다.
+  - **현재 실제 플레이 조건**(`-autotest-play`: HUD·경비 켬, Ultra의 vSync 켬, 144Hz 화면): 메인 홀 1080p 창 모드 **89~91fps**(느린 5% 13.9ms), vSync 끔 100fps. GPU 10ms, CPU 주 스레드 5ms → GPU 쪽이 한계지만 60fps에 여유가 있다.
+  - 렌더 단계별(개발 빌드 `BuildWindowsDev` + `-autotest-passes`, HDRP 내부 측정기 1초 평균, 메인 홀): 전체 10.0ms 중 그림자 맵 1.9, 지연 조명 1.1, SSGI(추적 0.7 + 잡음 제거 1.0 + 업스케일 0.1) 1.8, 후처리 0.8, G버퍼 0.4, 색 피라미드 0.3, TAA 0.3. 크게 튀는 단계는 없다.
+  - 사용자가 낮은 프레임을 본 곳으로 남는 후보: ① itch.io·오늘 이전 빌드(모두 CPU 스키닝 — 위 원인 그대로) ② Unity 에디터 플레이 모드(씬 뷰까지 두 번 그리고 에디터 비용, 측정 안 함) ③ 다른 GPU 사용 프로그램과 동시 실행(오후 측정처럼 GPU 시간이 두 배).
+  - 측정 인자 정리: `-autotest-perf`(효과별 끄기 비교), `-autotest-passes`(단계별, 개발 빌드에서만 값이 나옴), `-autotest-play`(실제 플레이 조건 fps). 여러 개를 함께 줘도 된다.
