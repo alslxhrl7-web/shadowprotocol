@@ -367,3 +367,15 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
     - 왜: Unity 내부(렌더·작업 시스템)가 종료할 때 내는 경고다. 우리 코드에서 나는 것이 아니고, 이전 실행에도 늘 있었다. 시험 결과와 무관하다.
   - 실행법: `Tools/run_playtest.sh <이름> [거르기] [최대 초]`(Git Bash). 예: `Tools/run_playtest.sh full9 "" 1800`.
   - 자료: `Captures/playtest_report_r1~r28.txt`, `playtest_report_full8.txt`, 로그 `Captures/playtest_r1.log`(①), `playtest_r22.log`(②), `playtest_r15.log`(③).
+- **남은 세 가지 해결(2026-12-09, 사용자 "다 해결해봐")**: 모두 `CharacterProceduralPose.cs`.
+  - ① **경사로 허벅지 범위 넘음 9 → 0** (`SpillThighToPelvis`):
+    - 왜: 두 허벅지는 거의 같은 축이라 골반을 돌리면 한쪽은 줄고 다른 쪽은 는다. 예전엔 더 넘은 쪽만 맞춰, 오르막 달리기처럼 다리가 앞뒤로 크게 벌어지면 반대쪽을 넘겼다.
+    - 고침: 두 허벅지가 모두 범위 안에 드는 골반 각 구간을 구해 0에 가장 가까운 값을 쓴다. 구간이 없으면 가운데 값을 쓴다. 남은 몫은 발이 붙잡혀 있지 않은 다리만 허벅지를 직접 돌린다(고정 가중치만큼 남김). 발 고정이 꺼진 동안에는 `RepinFeet` 뒤에 한 번 더 부른다(바닥에서 발을 올리면 허벅지가 다시 넘었다).
+  - ② **공중 암살 보정 튐 25 → 15~16** (뼈 튐 31 → 23~24):
+    - F32 몸 전체 튐 9.8cm: 클립이 도약 중간(48프레임)부터 재생돼 골반이 몸 기준 초속 4~5m로 솟는데, 직전엔 서 있었다. → 관성 블렌드가 위치뿐 아니라 **속도도 잇는다**(`popMatchVel`): 사건 다음 프레임에 "직전 속도 − 클립 속도"를 재고 g(t) = t·(1 − t/T)²로 더했다 뺀다. 상한 `popMatchMaxLin` 6m/s, `popMatchMaxAng` 1500°/s. 이때 팔꿈치가 넘어서 속도 블렌드 중에는 `ClampMuscles(bodyLimits)`를 다시 건다.
+    - F38~52 정강이 흔들림: 클립이 몸을 빠르게 옮길 때(`releaseCarrySpeed` 3m/s 초과) 고정점을 몸과 같이 옮기고 바닥 맞춤(plantK)을 바로 뺀다.
+    - 착지 F144~145 골반 12°·허벅지 27.8°: 바닥 아래 발을 한 프레임에 들어 올려 허벅지가 12.7° 꺾였다. → 발 고정이 꺼진 동안 올리는 양을 SmoothDamp(`releaseLiftSmooth` 0.04초, 내릴 때는 바로)로. 골반 튐 사라짐, 허벅지 16.6°.
+    - **늦게 잡는 다리에는 속도를 잇지 않는다**(`popMatchLateLegs` = false): 전체 시험(full9)에서 뛰어넘기 슬라이드 시작에 Right Upper Leg Front-Back +1.32(3프레임), 제자리 뛰어넘기 Left Lower Leg Stretch +1.03이 새로 생겼다. 발 고정이 꺼진 사건의 다리는 `PopFilterLate`(모든 한계 보정 뒤)에서 더해져서, 달리던 허벅지 각속도가 그대로 이어졌다. 속도 맞춤을 끄면 둘 다 0이 되는 것으로 확인했다. 다리 속도만 빼자 둘 다 0, 공중 암살 개선은 유지됐다(`playtest_report_legfix1.txt`).
+    - 남은 공중 암살 보정 튐: F141 RightFoot 21°, F146~149 팔(클립도 11~13° 튐), F157~158 다리 위치(원인 미조사), F211~212 끝 사건 LeftLowerLeg 23.8°(클립 13.7°).
+  - ③ manifest claudehand: 위 ③ 참고(커밋 4f53f14).
+  - 전체 시험 full9(위 수정 전 다리 속도 포함) 대비 full8: 경사로 범위 넘음 9 → 0, 공중 암살 31/25 → 23/15, 나머지는 실행마다 흔들리는 폭(봇 HallQuiet 뼈 튐 767 → 781 등) 안. 전투 선공 Right Arm Twist −1.07 한 프레임(F84)은 속도 맞춤을 끈 실행에서도 나와 이번 수정과 무관하다(남은 것).

@@ -319,6 +319,7 @@ namespace ShadowProtocol
             popPrevFinal = new Quaternion[popBones.Length];
             popPrev2Final = new Quaternion[popBones.Length];
             popOffset = new Quaternion[popBones.Length];
+            popRaw0 = new Quaternion[popBones.Length]; popPrevAng = new Vector3[popBones.Length]; popAngV0 = new Vector3[popBones.Length];
             popPred = new Quaternion[popBones.Length];
             popIsLeg = new bool[popBones.Length];
             for (int i = 0; i < popBones.Length; i++)
@@ -863,6 +864,7 @@ namespace ShadowProtocol
             public float liftOut, buriedT, settleLeft, overReach;
             // 2026-12-08: 고정이 꺼진 동안 걸러 낸 발 아래 바닥 높이(m)와 그 값이 있는지
             public float groundS; public bool hasGroundS;
+            public float liftS, liftV; // 고정이 꺼진 동안 바닥 들기를 부드럽게 따라간 값(2026-12-09)
         }
         FootLock lLock, rLock;
         float reachDrop, reachDropVel; // 디딘 다리가 닿도록 골반을 내린 높이(m, 5차)
@@ -927,7 +929,11 @@ namespace ShadowProtocol
             float moverSpd = dt > 1e-5f ? moverFlat.magnitude / dt : 0f;
             bool teleported = hasFeetMoverPos && (moverStep > 0.5f || (moverFlat.magnitude > 0.15f && moverSpd > prevMoverSpd * 3f + 2.5f));
             prevMoverSpd = teleported ? 0f : moverSpd;
-            if (teleported)
+            // 2026-12-09: 고정이 꺼진 채(암살·파쿠르) 몸이 스크립트로 빠르게 옮겨질 때도 같이 옮긴다. 공중 암살 이륙에서 발을 놓는 0.12초 동안
+            // 고정점이 월드에 남아 몸(초속 4~5m)이 떠나는 만큼 다리가 뒤로 끌렸다가 놓이며 정강이가 6~10°/프레임 흔들렸다(F38~52, 클립 0.3)
+            // → 몸 기준으로 섞이게(놓는 동안 다리 모양이 몸 기준 직전 자세에서 클립으로 이어짐)
+            bool carry = hasFeetMoverPos && !teleported && !lockAllowed && dt > 1e-5f && moverStep / dt > releaseCarrySpeed;
+            if (teleported || carry)
             {
                 Quaternion dq = mover.rotation * Quaternion.Inverse(feetMoverRot);
                 Vector3 oldP = feetMoverPos, newP = mover.position;
@@ -1119,7 +1125,10 @@ namespace ShadowProtocol
                     }
                 }
                 // 디딘 발은 바닥에 정확히(lift = −sole) — 6차: 붙을 때·뗄 때 plantSettleTime에 걸쳐 SmoothStep으로(5차는 w > 0.5인 프레임에 한 번에)
-                f.plantK = Mathf.MoveTowards(f.plantK, f.locked ? 1f : 0f, dt / Mathf.Max(0.01f, plantSettleTime));
+                // 2026-12-09: 고정이 꺼진 채 몸이 스크립트로 빠르게 떠나면(carry, 공중 암살 이륙) 바로 뺀다. 0.08초에 걸쳐 빼는 동안 몸은 솟는데
+                // 발은 바닥 높이로 붙잡혀(−sole이 몸이 오른 만큼 커짐) 다리가 아래로 당겨졌다가 빠지며 펴졌다(F38~52 정강이 6~10°/프레임, 빠지는 속도 최대 2.535초와 일치).
+                // 떠나는 순간엔 발이 바닥에 있어 lift ≈ 0이라 바로 빼도 튀지 않는다
+                f.plantK = Mathf.MoveTowards(f.plantK, f.locked ? 1f : 0f, dt / Mathf.Max(0.01f, carry && !f.locked ? 0.01f : plantSettleTime));
                 float pk = f.plantK * f.plantK * (3f - 2f * f.plantK);
                 float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
                 // 휘두르는 발은 최소 높이까지(VARCO 걷기는 내딛는 발 뒤꿈치가 바닥을 긁으며 지나간다)
@@ -1153,6 +1162,16 @@ namespace ShadowProtocol
                     if (arc > 0f) lift = Mathf.Max(lift, -sole + arc * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ws)));
                 }
                 if (lift < 0f) lift = 0f;              // 내리는 것은 디딘 발만(바로 아래 pk로)
+                // 2026-12-09: 고정이 꺼진 채 클립 발이 바닥을 빠르게 뚫으면(공중 암살 착지: 뒤로 뻗는 왼발이 바닥 15cm 아래로) 한 프레임에 들어 올려
+                // 허벅지가 한 프레임 12.7° 꺾이고(f145 −4.8° → f146 −17.5°), 이어 골반 나눔이 그것을 골반 12°/프레임으로 옮겼다(착지 F144~145).
+                // → 고정이 꺼진 동안엔 들기가 늘어날 때만 releaseLiftSmooth초 SmoothDamp로 따라간다(두세 프레임 몇 cm 묻히는 대신 꺾이지 않음). 줄어들 땐 바로.
+                if (!lockAllowed && !f.locked)
+                {
+                    if (lift > f.liftS) f.liftS = Mathf.SmoothDamp(f.liftS, lift, ref f.liftV, Mathf.Max(0.005f, releaseLiftSmooth), Mathf.Infinity, dt);
+                    else { f.liftS = lift; f.liftV = 0f; }
+                    lift = f.liftS;
+                }
+                else { f.liftS = lift; f.liftV = 0f; }
                 lift = Mathf.Lerp(lift, -sole, pk);
                 // 휘두르는 발은 발끝 아래 바닥 기준으로도 최소 높이를 지킨다(경사로 오르막에서 발끝이 경사면을 긁으며 지나갔다)
                 if (f.toe != null && swingK > 0f)
@@ -1296,6 +1315,8 @@ namespace ShadowProtocol
         public float lockReleaseMotion = 0.12f;
         [Tooltip("암살 클립 재생(clipTakedown)이 시작될 때 발 고정을 놓는 시간(초)")]
         public float lockReleaseClip = 0.5f;
+        [Tooltip("고정이 꺼진 채 몸이 이보다 빠르게(m/s) 옮겨지면 풀리는 발 고정점도 같이 옮긴다(2026-12-09)")]
+        public float releaseCarrySpeed = 3f;
         [Tooltip("고정이 꺼진 채 풀리는 발의 목표를 다리 길이의 이 비율 안으로 당긴다(2026-12-08, 공중 암살 이륙)")]
         public float releaseReach = 0.95f;
         [Tooltip("그 상한 몇 m 앞부터 부드럽게 눌러 줄지")]
@@ -1378,6 +1399,8 @@ namespace ShadowProtocol
         public float liftOutSpeed = 1.5f;
         [Tooltip("고정이 꺼진 동안(뛰어넘기·암살 클립) 발 아래 바닥 높이를 따라가는 최대 속도(m/s) — 난간·상자 위를 지날 때 발이 한 프레임에 튀지 않게(2026-12-08)")]
         public float groundFollowSpeed = 1.5f;
+        [Tooltip("고정이 꺼진 동안 바닥 뚫은 발을 들어 올리는 SmoothDamp 시간(초, 2026-12-09 공중 암살 착지)")]
+        public float releaseLiftSmooth = 0.04f;
         [Tooltip("디딘 발이 떠 있을 때 내리는 최대 높이(m, 8차)")]
         public float plantDownMax = 0.08f;
 
@@ -1793,10 +1816,15 @@ namespace ShadowProtocol
             ClampMuscles(bodyLimits);
             VaultHandPlant();
             PopFilter(dt, PoseMode(lockAllowed));
+            // 속도 맞춤이 직전 속도를 이어 가는 동안은 범위를 한 번 더 지킨다(2026-12-09: 공중 암살 끝 F211 사건에 펴지던 팔꿈치가 이어 펴져 Forearm Stretch +1.07)
+            if (popGvNow > 0f) ClampMuscles(bodyLimits);
             FeetPass(dt, lockAllowed);
             SpillThighToPelvis(); // 11차: 뛰어넘기·암살 중에도(공중 암살 Left Upper Leg Front-Back −1.19 13프레임, 뛰어넘기 착지 +1.23)
             ClampMuscles(footLimits);
             RepinFeet(dt);
+            // 2026-12-09: 고정이 꺼진 동안엔 RepinFeet 안의 바닥 뚫음 올리기(LiftOutOfGround)가 묻힌 발을 들며 허벅지를 다시 범위 밖으로 밀 수 있다
+            // (공중 암살 착지 Left Upper Leg Front-Back −1.02 4프레임) → 붙잡힌 발이 없으니 한 번 더 나눈다
+            if (!lockAllowed) SpillThighToPelvis();
             FixMeasuredLimits(dt);
             PopFilterLate();
             PopRecordFinal();
@@ -2209,11 +2237,41 @@ namespace ShadowProtocol
                 if (Mathf.Abs(e) > Mathf.Abs(worst)) { worst = e; wAxis = m.bone.rotation * m.axis; }
             }
             if (Mathf.Abs(worst) < 0.05f) return;
-            float a = Mathf.Clamp(worst, -thighPelvisMax, thighPelvisMax);
+            // 2026-12-09: 두 허벅지는 거의 같은 축이라 골반을 돌리면 한쪽은 줄고 다른 쪽은 그만큼 는다. 예전엔 더 넘은 쪽만 맞춰
+            // 달리기에서 다리가 앞뒤로 크게 벌어지면(경사로 오르막 달리기 t 10.1 오른쪽 +1.19·왼쪽 −0.91) 반대쪽을 넘겼다
+            // → 두 허벅지가 모두 범위 안에 드는 골반 각 구간을 구해 0에 가장 가까운 값을, 구간이 없으면(벌어짐이 범위 폭보다 큼) 양쪽이 같은 만큼 넘는 가운데 값을 쓴다.
+            float aLo = float.NegativeInfinity, aHi = float.PositiveInfinity;
+            for (int i = 0; i < thighLimits.Length; i++)
+            {
+                var m = thighLimits[i];
+                float s = Vector3.Dot(m.bone.rotation * m.axis, wAxis); // 골반을 wAxis로 a만큼 돌리면 이 허벅지 관절각은 s·a만큼 준다
+                if (Mathf.Abs(s) < 0.3f) continue;
+                float th = TwistDeg(Quaternion.Inverse(m.zero) * m.bone.localRotation, m.axis);
+                float p = (th - m.lim * thighSpillLim * m.aPos) / s, q = (th - m.lim * thighSpillLim * m.aNeg) / s;
+                if (p > q) { float t = p; p = q; q = t; }
+                aLo = Mathf.Max(aLo, p); aHi = Mathf.Min(aHi, q);
+            }
+            float a = aLo <= aHi ? Mathf.Clamp(0f, aLo, aHi) : 0.5f * (aLo + aHi);
+            if (float.IsInfinity(a) || float.IsNaN(a)) a = worst;
+            a = Mathf.Clamp(a, -thighPelvisMax, thighPelvisMax);
             Quaternion sR = spine != null ? spine.rotation : Quaternion.identity, lR = lUpperLeg.rotation, rR = rUpperLeg.rotation;
             hips.rotation = Quaternion.AngleAxis(a, wAxis) * hips.rotation; // 부모가 같은 축으로 더 돌면 자식 관절각이 그만큼 준다(ClampMuscles 부모 몫과 같은 방식)
             if (spine != null) spine.rotation = sR;
             lUpperLeg.rotation = lR; rUpperLeg.rotation = rR;
+            // 골반으로 다 못 받은 몫: 발이 디뎌 붙잡혀 있지 않은 다리(휘두르는 다리)는 허벅지를 직접 돌려 범위 안으로(발이 같이 움직여도 공중이라 괜찮다).
+            // 디딘 다리는 발이 끌리므로 고정 가중치(w)만큼 남긴다. 넘친 양은 자세의 연속 함수라 보정도 이어진다.
+            for (int i = 0; i < thighLimits.Length; i++)
+            {
+                var m = thighLimits[i];
+                var fl = m.bone == lUpperLeg ? lLock : m.bone == rUpperLeg ? rLock : null;
+                float free = 1f;
+                if (fl != null) { float w = Mathf.Clamp01(fl.w); free = 1f - w * w * (3f - 2f * w); }
+                if (free < 0.001f) continue;
+                float th = TwistDeg(Quaternion.Inverse(m.zero) * m.bone.localRotation, m.axis);
+                float e = th - Mathf.Clamp(th, m.lim * thighSpillLim * m.aNeg, m.lim * thighSpillLim * m.aPos);
+                if (Mathf.Abs(e) < 0.05f) continue;
+                m.bone.rotation = Quaternion.AngleAxis(-e * free, m.bone.rotation * m.axis) * m.bone.rotation;
+            }
         }
 
         static (string, int)[] BuildBodyMuscleList()
@@ -2363,6 +2421,41 @@ namespace ShadowProtocol
         // 오른발이 한 프레임에 16°(800°/s로 돌기 시작) 튀었다(지상 암살·끌기 시험 F31).
         Quaternion[] popPred; bool[] popIsLeg; bool popLegsLate, popLatePending; float popKNow;
         float popHipDropApplied; // 이번 프레임 FeetPass가 더한 골반 내림(m) — 기록할 때 빼서 다음 프레임에 두 번 더하지 않게
+        // 속도 맞춤(2026-12-09): 예전 관성 블렌드는 위치(자세) 차이만 이어 붙여, 사건 다음 프레임부터 새 클립의 속도가 그대로 나왔다.
+        // 공중 암살은 도약 중간(48프레임)부터 재생해 클립 골반이 루트 기준 초속 4~5m로 솟고 허벅지가 초당 850~1100° 도는데,
+        // 직전엔 거의 서 있었으므로 그 속도가 한 프레임에 생겨 F32 몸 전체가 9.8cm/프레임², 허벅지 17~22°/프레임 튀었다.
+        // → 사건 다음 프레임에 "직전 속도 − 새 클립 속도"를 재고, 그 속도 차이를 g(t) = t·(1 − t/T)² 곡선으로 더했다가 뺀다
+        //   (g(0) = 0, g′(0) = 1 → 보이는 속도가 직전 속도에서 이어짐, 블렌드 끝 T에 g = g′ = 0).
+        [Tooltip("관성 블렌드에서 속도도 이어 붙인다(2026-12-09)")]
+        public bool popMatchVel = true;
+        [Tooltip("속도 맞춤 골반 속도 차이 상한(m/s)")]
+        public float popMatchMaxLin = 6f;
+        [Tooltip("속도 맞춤 뼈 각속도 차이 상한(도/초)")]
+        public float popMatchMaxAng = 1500f;
+        // 2026-12-09 전체 시험: 발 고정이 꺼진 사건(뛰어넘기 슬라이드 시작)에서 다리 속도 맞춤은 PopFilterLate, 즉 모든 한계 보정 뒤에 더해져
+        // 달리던 오른 허벅지 각속도가 슬라이드로 이어지며 Right Upper Leg Front-Back +1.32(3프레임), 제자리 뛰어넘기 Left Lower Leg Stretch +1.03.
+        // 속도 맞춤을 끄면 둘 다 0 → 늦게 잡는 다리에는 속도를 잇지 않는다(위치 차이 블렌드만, 이전과 같음).
+        [Tooltip("발 고정이 꺼진 사건(늦게 잡는 다리)에도 다리 속도를 이을지(한계 보정 뒤라 범위를 넘길 수 있음)")]
+        public bool popMatchLateLegs = false;
+        Quaternion[] popRaw0; Vector3[] popPrevAng, popAngV0;
+        Vector3 popRawHip0, popPrevHipVel, popHipV0;
+        float popPrevDt, popTv = -1f, popGvNow;
+        bool popVelPending, popVelLegPending;
+
+        static Vector3 AngVelDeg(Quaternion now, Quaternion before, float dt)
+        {
+            Quaternion d = now * Quaternion.Inverse(before);
+            d.ToAngleAxis(out float a, out Vector3 ax);
+            if (a > 180f) a -= 360f;
+            if (float.IsNaN(ax.x) || float.IsInfinity(ax.x) || dt <= 1e-6f) return Vector3.zero;
+            return ax * (a / dt);
+        }
+
+        static Quaternion RotFromVec(Vector3 v)
+        {
+            float m = v.magnitude;
+            return m > 1e-4f ? Quaternion.AngleAxis(m, v / m) : Quaternion.identity;
+        }
 
         /// <summary>보정 방식 묶음(사건 감지용 비트): 클립 재생·파쿠르·암살·제압·발 고정 허용</summary>
         int PoseMode(bool lockAllowed)
@@ -2419,25 +2512,57 @@ namespace ShadowProtocol
                 Vector3 hipPred = popPrevHipFinal + (popHasPrev2 ? Vector3.ClampMagnitude(popPrevHipFinal - popPrev2HipFinal, 0.05f) : Vector3.zero);
                 popHipOffset = hipPred - hipRaw;
                 popT = 0f;
+                // 속도 맞춤 준비: 이번 프레임 원래 자세와 사건 직전 속도(직전 두 최종 자세)
+                popVelPending = popMatchVel && popHasPrev2 && popPrevDt > 1e-5f;
+                popVelLegPending = popVelPending && popLegsLate && popMatchLateLegs;
+                popTv = -1f; popHipV0 = Vector3.zero;
+                popRawHip0 = hipRaw;
+                popPrevHipVel = popVelPending ? (popPrevHipFinal - popPrev2HipFinal) / popPrevDt : Vector3.zero;
+                for (int i = 0; i < popBones.Length; i++)
+                {
+                    popAngV0[i] = Vector3.zero;
+                    if (popBones[i] == null) continue;
+                    popRaw0[i] = popBones[i].localRotation; // 다리(늦게 잡는 사건)는 PopFilterLate에서 다시 잡는다
+                    popPrevAng[i] = popVelPending ? AngVelDeg(popPrevFinal[i], popPrev2Final[i], popPrevDt) : Vector3.zero;
+                }
             }
             popKNow = 0f;
             if (popT >= 0f)
             {
                 popT += dt;
                 float x = popT / Mathf.Max(0.02f, popBlendTime);
-                if (x >= 1f) popT = -1f;
+                if (x >= 1f) { popT = -1f; popTv = -1f; popVelPending = false; popVelLegPending = false; }
                 else
                 {
                     // 첫 프레임 k≈1(외삽 자세 = 속도 이어짐), 기울기 0에서 시작해 부드럽게 0으로
                     float k = 1f - Mathf.SmoothStep(0f, 1f, x);
                     popKNow = k;
+                    // 속도 맞춤: 사건 다음 프레임(popT > dt)에 새 클립 속도를 재고 직전 속도와의 차이를 정한다. 시작 시각은 사건 프레임(popT − dt)
+                    if (popVelPending && popT > dt + 1e-6f)
+                    {
+                        popVelPending = false;
+                        popTv = popT - dt;
+                        popHipV0 = Vector3.ClampMagnitude(popPrevHipVel - (hips.localPosition - popRawHip0) / dt, popMatchMaxLin);
+                        for (int i = 0; i < popBones.Length; i++)
+                        {
+                            var b = popBones[i];
+                            if (b == null || (popLegsLate && popIsLeg[i])) continue;
+                            popAngV0[i] = Vector3.ClampMagnitude(popPrevAng[i] - AngVelDeg(b.localRotation, popRaw0[i], dt), popMatchMaxAng);
+                        }
+                    }
+                    popGvNow = 0f;
+                    if (popTv >= 0f)
+                    {
+                        float tg = popT - popTv, T = Mathf.Max(0.02f, popBlendTime) - popTv;
+                        if (tg < T) { float u = 1f - tg / T; popGvNow = tg * u * u; }
+                    }
                     for (int i = 0; i < popBones.Length; i++)
                     {
                         var b = popBones[i];
                         if (b == null || (popLegsLate && popIsLeg[i])) continue;
-                        b.localRotation = Quaternion.Slerp(Quaternion.identity, popOffset[i], k) * b.localRotation;
+                        b.localRotation = RotFromVec(popAngV0[i] * popGvNow) * Quaternion.Slerp(Quaternion.identity, popOffset[i], k) * b.localRotation;
                     }
-                    hips.localPosition += popHipOffset * k;
+                    hips.localPosition += popHipOffset * k + popHipV0 * popGvNow;
                 }
             }
         }
@@ -2447,13 +2572,17 @@ namespace ShadowProtocol
         {
             if (popBones == null || !popLegsLate) return;
             if (popKNow <= 0f) { popLatePending = false; return; }
+            bool legVel = popVelLegPending && !popLatePending && popTv >= 0f; // 사건 다음 프레임: 다리 속도 차이를 잰다
+            float ldt = Mathf.Max(Time.deltaTime, 1e-5f);
             for (int i = 0; i < popBones.Length; i++)
             {
                 var b = popBones[i];
                 if (b == null || !popIsLeg[i]) continue;
-                if (popLatePending) popOffset[i] = popPred[i] * Quaternion.Inverse(b.localRotation);
-                b.localRotation = Quaternion.Slerp(Quaternion.identity, popOffset[i], popKNow) * b.localRotation;
+                if (popLatePending) { popOffset[i] = popPred[i] * Quaternion.Inverse(b.localRotation); popRaw0[i] = b.localRotation; }
+                if (legVel) popAngV0[i] = Vector3.ClampMagnitude(popPrevAng[i] - AngVelDeg(b.localRotation, popRaw0[i], ldt), popMatchMaxAng);
+                b.localRotation = RotFromVec(popAngV0[i] * popGvNow) * Quaternion.Slerp(Quaternion.identity, popOffset[i], popKNow) * b.localRotation;
             }
+            if (legVel) popVelLegPending = false;
             popLatePending = false;
         }
 
@@ -2467,6 +2596,7 @@ namespace ShadowProtocol
             for (int i = 0; i < popBones.Length; i++)
                 if (popBones[i] != null) { popPrev2Final[i] = popPrevFinal[i]; popPrevFinal[i] = popBones[i].localRotation; }
             popPrev2HipFinal = popPrevHipFinal;
+            popPrevDt = Time.deltaTime; // 속도 맞춤: 직전 두 최종 자세 사이 시간
             Vector3 hp = hips.localPosition;
             if (popHipDropApplied > 1e-5f && hips.parent != null) hp -= hips.parent.InverseTransformVector(Vector3.down * popHipDropApplied);
             popPrevHipFinal = hp;
