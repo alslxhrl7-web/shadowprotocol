@@ -868,7 +868,7 @@ namespace ShadowProtocol
             // 왼쪽 가운데(미니맵·목표·탐지 게이지를 가리지 않는다)
             Vector2 rc = new Vector2(0f, 0.5f), top = new Vector2(0.5f, 1f);
             // 키패드(오른쪽 가운데 — 게이지·경비 표시는 계속 보인다)
-            var kp = Panel("KeypadWindow", root, rc, rc, new Vector2(40f, 10f), new Vector2(520f, 700f), new Color(0.03f, 0.05f, 0.08f, 0.96f));
+            var kp = Panel("KeypadWindow", root, rc, rc, new Vector2(40f, 10f), new Vector2(520f, 750f), new Color(0.03f, 0.05f, 0.08f, 0.96f));
             kp.raycastTarget = true;
             keypadWin = kp.gameObject;
             var k = kp.transform;
@@ -879,17 +879,18 @@ namespace ShadowProtocol
             {
                 int d = i == 9 ? 0 : i + 1;
                 int col = i == 9 ? 1 : i % 3, row = i == 9 ? 3 : i / 3;
-                MakeButton(k, d.ToString(), top, new Vector2(-120f + col * 120f, -250f - row * 80f), new Vector2(104f, 68f), () => KeypadDigit(d));
+                // 2026-12-09: 버튼 기준점이 가운데라 첫 줄 위쪽이 입력 칸(−160~−230)과 겹쳤다 → 40 내림
+                MakeButton(k, d.ToString(), top, new Vector2(-120f + col * 120f, -290f - row * 80f), new Vector2(104f, 68f), () => KeypadDigit(d));
             }
-            MakeButton(k, "지우기", top, new Vector2(-120f, -490f), new Vector2(104f, 68f), () => { entry = ""; });
-            MakeButton(k, "입력", top, new Vector2(120f, -490f), new Vector2(104f, 68f), KeypadSubmit);
-            MakeButton(k, "힌트 (+20초·소음)", top, new Vector2(-110f, -570f), new Vector2(220f, 56f), () =>
+            MakeButton(k, "지우기", top, new Vector2(-120f, -530f), new Vector2(104f, 68f), () => { entry = ""; });
+            MakeButton(k, "입력", top, new Vector2(120f, -530f), new Vector2(104f, 68f), KeypadSubmit);
+            MakeButton(k, "힌트 +20초", top, new Vector2(-110f, -610f), new Vector2(220f, 56f), () =>
             {
                 if (curKeypad == null) return;
                 string h = curKeypad.Hint();
                 keypadInfo.text = h != null ? "힌트: " + h : "모든 조각을 이미 알고 있다";
             });
-            MakeButton(k, "닫기 (Esc)", top, new Vector2(120f, -570f), new Vector2(200f, 56f), ClosePuzzle);
+            MakeButton(k, "닫기 (Esc)", top, new Vector2(120f, -610f), new Vector2(200f, 56f), ClosePuzzle);
             keypadInfo = Label(k, "", 20, new Color(0.85f, 0.9f, 0.95f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(490f, 60f));
             keypadWin.SetActive(false);
 
@@ -924,7 +925,7 @@ namespace ShadowProtocol
             ClosePuzzle();
             curKeypad = k;
             entry = "";
-            keypadInfo.text = "남은 조각은 사무동 경비실·사무실·창고에 있다. 틀리면 경고음!";
+            keypadInfo.text = "남은 조각은 사무동 경비실·사무실·창고에 있다. 틀리면 경고음, 힌트는 소음이 난다.";
             keypadWin.SetActive(true);
             BeginPuzzle();
             if (GuardDirector.Instance != null) GuardDirector.Instance.RecordPuzzleUse(k.puzzleId, k.puzzleLabel);
