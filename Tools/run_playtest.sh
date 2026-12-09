@@ -4,12 +4,12 @@
 #   예) Tools/run_playtest.sh r30 "암살,끌기"      → Captures/playtest_report_r30.txt
 #       Tools/run_playtest.sh full9 "" 1800       → 전체 시험
 # 하는 일과 이유(HANDOFF 9장 "시험 실행 오류 분석"):
-#  1. Packages/manifest.json에서 com.claudehand.tools를 뺀다. 이 PC에 그 폴더가 없어 그대로 두면 Unity가 패키지 오류 창을 띄우고
-#     멈춘다. 빼지 못하면 Unity를 띄우지 않는다(예전엔 앞 단계가 실패해도 Unity가 떠서 10분 넘게 기다렸다).
+#  1. Packages/manifest.json의 로컬 패키지(file:) 경로가 이 PC에 모두 있는지 본다. 없으면 Unity가 패키지 오류 창을 띄우고
+#     멈추므로 Unity를 띄우지 않는다. (2026-12-09부터 claude-hand는 manifest에 없고, 있는 PC에서만 Tools/link_claudehand.ps1로 연결)
 #  2. Unity는 -batchmode 없이 뜨므로(플레이 모드 시험) 컴파일 오류·패키지 오류가 나면 창을 띄우고 끝나지 않는다.
 #     로그에 "error CS"·"An error occurred while resolving packages"가 보이면 바로 끄고 오류 줄을 보여 준다.
 #  3. 로그가 정해진 시간 넘게 늘지 않으면(플레이 모드 진입 중 스크립트 다시 불러오기에서 멈춤 등) 끈다.
-#  4. 끝나면 git checkout -- Packages로 manifest·lock을 되돌리고 보고서를 이름 붙여 복사한다.
+#  4. 끝나면 git checkout -- Packages로 Unity가 바꾼 manifest·lock(git 패키지 해시 등)을 되돌리고 보고서를 이름 붙여 복사한다.
 set -u
 NAME="${1:?보고서 이름을 주세요}"
 ONLY="${2:-}"
@@ -20,17 +20,18 @@ UNITY="/c/Program Files/Unity/Hub/Editor/6000.6.8f1/Editor/Unity.exe"
 LOG="$PROJ/Captures/playtest_$NAME.log"
 cd "$PROJ" || exit 1
 
-restore() { git checkout -- Packages 2>/dev/null; }
+# Packages에 커밋 안 된 수정이 있으면 되돌리지 않는다(사용자가 고치는 중일 수 있음)
+if git diff --quiet -- Packages; then restore() { git checkout -- Packages 2>/dev/null; }; else restore() { :; }; echo "[알림] Packages에 커밋 안 된 수정이 있어 끝난 뒤 되돌리지 않음"; fi
 trap restore EXIT
 
-python - <<'EOF' || { echo "[중단] manifest에서 claudehand 패키지를 빼지 못함"; exit 2; }
-import json, collections
-p = 'Packages/manifest.json'
-d = json.load(open(p, encoding='utf-8'), object_pairs_hook=collections.OrderedDict)
-d['dependencies'].pop('com.claudehand.tools', None)
-open(p, 'w', encoding='utf-8').write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+python - <<'EOF' || { echo "[중단] manifest의 로컬 패키지 경로가 이 PC에 없음(위 줄 참고)"; exit 2; }
+import json, os, sys
+d = json.load(open('Packages/manifest.json', encoding='utf-8'))
+bad = [f"{k}: {v}" for k, v in d['dependencies'].items()
+       if v.startswith('file:') and not os.path.isfile(os.path.join('Packages', v[5:], 'package.json'))]
+for b in bad: print("  없음 ->", b)
+sys.exit(1 if bad else 0)
 EOF
-if grep -q claudehand Packages/manifest.json; then echo "[중단] manifest에 claudehand가 남아 있음"; exit 2; fi
 if tasklist | grep -qi "^Unity.exe" && powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='Unity.exe'\" | Where-Object { \$_.CommandLine -like '*ShadowProtocol*' } | Select-Object -First 1" | grep -q Unity; then
   echo "[중단] 이 프로젝트의 Unity가 이미 떠 있음(같은 프로젝트를 두 번 열 수 없음)"; exit 2
 fi

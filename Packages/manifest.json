@@ -1,6 +1,5 @@
 {
   "dependencies": {
-    "com.claudehand.tools": "file:../../../claude-hand/unity/com.claudehand.tools",
     "com.coplaydev.unity-mcp": "https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity#main",
     "com.unity.ai.navigation": "2.0.16",
     "com.unity.ide.rider": "3.1.0",

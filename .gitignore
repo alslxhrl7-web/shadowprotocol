@@ -57,3 +57,6 @@ Thumbs.db
 /ArtSource/**/__pycache__/
 # 내보내기 폴더의 백업(_backup_*)에 복사해 둔 옛 스크립트는 올리지 않는다(2026-12-07)
 /ArtSource/**/05_final_export/
+
+# claude-hand Unity 도구: manifest에 넣지 않고 있는 PC에서만 Tools/link_claudehand.ps1로 연결한다(2026-12-09)
+/Packages/com.claudehand.tools

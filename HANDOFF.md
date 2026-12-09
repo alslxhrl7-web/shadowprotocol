@@ -59,7 +59,7 @@ Blender 최종 다듬기 진행(2026-11-13 중단 시점)
 VARCO 플로우: VARCO 3D 편집기의 플로우 `394d7222-dceb-4c59-96cc-bec0855fcaa7`(이름 Untitled)에 이 프로젝트의 노드가 모두 있다. 지금까지 사용한 포인트는 약 14,000.
 
 ## 5. 도구 환경
-- claude-hand **1.0.0** (`C:\Users\mbc\Documents\claude-hand`, 2026-11-25 0.12.1에서 올림): Unity·Blender 창마다 전담 하위 세션. Unity 6.6 호환을 위해 `unity/com.claudehand.tools/Editor/ChCompat.cs`에 `UNITY_6000_6_OR_NEWER` 조건을 로컬로 추가했다(1.0.0에도 없음, 업스트림 반영 필요 — `git pull` 때 stash 후 다시 적용).
+- claude-hand **1.0.0** (`C:\Users\mbc\Documents\claude-hand`, 2026-11-25 0.12.1에서 올림, 2026-12-09부터 manifest가 아니라 `Tools/link_claudehand.ps1`로 연결): Unity·Blender 창마다 전담 하위 세션. Unity 6.6 호환을 위해 `unity/com.claudehand.tools/Editor/ChCompat.cs`에 `UNITY_6000_6_OR_NEWER` 조건을 로컬로 추가했다(1.0.0에도 없음, 업스트림 반영 필요 — `git pull` 때 stash 후 다시 적용).
 - 주의(2026-11-25): Unity 에디터가 꺼졌다 켜지면 그 전에 연결돼 있던 Claude 세션의 `unityMCP`가 "실패"로 굳고, 그 세션에서 띄우는 `unity-*` 하위 작업자에게도 MCP for Unity 도구가 붙지 않는다(claude-hand `ch_*` 도구만 붙음). 세션의 MCP 목록(/mcp)에서 다시 연결하거나 새 세션을 연다.
 - MCP for Unity 서버는 Unity 에디터가 켤 때 `localhost:8080`에 뜬다. 에디터를 모두 닫으면 서버도 꺼진다.
 - 관련 프로젝트: SugarDrop3D(3D 매치-3), NyangPunch(고양이 머지+턴제 퍼즐). 각 저장소의 HANDOFF.md 참고.
@@ -223,7 +223,7 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
 
 ## 8. 2026-12-08 플레이 시험 묶음·그래픽 다듬기
 
-- **플레이 시험 묶음** `Editor/ShadowProtocolPlaytest.cs`: 봇 3경로(HallQuiet·OfficeTools·CatwalkProbe) · 사람처럼 조작 · 뛰어넘기 · 경사로 · 전투 3종 · 지상/공중 암살 11종을 시험마다 플레이 모드를 새로 열어 돌리고 결과·콘솔 오류/경고를 `Captures/playtest_report.txt`에 모은다. 메뉴 `ShadowProtocol/Test/Run Playtest Suite`, 명령줄 `Unity.exe -projectPath . -executeMethod ShadowProtocol.EditorTools.ShadowProtocolPlaytest.RunAll -playtest-exit [-playtest-only 암살]` (화면 있는 편집기, `-batchmode` 아님. claude-hand가 없는 PC면 manifest의 그 줄을 잠시 뺀다).
+- **플레이 시험 묶음** `Editor/ShadowProtocolPlaytest.cs`: 봇 3경로(HallQuiet·OfficeTools·CatwalkProbe) · 사람처럼 조작 · 뛰어넘기 · 경사로 · 전투 3종 · 지상/공중 암살 11종을 시험마다 플레이 모드를 새로 열어 돌리고 결과·콘솔 오류/경고를 `Captures/playtest_report.txt`에 모은다. 메뉴 `ShadowProtocol/Test/Run Playtest Suite`, 명령줄 `Unity.exe -projectPath . -executeMethod ShadowProtocol.EditorTools.ShadowProtocolPlaytest.RunAll -playtest-exit [-playtest-only 암살]` (화면 있는 편집기, `-batchmode` 아님. 2026-12-09부터 `Tools/run_playtest.sh <이름> [거르기] [최대 초]`로 돌린다).
 - 결과(1차): 봇 HallQuiet WON 235초·OfficeTools WON 206초(발각 0)·캣워크 적응 무전 확인, 전투 기본/선공 잠입 복귀 OK, 오류·예외 0.
 - 고친 것: ① 공중 암살 착지 자리가 상자(Crate_E1) 안이라 조작 복귀 때 0.69m 튐 → `PlayerTools.AirLandingDir`가 착지 캡슐이 비는 방향(경비 중심으로 배치를 0/±30/±60/±90/±135/180° 돌림)을 고른다(튐 0). ② HDRP에서 효과 없는 `layerCullSpherical` 경고 제거.
 - 남은 것: 경사로 내리막 출발·경사 정지 때 디딘 발 미끄러짐 3프레임 최대 6cm(12-04 기록 1프레임 2.9cm보다 늘어남), 전투 경비 2명은 막기 없이 공격만 하는 시험에서 짐(밸런스 확인 필요), 암살 끝 높이 4cm 한 프레임 내려앉음, 봇 실행 중 유니티 내부 JobTempAlloc 경고.
@@ -359,7 +359,7 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
   - ③ **`An error occurred while resolving packages: com.claudehand.tools: The file [...claude-hand\unity\com.claudehand.tools\package.json] cannot be found`**:
     - 왜: `Packages/manifest.json`이 다른 PC 경로의 패키지(`file:../../../claude-hand/...`)를 가리키는데, 이 PC엔 그 폴더가 없다.
     - 그래서 시험마다 이 줄을 빼고 끝나면 `git checkout -- Packages`로 되돌린다. 그런데 한 번은 앞의 파이썬 코드 수정이 `AssertionError`(바꿀 문자열이 원본과 달랐음: `: -1f, !lockAllowed)`를 `, -1f, !lockAllowed)`로 찾음)로 멈춰, 패키지 빼기까지 건너뛴 채 Unity가 떴다. 그러자 패키지 오류 상태로 기다렸다.
-    - 해결: `Tools/run_playtest.sh`는 패키지를 빼지 못하면 Unity를 띄우지 않는다. 로그에 패키지 오류가 보여도 바로 끈다. 근본 해결은 manifest의 이 줄을 저장소에서 빼거나 경로를 맞추는 것인데, 다른 PC의 claude-hand 작업을 위한 줄이라 사용자 결정으로 남긴다.
+    - 해결: `Tools/run_playtest.sh`는 패키지를 빼지 못하면 Unity를 띄우지 않는다. 로그에 패키지 오류가 보여도 바로 끈다. 근본 해결(2026-12-09 사용자 "다 해결해봐"): manifest·lock에서 이 줄을 뺐다. claude-hand가 있는 PC는 `powershell -ExecutionPolicy Bypass -File Tools/link_claudehand.ps1`로 `Packages/com.claudehand.tools`를 claude-hand 폴더에 정션으로 연결한다(Unity가 Packages 아래 폴더를 내장 패키지로 읽음, `.gitignore`에 있어 저장소엔 안 올라감). 이제 run_playtest.sh는 manifest를 고치지 않고 `file:` 경로가 다 있는지만 본다.
   - ④ **`Assets/_Recovery/0.unity`(장면 백업)가 생김**:
     - 왜: 멈춘 Unity를 강제로 끄면 Unity가 장면 복구 파일을 남긴다(시험용 장면).
     - 해결: 백업은 작업 임시 폴더로 옮겼다. `Tools/run_playtest.sh`는 끌 때 지운다.
