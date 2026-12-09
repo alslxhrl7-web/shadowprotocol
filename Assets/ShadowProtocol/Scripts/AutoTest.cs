@@ -147,8 +147,11 @@ namespace ShadowProtocol
             new[] { -10.5f, 0.05f, 13.2f, 90f, 88f, 14f },  // 04 사무 복도
             new[] { 9.4f, 0.05f, 13.6f, 45f, 45f, 18f },    // 05 서버실 레이저
             new[] { 11.5f, 0.05f, 10.1f, 0f, -20f, 12f },   // 06 키패드 퍼즐
+            new[] { -35.5f, 0.05f, -15f, 25f, 30f, -22f },  // 07 하늘(달·별 확인용, 올려다봄)
+            new[] { -10.5f, 0.05f, 13.2f, 90f, 0f, 0f },    // 08 주인공 정면 근접(사무 복도 조명 아래)
+            new[] { -10.5f, 0.05f, 0.2f, 95f, 0f, 0f },     // 09 주인공 뒤 3/4 근접(중앙 홀)
         };
-        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad" };
+        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34" };
 
         // 2026-12-09 성능 분해: 1080p 게임 시점 GPU 32~53ms(초당 19~31프레임). 어떤 효과가 비싼지 카메라 프레임 설정으로 하나씩 끄고 잰다.
         static readonly (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)[] PerfConfigs =
@@ -375,6 +378,18 @@ namespace ShadowProtocol
                 if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
                 bool keypad = i == 5;
                 foreach (var c in canvases) if (c != null) c.enabled = keypad;
+                // 07 하늘: 3인칭 카메라는 정렬 때 각도를 되돌리므로 잠시 끄고 직접 올려다본다
+                bool skyShot = ViewNames[i].StartsWith("07");
+                // 08·09 주인공 근접: 카메라를 몸 기준 자리에 직접 둔다(몸 품질 확인용)
+                bool closeShot = ViewNames[i].StartsWith("08") || ViewNames[i].StartsWith("09");
+                if (tpc != null) tpc.enabled = !skyShot && !closeShot;
+                if (skyShot && Camera.main != null) Camera.main.transform.rotation = Quaternion.Euler(v[5], v[4], 0f);
+                if (closeShot && Camera.main != null)
+                {
+                    var pt = player.transform; Vector3 f = pt.forward, r = pt.right, c0 = pt.position;
+                    Vector3 camPos = ViewNames[i].StartsWith("08") ? c0 + f * 2.1f + Vector3.up * 1.3f + r * 0.35f : c0 - f * 1.7f + r * 1.2f + Vector3.up * 1.55f;
+                    Camera.main.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(c0 + Vector3.up * 1.0f - camPos));
+                }
                 var gpu = new List<float>();
                 float t = 0f;
                 bool opened = false;
@@ -398,6 +413,7 @@ namespace ShadowProtocol
                 yield return null;
                 yield return new WaitForEndOfFrame();
                 if (keypad && GameUI.Instance != null) GameUI.Instance.ClosePuzzle();
+                if (tpc != null) tpc.enabled = true;
                 line.Append($" {ViewNames[i]}={Avg(gpu):0.00}ms");
             }
             foreach (var c in canvases) if (c != null) c.enabled = true;

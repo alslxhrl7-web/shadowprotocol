@@ -369,13 +369,17 @@ namespace ShadowProtocol.EditorTools
             s = new LightSpec { type = l.type, range = l.range, spotAngle = 120f, innerPercent = 30f, specular = true, volumetric = 1f };
             if (l.type == LightType.Directional) { s.candela = 0.9f; s.shadowRes = 2048; return true; }
             if (path.Contains("StreetLamps")) { s.type = LightType.Spot; s.candela = 820f; s.range = 24f; s.spotAngle = 135f; s.innerPercent = 25f; s.shadowRes = 1024; s.aimDown = true; return true; }
-            if (path.Contains("WorkLights")) { s.type = LightType.Spot; s.candela = 1550f; s.range = 20f; s.spotAngle = 120f; s.innerPercent = 35f; s.shadowRes = 1024; s.aimDown = true; return true; }
+            if (path.Contains("WorkLights")) { s.type = LightType.Spot; s.candela = 1000f; s.range = 20f; s.spotAngle = 120f; s.innerPercent = 35f; s.shadowRes = 1024; s.aimDown = true; return true; }
             if (path.Contains("AnnexLights")) { s.type = LightType.Spot; s.candela = 500f; s.range = 11f; s.spotAngle = 150f; s.innerPercent = 20f; s.shadowRes = 512; s.aimDown = true; s.volumetric = 0.4f; return true; }
             // 인물 전용 보조광(SetupCharacterLighting이 인물 레이어만 비추게 함): 배경은 어둡게 두고 인물만 읽히게(2026-11-23 사용자 지시)
             if (path.EndsWith("PlayerFillLight")) { s.candela = PlayerFillCandela; s.range = 5f; s.volumetric = 0f; return true; }
             if (path.EndsWith("CharacterFill")) { s.candela = GuardFillCandela; s.range = 4.5f; s.volumetric = 0f; return true; }
             if (path.EndsWith("Goal_DataCore/Glow")) { s.candela = 30f; s.range = 7f; s.shadowRes = 0; s.volumetric = 0.5f; return true; }
             if (path.EndsWith("Beacon")) { s.candela = 40f; s.range = 8f; s.volumetric = 0.6f; return true; }
+            // 그래픽 다듬기(ShadowProtocolScenePolish): 천창 밖 달빛 줄기(8m 위, 바닥 약 25 lux — 투광등보다 어둡고 차갑게, 안개 속 줄기는 진하게)
+            if (path.Contains("ScenePolish/MoonShafts")) { s.type = LightType.Box; s.candela = 9f; s.range = 30f; s.shadowRes = 1024; s.volumetric = 14f; return true; } // 상자형(평행광, lux, 크기는 ScenePolish 값 유지)
+            // 사무동 천장 형광등 패널(그림자 없음)
+            if (path.Contains("ScenePolish/CeilingPanels")) { s.type = LightType.Spot; s.candela = 260f; s.range = 6f; s.spotAngle = 140f; s.innerPercent = 30f; s.shadowRes = 0; s.volumetric = 0.15f; return true; }
             return false;
         }
 
@@ -409,7 +413,7 @@ namespace ShadowProtocol.EditorTools
                 }
                 if (s.aimDown) l.transform.rotation = Quaternion.Euler(90f, l.transform.eulerAngles.y, 0f);
 
-                if (s.type == LightType.Directional) { l.lightUnit = LightUnit.Lux; l.intensity = s.candela; }
+                if (s.type == LightType.Directional || s.type == LightType.Box) { l.lightUnit = LightUnit.Lux; l.intensity = s.candela; }
                 else { l.lightUnit = LightUnit.Candela; l.intensity = s.candela; }
 
                 l.renderMode = LightRenderMode.Auto;
@@ -557,7 +561,17 @@ namespace ShadowProtocol.EditorTools
             }
 
             var env = Comp<VisualEnvironment>(profile);
-            env.skyType.Override((int)SkyType.Gradient);
+            // 2026-12-09: 별·은하수·달 HDRI가 있으면 그것을 쓴다(ShadowProtocolScenePolish.MakeSkyTexture, 바탕 그라디언트는 아래 값과 같음)
+            var nightSky = AssetDatabase.LoadAssetAtPath<Cubemap>(ShadowProtocolScenePolish.SkyPath);
+            env.skyType.Override(nightSky != null ? (int)SkyType.HDRI : (int)SkyType.Gradient);
+            if (nightSky != null)
+            {
+                var hdri = Comp<HDRISky>(profile);
+                hdri.hdriSky.Override(nightSky);
+                hdri.exposure.Override(0f);
+                hdri.multiplier.Override(1f);
+                hdri.rotation.Override(0f);
+            }
             env.skyAmbientMode.Override(SkyAmbientMode.Dynamic);
 
             // 도시 외곽 밤하늘: 천정은 거의 검은 남색, 지평선은 나트륨 가로등 빛공해로 약간 갈색
@@ -573,10 +587,11 @@ namespace ShadowProtocol.EditorTools
             // 볼류메트릭 안개: 가로등·투광등 아래 빛 기둥, 먼 곳은 습한 밤공기로 흐려짐
             var fog = Comp<Fog>(profile);
             fog.enabled.Override(true);
-            fog.meanFreePath.Override(90f);
+            // 2026-12-09 90 → 320m: 바깥은 맑은 밤공기(별하늘·달이 보이게), 빛줄기가 보이는 탁한 공기는 실내 LocalVolumetricFog(ScenePolish)가 맡는다
+            fog.meanFreePath.Override(320f);
             fog.baseHeight.Override(0f);
             fog.maximumHeight.Override(18f);
-            fog.maxFogDistance.Override(160f);
+            fog.maxFogDistance.Override(70f); // 2026-12-09 160 → 70: 하늘에도 이 거리만큼 안개가 덮여 별·달이 회색으로 묻혔다
             fog.enableVolumetricFog.Override(true);
             fog.albedo.Override(new Color(0.78f, 0.80f, 0.86f));
             fog.anisotropy.Override(0.55f);
