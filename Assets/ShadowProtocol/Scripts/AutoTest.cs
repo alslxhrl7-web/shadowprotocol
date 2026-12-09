@@ -123,7 +123,7 @@ namespace ShadowProtocol
                 sb.Append($" {(guards[i] != null ? guards[i].name : "?")}={dist[i]:0.0}m{(post ? "(고정 초소)" : "")}");
             }
             QualitySettings.vSyncCount = oldVSync;
-            Debug.Log($"[AutoTest] 프레임 시간({Screen.width}×{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}): " +
+            Debug.Log($"[AutoTest] 프레임 시간(플레이어를 바닥 아래로 숨긴 화면 — 실제 게임 화면은 아래 시점별 값, {Screen.width}×{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}): " +
                       $"GPU 평균 {Avg(gpuMs):0.00}ms 95% {Pct(gpuMs, 0.95f):0.00}ms (표본 {gpuMs.Count}) / CPU 주 스레드 평균 {Avg(cpuMs):0.00}ms 95% {Pct(cpuMs, 0.95f):0.00}ms / " +
                       $"프레임 평균 {Avg(frameMs):0.00}ms = {1000f / Mathf.Max(0.01f, Avg(frameMs)):0} fps, 95% {Pct(frameMs, 0.95f):0.00}ms");
             int tris = NavMesh.CalculateTriangulation().indices.Length / 3;
@@ -131,6 +131,7 @@ namespace ShadowProtocol
             Debug.Log($"[AutoTest] 결과: 경비 {guards.Count}명 중 NavMesh 위 {onNav}명, 순찰 경비 {patrollers}명 중 1m 이상 이동 {moved}명, 합계 {total:0.0}m, NavMesh 삼각형 {tris}, NavMesh 오류 {navErrors}, 오류 {errors}, 예외 {exceptions} → {(moved == patrollers && onNav == guards.Count && guards.Count > 0 && navErrors == 0 && exceptions == 0 ? "PASS" : "FAIL")}");
             string shotDir = ArgValue("-autotest-shots");
             if (!string.IsNullOrEmpty(shotDir) && player != null) yield return Shots(player, shownRenderers, shotDir);
+            if (HasArg("-autotest-perf") && player != null) yield return Perf(player, shownRenderers);
             yield return null;
             Application.Quit();
         }
@@ -146,6 +147,105 @@ namespace ShadowProtocol
             new[] { 11.5f, 0.05f, 10.1f, 0f, -20f, 12f },   // 06 키패드 퍼즐
         };
         static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad" };
+
+        // 2026-12-09 성능 분해: 1080p 게임 시점 GPU 32~53ms(초당 19~31프레임). 어떤 효과가 비싼지 카메라 프레임 설정으로 하나씩 끄고 잰다.
+        static readonly (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)[] PerfConfigs =
+        {
+            ("기본", new UnityEngine.Rendering.HighDefinition.FrameSettingsField[0]),
+            ("SSGI끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSGI }),
+            ("SSR끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSR, UnityEngine.Rendering.HighDefinition.FrameSettingsField.TransparentSSR }),
+            ("볼륨안개끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics }),
+            ("SSAO끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSAO }),
+            ("접촉그림자끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.ContactShadows }),
+            ("그림자맵끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.ShadowMaps }),
+            ("반사프로브끔", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.ReflectionProbe }),
+        };
+
+        static void SetFrameOff(Camera cam, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)
+        {
+            var hd = cam != null ? cam.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>() : null;
+            if (hd == null) return;
+            hd.customRenderingSettings = true;
+            var all = new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSGI, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSR, UnityEngine.Rendering.HighDefinition.FrameSettingsField.TransparentSSR,
+                UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSAO, UnityEngine.Rendering.HighDefinition.FrameSettingsField.ContactShadows,
+                UnityEngine.Rendering.HighDefinition.FrameSettingsField.ShadowMaps, UnityEngine.Rendering.HighDefinition.FrameSettingsField.ReflectionProbe };
+            foreach (var f in all)
+            {
+                bool isOff = System.Array.IndexOf(off, f) >= 0;
+                hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = isOff;
+                hd.renderingPathCustomFrameSettings.SetEnabled(f, !isOff);
+            }
+        }
+
+        /// <summary>-autotest-perf: 6시점 × 효과 끄기 조합마다 GPU 시간(1.4초 기다린 뒤 0.8초 평균)</summary>
+        IEnumerator Perf(PlayerController player, List<Renderer> shown, int unused = 0)
+        {
+            foreach (var g in new List<GuardAI>(GuardAI.All)) if (g != null) { g.enabled = false; var a = g.GetComponent<NavMeshAgent>(); if (a != null && a.isOnNavMesh) a.isStopped = true; }
+            foreach (var r in shown) if (r != null) r.enabled = true;
+            var cc = player.GetComponent<CharacterController>();
+            player.enabled = true;
+            var tpc = FindAnyObjectByType<ThirdPersonCamera>();
+            var cam = Camera.main;
+            var canvases = new List<Canvas>();
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (c.enabled && c.isRootCanvas) canvases.Add(c);
+            foreach (var c in canvases) c.enabled = false;
+            QualitySettings.vSyncCount = 0;
+            var timings = new FrameTiming[1];
+            var sb = new StringBuilder();
+            for (int i = 0; i < 5; i++)
+            {
+                var v = Views[i];
+                if (cc != null) cc.enabled = false;
+                player.transform.SetPositionAndRotation(new Vector3(v[0], v[1], v[2]), Quaternion.Euler(0f, v[3], 0f));
+                Physics.SyncTransforms();
+                if (cc != null) cc.enabled = true;
+                if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
+                sb.Append(System.Environment.NewLine + $"[AutoTest] 성능 {ViewNames[i]}:");
+                foreach (var cfg in PerfConfigs)
+                {
+                    SetFrameOff(cam, cfg.off);
+                    var gpu = new List<float>(); var fr = new List<float>(); var rt = new List<float>();
+                    float t = 0f;
+                    while (t < 2.2f)
+                    {
+                        yield return null;
+                        t += Time.unscaledDeltaTime;
+                        FrameTimingManager.CaptureFrameTimings();
+                        if (t > 1.4f && FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) { gpu.Add((float)timings[0].gpuFrameTime); fr.Add(Time.unscaledDeltaTime * 1000f); rt.Add((float)timings[0].cpuRenderThreadFrameTime); }
+                    }
+                    sb.Append($" {cfg.name}={Avg(gpu):0.0}/{Avg(fr):0.0}/{Avg(rt):0.0}");
+                }
+                SetFrameOff(cam, PerfConfigs[0].off);
+                // 그림자를 종류별로: 달빛(방향광)만 끔 / 스포트만 끔 / 인물(스킨 메시)만 끔.
+                // 2026-12-09 원인 찾기 기록: 인물 그림자만 꺼도 약 20ms가 줄어 CPU 스키닝이 원인으로 드러났다(GPU 스키닝으로 48 → 19ms).
+                string[] modeNames = { "달빛그림자끔", "스포트그림자끔", "인물그림자끔" };
+                for (int mode = 0; mode < modeNames.Length; mode++)
+                {
+                    var changed = new List<Light>();
+                    var rOff = new List<Renderer>();
+                    if (mode == 2)
+                        foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                            if (r is SkinnedMeshRenderer && r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On) { r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; rOff.Add(r); }
+                    if (mode < 2)
+                        foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                            if (l.shadows != LightShadows.None && (l.type == LightType.Directional) == (mode == 0)) { changed.Add(l); l.shadows = LightShadows.None; }
+                    var gpu = new List<float>(); var fr = new List<float>(); var rt = new List<float>();
+                    float t = 0f;
+                    while (t < 2.2f)
+                    {
+                        yield return null;
+                        t += Time.unscaledDeltaTime;
+                        FrameTimingManager.CaptureFrameTimings();
+                        if (t > 1.4f && FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) { gpu.Add((float)timings[0].gpuFrameTime); fr.Add(Time.unscaledDeltaTime * 1000f); rt.Add((float)timings[0].cpuRenderThreadFrameTime); }
+                    }
+                    foreach (var l in changed) l.shadows = LightShadows.Soft;
+                    foreach (var r in rOff) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                    sb.Append($" {modeNames[mode]}={Avg(gpu):0.0}/{Avg(fr):0.0}/{Avg(rt):0.0}");
+                }
+            }
+            foreach (var c in canvases) if (c != null) c.enabled = true;
+            Debug.Log($"[AutoTest] 효과별 시간(ms, GPU/프레임/렌더 스레드, {Screen.width}×{Screen.height}){sb}");
+        }
 
         /// <summary>-autotest-shots &lt;폴더&gt;: 실제 실행 화면(실시간, HUD 숨김 — 키패드만 UI 포함)을 시점마다 3.5초 뒤 찍고 그 시점 GPU 시간을 잰다.
         /// 경비는 멈춰 둔다(촬영 중 발각 연출 방지).</summary>

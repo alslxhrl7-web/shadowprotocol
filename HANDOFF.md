@@ -379,3 +379,17 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
     - 남은 공중 암살 보정 튐: F141 RightFoot 21°, F146~149 팔(클립도 11~13° 튐), F157~158 다리 위치(원인 미조사), F211~212 끝 사건 LeftLowerLeg 23.8°(클립 13.7°).
   - ③ manifest claudehand: 위 ③ 참고(커밋 4f53f14).
   - 전체 시험 full9(위 수정 전 다리 속도 포함) 대비 full8: 경사로 범위 넘음 9 → 0, 공중 암살 31/25 → 23/15, 나머지는 실행마다 흔들리는 폭(봇 HallQuiet 뼈 튐 767 → 781 등) 안. 전투 선공 Right Arm Twist −1.07 한 프레임(F84)은 속도 맞춤을 끈 실행에서도 나와 이번 수정과 무관하다(남은 것).
+
+## 10. 2026-12-09 공모전급 다듬기 (사용자 "시스템이나 그래픽 요소로 우선 공모전 1등 급으로, 재미 검증은 그다음")
+
+- **현황 점검**(빌드 `-autotest-shots`, `Captures/gfx_base_1209/`): 가장 큰 문제는 성능. 1080p 게임 시점 GPU 43~57ms(RTX 3060 노트북, 초당 18~23프레임). 그 밖에 눈에 띈 것: 서버실에 떠 있는 초록 큐브(목표 표시), 시작 지점 짙은 사각 매트, 캣워크에서 카메라가 가까워 주인공이 반투명해질 때 몸 안쪽 면이 비침, 키패드 창의 입력 숫자가 버튼과 겹치고 힌트 버튼 글자가 넘침, 홀 바닥이 하얗게 날아가 명암 대비가 약함.
+  - 자동 검증의 "30초 프레임 시간"(전에 89fps로 적힌 값)은 플레이어를 바닥 50m 아래로 숨긴 화면이라 실제보다 훨씬 가볍다. 실제 성능은 시점별 값을 본다(로그 문구에 적어 둠).
+- **성능 원인 = CPU 스키닝** → 1080p 43~57ms → **18~20ms**(`Captures/gfx_1209_perf_final/`):
+  - 측정 도구: 빌드 실행 인자 `-autotest-perf`(`AutoTest.Perf`). 5시점마다 카메라 프레임 설정으로 SSGI·SSR·볼륨 안개·SSAO·접촉 그림자·그림자 맵·반사 프로브를 하나씩 끄고, 달빛·스포트·인물(스킨 메시) 그림자를 따로 끄며 GPU/프레임/렌더 스레드 시간을 남긴다.
+  - 찾은 과정: 그림자 맵이 20~32ms였는데 해상도(1024→256)·아틀라스(8192→4096, 32→16비트)·필터 품질(Medium→Low)·삼각형 수(동적 60만→25만)·화면 해상도(1080p→720p)와 거의 무관했다. 인물 스킨 메시 12개의 그림자만 끄자 약 20ms가 줄었다(조명이 적은 서버실도 36→19ms).
+  - 원인: `ProjectSettings`의 `gpuSkinning 0`·`meshDeformation 0`(CPU 스키닝, 첫 커밋 빌트인 시절부터). → `ShadowProtocolHDRP.EnsurePipeline`이 `PlayerSettings.meshDeformation = GPUBatched`로 맞춘다.
+  - 함께: SSGI 절반 해상도(`fullResolutionSS` 끔, 11~14 → 약 5ms).
+  - 시험했지만 쓰지 않은 것: 스포트 그림자 캐시(정적 물체는 켤 때 한 번). GPU 스키닝 뒤 이득이 0.3~0.8ms뿐이라 캐시 아틀라스 VRAM 256MB와 움직이는 물체 그림자가 남을 위험을 감수할 값이 아니었다. 진단 함수 `ShadowProtocolHDRP.ReportDynamicCastersBatch`(그림자를 매 프레임 그리는 렌더러를 삼각형 순으로, `-report-all`이면 전체)는 남겼다.
+  - 남은 비용(1080p): SSGI 약 5.3ms, 볼륨 안개 약 2.5ms, 그림자 전체 약 2.5ms. 60fps를 확실히 하려면 SSGI를 끄는 품질 단계나 업스케일링이 필요하다.
+  - 씬 조명·볼륨만 다시 적용: `ShadowProtocolHDRP.ApplyToSceneBatch`(배치, 씬 전체 다시 만들기 없음).
+  - 확인: `-autotest` PASS(경비 6명 NavMesh 위, 순찰 5명 이동, 오류 0), 6시점 화면이 바꾸기 전과 같음.

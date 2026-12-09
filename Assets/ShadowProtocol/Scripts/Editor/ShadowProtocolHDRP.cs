@@ -29,6 +29,9 @@ namespace ShadowProtocol.EditorTools
         {
             EnsureFolder(Folder);
             if (PlayerSettings.colorSpace != ColorSpace.Linear) PlayerSettings.colorSpace = ColorSpace.Linear;
+            // 2026-12-09 성능: 첫 커밋(빌트인 시절)부터 CPU 스키닝(gpuSkinning 0, meshDeformation 0)이었다. 효과별 측정에서 인물(스킨 메시 12개) 그림자만 꺼도
+            // 1080p GPU 시간이 약 20ms 줄었다(조명 적은 서버실도 36→19ms). CPU가 매 프레임 올리는 정점 버퍼를 그림자 패스마다 기다린 것으로 보고 GPU 스키닝(묶음)으로.
+            if (PlayerSettings.meshDeformation != MeshDeformation.GPUBatched) PlayerSettings.meshDeformation = MeshDeformation.GPUBatched;
 
             var asset = AssetDatabase.LoadAssetAtPath<HDRenderPipelineAsset>(PipelineAssetPath);
             if (asset == null)
@@ -50,6 +53,10 @@ namespace ShadowProtocol.EditorTools
             s.hdShadowInitParams.supportContactShadows = true;
             s.hdShadowInitParams.maxShadowRequests = 128;
             s.hdShadowInitParams.punctualLightShadowAtlas.shadowAtlasResolution = 8192;
+            s.hdShadowInitParams.punctualLightShadowAtlas.shadowAtlasDepthBits = DepthBits.Depth32; // 4096²·16비트로 줄여도 비용이 같았다(2026-12-09)
+            s.hdShadowInitParams.punctualShadowFilteringQuality = HDShadowFilteringQuality.Medium; // Low로 내려도 비용이 같았다(2026-12-09)
+            // 2026-12-09: 스포트 그림자 캐시(정적 물체는 켤 때 한 번)를 시험했으나 GPU 스키닝으로 바꾼 뒤 이득이 0.3~0.8ms뿐이라 쓰지 않는다(캐시 아틀라스 VRAM 256MB·움직이는 물체 그림자가 남을 위험).
+            s.hdShadowInitParams.cachedPunctualLightShadowAtlas = 2048;
             s.hdShadowInitParams.directionalShadowsDepthBits = DepthBits.Depth32;
             asset.currentPlatformRenderPipelineSettings = s;
             EditorUtility.SetDirty(asset);
@@ -88,6 +95,35 @@ namespace ShadowProtocol.EditorTools
             DisableLegacyFog();
             AssetDatabase.SaveAssets();
             Debug.Log($"[ShadowProtocol] HDRP 적용: 재질 {mats}개 변환, 조명 {lights}개 물리 단위로 설정, 인물 보조광 {chars}명, 반사 프로브 {probes}개, 밤 볼륨·TAA 카메라 설정");
+        }
+
+        /// <summary>배치용: 데모 씬을 열어 ApplyToScene 후 저장(씬 전체 다시 만들기 없이 조명·볼륨만 갱신)</summary>
+        public static void ApplyToSceneBatch()
+        {
+            EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath, OpenSceneMode.Single);
+            ApplyToOpenSceneMenu();
+        }
+
+        /// <summary>배치용 진단: 그림자를 드리우는데 정적 그림자 표시가 없는(매 프레임 덧그리는) 렌더러를 삼각형 수 순으로 로그</summary>
+        public static void ReportDynamicCastersBatch()
+        {
+            EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath, OpenSceneMode.Single);
+            var list = new List<(long tris, string path)>();
+            long total = 0;
+            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude))
+            {
+                bool all = System.Environment.CommandLine.Contains("-report-all");
+                if (!r.enabled || (!all && (r.shadowCastingMode == ShadowCastingMode.Off || r.staticShadowCaster))) continue;
+                Mesh m = r is SkinnedMeshRenderer sk ? sk.sharedMesh : r.GetComponent<MeshFilter>() != null ? r.GetComponent<MeshFilter>().sharedMesh : null;
+                long tris = 0;
+                if (m != null) for (int i = 0; i < m.subMeshCount; i++) tris += m.GetIndexCount(i) / 3;
+                total += tris;
+                list.Add((tris, PathOf(r.transform) + (r is SkinnedMeshRenderer ? " [skin]" : "") + $" flags={GameObjectUtility.GetStaticEditorFlags(r.gameObject)}"));
+            }
+            list.Sort((a, b) => b.tris.CompareTo(a.tris));
+            var sb = new System.Text.StringBuilder($"[ShadowProtocol] 동적 그림자 렌더러 {list.Count}개, 삼각형 합계 {total:N0}\n");
+            for (int i = 0; i < Mathf.Min(60, list.Count); i++) sb.AppendLine($"  {list[i].tris,9:N0}  {list[i].path}");
+            Debug.Log(sb.ToString());
         }
 
         // ---------------------------------------------------------------- 재질
@@ -386,6 +422,8 @@ namespace ShadowProtocol.EditorTools
                     hd.shadowNearPlane = 0.15f;
                     hd.useContactShadow.@override = true;
                     hd.useContactShadow.useOverride = true;
+                    hd.shadowUpdateMode = ShadowUpdateMode.EveryFrame; // 캐시는 쓰지 않는다(위 EnsurePipeline 2026-12-09 메모)
+                    hd.alwaysDrawDynamicShadows = false;
                 }
                 else l.shadows = LightShadows.None;
 
@@ -575,6 +613,7 @@ namespace ShadowProtocol.EditorTools
 
             var gi = Comp<GlobalIllumination>(profile);
             gi.enable.Override(true); // 화면 공간 GI: 투광등 빛이 바닥·벽에서 튀어 그늘을 채움
+            gi.fullResolutionSS.Override(false); // 2026-12-09 성능: 전체 해상도 SSGI가 1080p에서 11~14ms → 절반 해상도
 
             var cs = Comp<ContactShadows>(profile);
             cs.enable.Override(true);
