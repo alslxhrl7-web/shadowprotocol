@@ -61,7 +61,7 @@ namespace ShadowProtocol
         readonly Queue<KeyValuePair<string, float>> radioQueue = new Queue<KeyValuePair<string, float>>();
         float radioTimer, tutorialTimer;
 
-        Text resultTitle, resultStats, resultGrade, resultLog;
+        Text resultTitle, resultStats, resultGrade, resultLog, resultChallenges, resultBest;
         Button resultCheckpoint, resultRestart, pauseCheckpoint;
         Slider sSens, sMusic, sSfx, sFov;
         Toggle tInvert, tBlood;
@@ -371,6 +371,9 @@ namespace ShadowProtocol
             string argus = "<color=#7FD8FF>아르고스 최종 판정</color>  정체 확신도 <b>" + StoryDirector.Certainty + "%</b> → 분류: <color=#FF9EC8><b>" + StoryDirector.ClassName(StoryDirector.Certainty) + "</b></color>" +
                            (StoryDirector.CertaintyReasons.Count > 0 ? "\n  근거: " + string.Join(" · ", StoryDirector.CertaintyReasons) : "") + "\n";
             resultLog.text = argus + "<color=#8FB8C8>적응형 경비 AI 기록</color>  (시도 " + PlayerBehaviorLog.Attempts + "회)\n" + (lines.Count > 0 ? string.Join("\n", lines) : "아직 학습한 행동이 없다");
+            resultChallenges.text = won ? Challenges.ResultText() : "";
+            resultBest.text = !won ? "" : Challenges.NewBestGrade && Challenges.NewBestTime ? "<color=#FFD24D>최고 등급 · 최고 기록 갱신!</color>"
+                : Challenges.NewBestTime ? "<color=#FFD24D>최고 기록 갱신!</color>" : Challenges.NewBestGrade ? "<color=#FFD24D>최고 등급 갱신!</color>" : "";
             resultCheckpoint.gameObject.SetActive(!won && CheckpointData.Has);
             resultRestart.GetComponentInChildren<Text>().text = won ? "다시 플레이" : "처음부터 다시";
         }
@@ -735,6 +738,8 @@ namespace ShadowProtocol
             Label(t, "적응형 AI 잠입 작전", 36, Color.white, TextAnchor.MiddleLeft, left, left, new Vector2(126f, 165f), new Vector2(900f, 50f));
             Label(t, "경비는 당신의 행동을 기억한다. 같은 길은 두 번 통하지 않는다.", 22, new Color(0.7f, 0.8f, 0.85f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 118f), new Vector2(900f, 34f));
             Label(t, "오늘 밤 훔칠 것은 단 하나 — 40년 된 떡볶이 비법.", 22, new Color(1f, 0.66f, 0.8f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 84f), new Vector2(900f, 34f), FontStyle.Italic);
+            string rec = Challenges.TitleLine();
+            if (rec != "") Label(t, rec, 20, new Color(1f, 0.85f, 0.35f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 48f), new Vector2(900f, 30f));
             var gm = GameManager.Instance;
             MakeButton(t, "작전 시작", left, new Vector2(126f + 190f, -10f), new Vector2(380f, 62f), () => GameManager.Instance?.OpenBriefing());
             MakeButton(t, "제작 공정", left, new Vector2(126f + 190f, -82f), new Vector2(380f, 62f), () => { galleryOpen = true; SelectEntry(0); });
@@ -893,7 +898,10 @@ namespace ShadowProtocol
             // 2026-12-11: 결말 문구 칸(위) 추가 → 기록·AI 기록을 아래로, 창 780 → 920
             resultStory = Label(f, "", 21, new Color(0.9f, 0.92f, 0.95f), TextAnchor.UpperLeft, tl, tl, new Vector2(64f, -128f), new Vector2(780f, 130f));
             resultStats = Label(f, "", 28, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -270f), new Vector2(760f, 250f));
-            resultLog = Label(f, "", 19, new Color(0.8f, 0.88f, 0.92f), TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -540f), new Vector2(1050f, 190f));
+            resultLog = Label(f, "", 19, new Color(0.8f, 0.88f, 0.92f), TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -540f), new Vector2(770f, 190f));
+            // 2026-12-11 도전 과제·최고 기록(등급 아래 오른쪽 칸). 로그 폭 1050 → 770
+            resultChallenges = Label(f, "", 19, Color.white, TextAnchor.UpperLeft, tr, tr, new Vector2(-30f, -330f), new Vector2(300f, 420f));
+            resultBest = Label(f, "", 17, new Color(0.75f, 0.85f, 0.9f), TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -300f), new Vector2(260f, 28f));
             Vector2 b = new Vector2(0.5f, 0f);
             resultCheckpoint = MakeButton(f, "체크포인트에서 재시도", b, new Vector2(-370f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.Restart());
             resultRestart = MakeButton(f, "처음부터 다시", b, new Vector2(0f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.RestartFromBeginning());

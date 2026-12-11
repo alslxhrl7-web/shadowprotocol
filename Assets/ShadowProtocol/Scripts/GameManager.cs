@@ -287,6 +287,7 @@ namespace ShadowProtocol
         void Win()
         {
             result = Result.Won;
+            Challenges.Record(this);
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             resultTimer = resultDelay * 0.75f;

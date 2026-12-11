@@ -117,6 +117,9 @@ namespace ShadowProtocol
             if (player == null || Time.time < nextWhistle) return false;
             nextWhistle = Time.time + whistleCooldown;
             NoiseSystem.Emit(player.transform.position, whistleRadius, player.gameObject);
+            // 도전 과제 「휘파람 연주자」: 소리가 닿는 거리에 깨어 있는 경비가 있으면 불러낸 것으로 센다
+            foreach (var g in GuardAI.All)
+                if (g != null && !g.IsKnockedOut && Vector3.Distance(g.transform.position, player.transform.position) <= whistleRadius) { Challenges.WhistleLures++; break; }
             if (src != null && whistleClip != null) src.PlayOneShot(whistleClip);
             GuardDirector.Say(StoryDirector.Self + "♪ 휘이익—", 1.6f);
             StoryDirector.Evidence(5, "휘파람을 붊(고양이는 휘파람을 못 붊)", "whistle");

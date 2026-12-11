@@ -90,6 +90,7 @@ namespace ShadowProtocol
         {
             made = false;
             NotesRead.Clear();
+            Challenges.NewRun();
         }
 
         static void Ensure()
