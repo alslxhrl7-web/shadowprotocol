@@ -63,6 +63,28 @@ namespace ShadowProtocol
             yield return null;
             var gm = GameManager.Instance;
             if (gm != null && gm.Flow != GameManager.FlowState.Playing) gm.StartMission();
+            // 사람 플레이 대역(2026-12-11): 측정 대신 실제 카메라·입력으로 한 바퀴 돈다
+            if (HasArg("-autotest-skills") && gm != null && gm.player != null)
+            {
+                yield return PlayTour.Skills(gm.player, ArgValue("-autotest-shots"));
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
+            if (HasArg("-autotest-stealth") && gm != null && gm.player != null)
+            {
+                yield return PlayTour.Stealth(gm.player, ArgValue("-autotest-shots"), ArgValue("-autotest-stealth") ?? "hall");
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
+            if (HasArg("-autotest-play") && gm != null && gm.player != null)
+            {
+                yield return PlayTour.Run(gm.player, ArgValue("-autotest-shots"));
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
             // 측정 중 플레이어가 붙잡혀 경비가 멈추지 않도록 플레이어를 경비 시야 밖(시작 지점 아래)으로 숨긴다
             var player = gm != null ? gm.player : null;
             var shownRenderers = new List<Renderer>();
@@ -150,8 +172,18 @@ namespace ShadowProtocol
             new[] { -35.5f, 0.05f, -15f, 25f, 30f, -22f },  // 07 하늘(달·별 확인용, 올려다봄)
             new[] { -10.5f, 0.05f, 13.2f, 90f, 0f, 0f },    // 08 주인공 정면 근접(사무 복도 조명 아래)
             new[] { -10.5f, 0.05f, 0.2f, 95f, 0f, 0f },     // 09 주인공 뒤 3/4 근접(중앙 홀)
+            new[] { 11.7f, 0.05f, 15.2f, 34f, 34f, 16f },   // 12 서버실 레시피 진열장(2026-12-11, 이야기 3판)
+            new[] { -27f, 0.05f, -10f, 85f, 80f, 6f },      // 13 야드에서 본 홀 외벽(창고 번호·간판)
+            new[] { -3.3f, 0.05f, 14.9f, 10f, 10f, 14f },   // 14 사무실 안(문에서 북쪽)
+            new[] { -11.3f, 0.05f, 14.9f, -15f, -15f, 14f },// 15 경비실 안
+            new[] { 13.8f, 0.05f, 13.0f, -50f, -50f, 12f }, // 16 서버실 랙 쪽
+            new[] { 3.5f, 0.05f, 13.1f, -90f, -90f, 10f },  // 17 사무 복도 서쪽을 봄
+            new[] { -1.6f, 0.05f, 16.4f, -100f, -100f, 8f },// 18 사무실 서쪽 벽(화이트보드·서류함)
+            new[] { -12.4f, 0.05f, 16.6f, 95f, 95f, 8f },   // 19 경비실 동쪽 벽(게시판)
+            new[] { 8.4f, 0.05f, 13.9f, -75f, -80f, 6f },   // 20 서버실 서쪽 벽 아르고스 화면(2026-12-11 2판)
+            new[] { -6.5f, 0.05f, -4.5f, 0f, 0f, 4f },      // 21 홀 A 구역 통로(매다는 표지)
         };
-        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34" };
+        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34", "12_vault_recipe", "13_yard_wall", "14_office_room", "15_guard_room", "16_server_racks", "17_corridor_west", "18_office_west", "19_guard_east", "20_argos_screen", "21_hall_zone_a" };
 
         // 2026-12-09 성능 분해: 1080p 게임 시점 GPU 32~53ms(초당 19~31프레임). 어떤 효과가 비싼지 카메라 프레임 설정으로 하나씩 끄고 잰다.
         static readonly (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)[] PerfConfigs =
@@ -354,6 +386,30 @@ namespace ShadowProtocol
 
         /// <summary>-autotest-shots &lt;폴더&gt;: 실제 실행 화면(실시간, HUD 숨김 — 키패드만 UI 포함)을 시점마다 3.5초 뒤 찍고 그 시점 GPU 시간을 잰다.
         /// 경비는 멈춰 둔다(촬영 중 발각 연출 방지).</summary>
+        /// <summary>이야기 연출 촬영(2026-12-11): 10 금고 반전 카드 + 무전, 11 결말 선택 창</summary>
+        IEnumerator StoryShots(PlayerController player, string dir)
+        {
+            var v = Views[1];
+            var cc = player.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            player.transform.SetPositionAndRotation(new Vector3(v[0], v[1], v[2]), Quaternion.Euler(0f, v[3], 0f));
+            Physics.SyncTransforms();
+            if (cc != null) cc.enabled = true;
+            var tpc = FindAnyObjectByType<ThirdPersonCamera>();
+            if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
+            StoryDirector.ShowRevealCard(30f);
+            GuardDirector.Say(StoryDirector.Mother + "그 한 줄이 40년이야. 구기지 말고 들고 와.", 30f);
+            for (float t = 0f; t < 2f; t += Time.unscaledDeltaTime) yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, "hdrp_10_story.png"), 1);
+            yield return null; yield return null; yield return new WaitForEndOfFrame();
+            if (GameUI.Instance != null) GameUI.Instance.ShowStoryCard("", "", 0f);
+            var gm = GameManager.Instance;
+            if (gm != null) gm.OpenChoiceForCapture();
+            for (float t = 0f; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, "hdrp_11_choice.png"), 1);
+            yield return null; yield return null; yield return new WaitForEndOfFrame();
+        }
+
         IEnumerator Shots(PlayerController player, List<Renderer> shown, string dir)
         {
             System.IO.Directory.CreateDirectory(dir);
@@ -417,6 +473,7 @@ namespace ShadowProtocol
                 line.Append($" {ViewNames[i]}={Avg(gpu):0.00}ms");
             }
             foreach (var c in canvases) if (c != null) c.enabled = true;
+            if (HasArg("-autotest-story")) yield return StoryShots(player, dir);
             Debug.Log($"[AutoTest] 시점별 GPU 시간({Screen.width}×{Screen.height}):{line} → 캡처 {dir}");
         }
     }

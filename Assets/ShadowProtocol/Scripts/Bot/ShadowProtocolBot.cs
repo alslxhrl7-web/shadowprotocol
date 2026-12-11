@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+#if UNITY_EDITOR
 using UnityEditor;
+#endif
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -12,6 +14,8 @@ namespace ShadowProtocol.EditorTools
     /// 가상 입력으로 플레이어를 움직인다. 이동 전에 경비 순찰을 NavMesh 경로로 앞질러 예측해 시야(각도·거리·밝기·가림)에
     /// 걸리지 않을 때만 출발하고, 아니면 기다리거나 직전 안전 지점으로 물러난다.
     /// 퍼즐은 정답 API로 풀되 키패드는 UI 흐름(숫자 버튼 → 입력)을 그대로 거친다.
+    /// 2026-12-11: 빌드 게임에서도 돌도록 Scripts/Bot으로 옮겼다(네임스페이스는 기존 참조 때문에 그대로).
+    /// 에디터는 Run()이 EditorApplication.Step으로 진행하고, 빌드(-autotest-stealth)는 RuntimeDriven을 켜고 매 프레임 RuntimeFrame()을 부른다.
     /// </summary>
     public static class ShadowProtocolBot
     {
@@ -29,6 +33,15 @@ namespace ShadowProtocol.EditorTools
         public static List<Step> Steps = new List<Step>();
         public static string RouteName = "";
         public static int FramesPerTick = 2;
+        /// <summary>켜면 Run()이 에디터 진행을 걸지 않는다. 호출자가 매 프레임 RuntimeFrame()을 부른다(빌드 게임)</summary>
+        public static bool RuntimeDriven;
+
+        public static void RuntimeFrame()
+        {
+            if (!Running) return;
+            try { Frame(); }
+            catch (Exception e) { Stop("exception: " + e.Message); Debug.LogException(e); }
+        }
 
         static PlayerController player;
         static PlayerTools tools;
@@ -58,10 +71,13 @@ namespace ShadowProtocol.EditorTools
             GuardAI.StateChanged += OnGuardState;
             GuardDirector.Radio -= OnRadio;
             GuardDirector.Radio += OnRadio;
+#if UNITY_EDITOR
+            if (RuntimeDriven) return;
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
             EditorApplication.isPaused = true;
             SteppedRenderFix();
+#endif
         }
 
         /// <summary>
@@ -71,9 +87,11 @@ namespace ShadowProtocol.EditorTools
         /// </summary>
         public static void SteppedRenderFix()
         {
+#if UNITY_EDITOR
             if (!EditorApplication.isPlaying) return;
             foreach (var r in UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include))
                 r.motionVectorGenerationMode = MotionVectorGenerationMode.Camera;
+#endif
         }
 
         static void OnGuardState(GuardAI g, GuardState prev, GuardState next)
@@ -93,10 +111,13 @@ namespace ShadowProtocol.EditorTools
             Running = false;
             Status = why;
             Log.AppendLine($"[봇] 종료: {why}  (t={Now:0.0}, 단계 {StepIndex}/{Steps.Count})");
+#if UNITY_EDITOR
             EditorApplication.update -= Tick;
+#endif
             if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; }
         }
 
+#if UNITY_EDITOR
         static void Tick()
         {
             if (!Running) { EditorApplication.update -= Tick; return; }
@@ -109,6 +130,7 @@ namespace ShadowProtocol.EditorTools
                 EditorApplication.Step();
             }
         }
+#endif
 
         static void Frame()
         {

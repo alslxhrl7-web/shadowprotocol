@@ -72,6 +72,8 @@ namespace ShadowProtocol.EditorTools
             BuildHallCeiling(root, steel);
             BuildAnnexCeiling(root);
             BuildSkyline(root);
+            ShadowProtocolScenePolishProps.Build(root); // 2026-12-11: 달·데칼·표지·레시피 진열장·그리기 거리
+            ShadowProtocolScenePolishInterior.Build(root); // 2026-12-11: 사무동 벽 마감·문·비닐 바닥·실내 소품
             int n = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude).Length;
             Debug.Log($"[ShadowProtocol] 그래픽 다듬기: 천장·천창·달빛 줄기·실내 안개·사무동 천장·먼 건물 창불 적용 (렌더러 {n}개)");
         }
@@ -190,6 +192,9 @@ namespace ShadowProtocol.EditorTools
         }
 
         // ---------------------------------------------------------------- 먼 건물 창 불빛·고층 실루엣
+        // ---------------------------------------------------------------- 먼 도시·항구(2026-12-11 2판)
+        // 1판: 탑 16개가 민짜 상자였고 반지름 105~150m라 카메라 그리기 거리(100m)에 비스듬히 잘려 하늘에 "삼각형"이 떠 보였다.
+        // 2판: 그리기 거리 340m(Apply), 탑은 층 후퇴·옥상 설비·물탱크·안테나·꼭대기 조명 띠, 북서쪽 항구에 컨테이너 크레인 3기.
         static void BuildSkyline(Transform root)
         {
             var g = Group(root, "Skyline");
@@ -202,49 +207,120 @@ namespace ShadowProtocol.EditorTools
             mat.SetTexture("_EmissiveColorMap", win);
             mat.SetFloat("_DoubleSidedEnable", 1f);
             HDMaterial.ValidateMaterial(mat);
+            var tower = LitMat("FarTower", new Color(0.03f, 0.035f, 0.045f), 0.1f, 0.3f);
+            var roof = LitMat("FarRoof", new Color(0.045f, 0.047f, 0.05f), 0.3f, 0.35f);
+            var red = EmisMat("AviationRed", new Color(1f, 0.08f, 0.05f), 400f);
+            var crownMat = EmisMat("FarCrown", new Color(0.75f, 0.88f, 1f), 40f);
+            var rnd = new System.Random(7);
+            float R() => (float)rnd.NextDouble();
 
-            // 기존 먼 건물에 레벨 쪽 면마다 창 면을 붙인다
+            // 기존 먼 창고(낮은 건물)에 창 면 + 옥상 난간·설비
             var far = GameObject.Find("FarBuildings");
             var boxes = new List<(Vector3 c, Vector3 s)>();
-            if (far != null) foreach (Transform t in far.transform) boxes.Add((t.position, t.lossyScale));
-            // 더 먼 고층 링(안개 너머로 창불만 아른거린다)
-            var rnd = new System.Random(7);
-            var tower = LitMat("FarTower", new Color(0.03f, 0.035f, 0.045f), 0.1f, 0.3f);
-            for (int i = 0; i < 16; i++)
-            {
-                float a = i / 16f * Mathf.PI * 2f + (float)rnd.NextDouble() * 0.25f;
-                float rad = 105f + (float)rnd.NextDouble() * 45f;
-                float h = 18f + (float)rnd.NextDouble() * 42f;
-                var s = new Vector3(14f + (float)rnd.NextDouble() * 16f, h, 14f + (float)rnd.NextDouble() * 16f);
-                var c = new Vector3(Mathf.Sin(a) * rad, h * 0.5f, Mathf.Cos(a) * rad);
-                var b = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Object.DestroyImmediate(b.GetComponent<Collider>());
-                b.name = "FarTower";
-                b.transform.SetParent(g, false);
-                b.transform.position = c;
-                b.transform.localScale = s;
-                var br = b.GetComponent<MeshRenderer>();
-                br.sharedMaterial = tower;
-                br.shadowCastingMode = ShadowCastingMode.Off;
-                boxes.Add((c, s));
-                if (h > 40f) // 항공 장애등
+            if (far != null)
+                foreach (Transform t in far.transform)
                 {
-                    var red = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    Object.DestroyImmediate(red.GetComponent<Collider>());
-                    red.name = "AviationLight";
-                    red.transform.SetParent(g, false);
-                    red.transform.position = c + Vector3.up * (h * 0.5f + 0.4f);
-                    red.transform.localScale = Vector3.one * 0.8f;
-                    var rm = LitMat("AviationRed", new Color(0.3f, 0.02f, 0.02f), 0f, 0.5f);
-                    HDMaterial.SetUseEmissiveIntensity(rm, true);
-                    HDMaterial.SetEmissiveColor(rm, new Color(1f, 0.08f, 0.05f));
-                    HDMaterial.SetEmissiveIntensity(rm, 400f, EmissiveIntensityUnit.Nits);
-                    HDMaterial.ValidateMaterial(rm);
-                    var rr = red.GetComponent<MeshRenderer>();
-                    rr.sharedMaterial = rm;
-                    rr.shadowCastingMode = ShadowCastingMode.Off;
+                    boxes.Add((t.position, t.lossyScale));
+                    Vector3 c = t.position, s = t.lossyScale;
+                    float top = c.y + s.y * 0.5f;
+                    int n = 2 + rnd.Next(3);
+                    for (int k = 0; k < n; k++)
+                    {
+                        var u = new Vector3(1.2f + R() * 2.5f, 0.8f + R() * 1.6f, 1.2f + R() * 2.5f);
+                        Block(g, "RoofUnit", new Vector3(c.x + (R() - 0.5f) * s.x * 0.7f, top + u.y * 0.5f, c.z + (R() - 0.5f) * s.z * 0.7f), u, roof);
+                    }
+                    Block(g, "Parapet", new Vector3(c.x, top + 0.35f, c.z), new Vector3(s.x + 0.3f, 0.7f, s.z + 0.3f), tower);
+                }
+
+            // 고층 고리
+            for (int i = 0; i < 18; i++)
+            {
+                float a = i / 18f * Mathf.PI * 2f + R() * 0.22f;
+                float deg = a * Mathf.Rad2Deg;
+                if (deg > 285f && deg < 335f) continue; // 북서쪽은 항구(크레인)
+                float rad = 105f + R() * 45f;
+                float h = 18f + R() * 52f;
+                var fp = new Vector2(14f + R() * 16f, 14f + R() * 16f);
+                var c = new Vector3(Mathf.Sin(a) * rad, 0f, Mathf.Cos(a) * rad);
+                bool setback = h > 32f && R() < 0.65f;
+                float h0 = setback ? h * (0.55f + R() * 0.15f) : h;
+                var s0 = new Vector3(fp.x, h0, fp.y);
+                Block(g, "FarTower", c + Vector3.up * h0 * 0.5f, s0, tower);
+                boxes.Add((c + Vector3.up * h0 * 0.5f, s0));
+                float top = h0;
+                Vector2 topFp = fp;
+                if (setback)
+                {
+                    topFp = fp * (0.55f + R() * 0.2f);
+                    float h1 = h - h0;
+                    var s1 = new Vector3(topFp.x, h1, topFp.y);
+                    Block(g, "FarTowerUpper", c + Vector3.up * (h0 + h1 * 0.5f), s1, tower);
+                    boxes.Add((c + Vector3.up * (h0 + h1 * 0.5f), s1));
+                    top = h;
+                }
+                // 옥상 설비(냉각탑·물탱크)
+                int units = 1 + rnd.Next(3);
+                for (int k = 0; k < units; k++)
+                {
+                    var u = new Vector3(1.5f + R() * 3f, 1.2f + R() * 2.5f, 1.5f + R() * 3f);
+                    Block(g, "RoofUnit", new Vector3(c.x + (R() - 0.5f) * topFp.x * 0.6f, top + u.y * 0.5f, c.z + (R() - 0.5f) * topFp.y * 0.6f), u, roof);
+                }
+                if (R() < 0.4f)
+                {
+                    var tank = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    Object.DestroyImmediate(tank.GetComponent<Collider>());
+                    tank.name = "WaterTank"; tank.transform.SetParent(g, false);
+                    tank.transform.position = new Vector3(c.x + topFp.x * 0.25f, top + 2.2f, c.z - topFp.y * 0.2f);
+                    tank.transform.localScale = new Vector3(3f, 1.6f, 3f);
+                    SetupFar(tank, roof);
+                }
+                // 안테나 + 장애등
+                if (h > 45f || R() < 0.3f)
+                {
+                    float ah = 5f + R() * 9f;
+                    Block(g, "Antenna", new Vector3(c.x, top + ah * 0.5f, c.z), new Vector3(0.3f, ah, 0.3f), roof);
+                    Beacon(g, red, new Vector3(c.x, top + ah + 0.3f, c.z), 0.9f);
+                }
+                else if (h > 40f) Beacon(g, red, new Vector3(c.x, top + 0.4f, c.z), 0.8f);
+                // 꼭대기 조명 띠(몇 채만)
+                if (h > 38f && R() < 0.35f)
+                {
+                    float y = top - 0.8f;
+                    Block(g, "CrownN", new Vector3(c.x, y, c.z + topFp.y * 0.5f + 0.05f), new Vector3(topFp.x, 0.35f, 0.1f), crownMat);
+                    Block(g, "CrownS", new Vector3(c.x, y, c.z - topFp.y * 0.5f - 0.05f), new Vector3(topFp.x, 0.35f, 0.1f), crownMat);
+                    Block(g, "CrownE", new Vector3(c.x + topFp.x * 0.5f + 0.05f, y, c.z), new Vector3(0.1f, 0.35f, topFp.y), crownMat);
+                    Block(g, "CrownW", new Vector3(c.x - topFp.x * 0.5f - 0.05f, y, c.z), new Vector3(0.1f, 0.35f, topFp.y), crownMat);
                 }
             }
+
+            // 항구 컨테이너 크레인 3기(북서쪽, 붐은 바다 쪽 = 바깥)
+            var crane = LitMat("FarCrane", new Color(0.05f, 0.045f, 0.04f), 0.4f, 0.35f);
+            var work = EmisMat("CraneWork", new Color(1f, 0.85f, 0.6f), 120f);
+            for (int i = 0; i < 3; i++)
+            {
+                float a = (293f + i * 15f) * Mathf.Deg2Rad;
+                float rad = 98f + i * 4f;
+                var c = new Vector3(Mathf.Sin(a) * rad, 0f, Mathf.Cos(a) * rad);
+                var outward = new Vector3(c.x, 0f, c.z).normalized;
+                var side = Vector3.Cross(Vector3.up, outward);
+                var q = Quaternion.LookRotation(outward, Vector3.up);
+                float H = 34f + i * 3f;
+                foreach (float sx in new[] { -1f, 1f })
+                    foreach (float sz in new[] { -1f, 1f })
+                    {
+                        var leg = Block(g, "CraneLeg", c + side * sx * 7f + outward * sz * 6f + Vector3.up * H * 0.5f, new Vector3(1.1f, H, 1.1f), crane);
+                        leg.transform.rotation = q;
+                    }
+                var beamA = Block(g, "CraneTie", c + Vector3.up * (H - 0.6f), new Vector3(15f, 1.2f, 13f), crane); beamA.transform.rotation = q;
+                var boom = Block(g, "CraneBoom", c + outward * 16f + Vector3.up * (H + 1.5f), new Vector3(2.2f, 2.2f, 62f), crane); boom.transform.rotation = q;
+                var apex = Block(g, "CraneApex", c - outward * 2f + Vector3.up * (H + 7f), new Vector3(1.4f, 12f, 1.4f), crane); apex.transform.rotation = q;
+                var cab = Block(g, "CraneCab", c + outward * 4f + Vector3.up * (H - 2.5f), new Vector3(3f, 2.5f, 3f), work); cab.transform.rotation = q;
+                Beacon(g, red, c - outward * 2f + Vector3.up * (H + 13.4f), 1.1f);
+                Beacon(g, red, c + outward * 46.5f + Vector3.up * (H + 1.5f), 1.0f);
+            }
+
+            // 레벨 쪽을 보는 면마다 창 면(같은 무늬가 반복되지 않게 UV를 건물마다 밀어 둔다)
+            int fi = 0;
             foreach (var (c, s) in boxes)
             {
                 var faces = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
@@ -257,7 +333,8 @@ namespace ShadowProtocol.EditorTools
                     q.transform.position = c + Vector3.Scale(n, s * 0.5f) + n * 0.03f;
                     q.transform.rotation = Quaternion.LookRotation(-n, Vector3.up);
                     var mf = q.AddComponent<MeshFilter>();
-                    mf.sharedMesh = FacadeQuad(w * 0.92f, s.y * 0.9f);
+                    fi++;
+                    mf.sharedMesh = FacadeQuad(w * 0.92f, s.y * 0.9f, new Vector2((fi * 0.37f) % 1f, (fi * 0.61f) % 1f));
                     var mr = q.AddComponent<MeshRenderer>();
                     mr.sharedMaterial = mat;
                     mr.shadowCastingMode = ShadowCastingMode.Off;
@@ -265,18 +342,61 @@ namespace ShadowProtocol.EditorTools
             }
         }
 
-        // ---------------------------------------------------------------- 밤하늘 HDRI
-        /// <summary>별(밝기 지수 분포·색온도 차이), 은하수, 지평선 빛공해, 달(원반·바다 무늬·주변 달무리)을 위경도 EXR로 만든다.
-        /// 바탕 그라디언트는 이전 GradientSky 값과 같아 주변광(앰비언트)은 거의 그대로다.</summary>
+        internal static GameObject Block(Transform parent, string name, Vector3 pos, Vector3 size, Material m)
+        {
+            var b = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.DestroyImmediate(b.GetComponent<Collider>());
+            b.name = name;
+            b.transform.SetParent(parent, false);
+            b.transform.position = pos;
+            b.transform.localScale = size;
+            SetupFar(b, m);
+            return b;
+        }
+
+        static void SetupFar(GameObject go, Material m)
+        {
+            var r = go.GetComponent<MeshRenderer>();
+            r.sharedMaterial = m;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
+        }
+
+        static void Beacon(Transform parent, Material m, Vector3 pos, float size)
+        {
+            var s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Object.DestroyImmediate(s.GetComponent<Collider>());
+            s.name = "AviationLight";
+            s.transform.SetParent(parent, false);
+            s.transform.position = pos;
+            s.transform.localScale = Vector3.one * size;
+            SetupFar(s, m);
+        }
+
+        internal static Material EmisMat(string name, Color c, float nits)
+        {
+            var m = LitMat(name, c * 0.3f, 0f, 0.5f);
+            HDMaterial.SetUseEmissiveIntensity(m, true);
+            HDMaterial.SetEmissiveColor(m, c);
+            HDMaterial.SetEmissiveIntensity(m, nits, EmissiveIntensityUnit.Nits);
+            HDMaterial.ValidateMaterial(m);
+            return m;
+        }
+
+        // ---------------------------------------------------------------- 밤하늘 HDRI(2026-12-11 2판)
+        /// <summary>짙은 남색 그라디언트 + 지평선 도시 불빛, 은하수, 달빛 받은 구름층(평면 투영 fbm), 별 7000개.
+        /// 달은 HDRI에 그리지 않는다(큐브맵 방위가 어긋나 화면에 없었다) → SkyMoon 판이 달빛 방향에 그린다.
+        /// 1판 값(천정 0.006, 별 0.015)은 실내 기준 노출에서 거의 검게 나왔다 → 천정 약 2.5배, 별 약 10배.</summary>
         public static void MakeSkyTexture()
         {
             EnsureFolder(TexFolder);
             const int W = 4096, H = 2048;
             var px = new Color[W * H];
-            Color top = new Color(0.006f, 0.009f, 0.020f), mid = new Color(0.068f, 0.058f, 0.054f), bot = new Color(0.010f, 0.010f, 0.012f);
+            var dens = new float[W * H];
+            Color top = new Color(0.010f, 0.016f, 0.042f), hor = new Color(0.045f, 0.055f, 0.090f), bot = new Color(0.012f, 0.012f, 0.016f);
+            Color city = new Color(0.060f, 0.042f, 0.026f);
             Vector3 band = new Vector3(0.35f, 0.55f, 0.76f).normalized;
-            Vector3 moon = MoonDir;
-            float moonR = MoonRadiusDeg * Mathf.Deg2Rad;
             for (int y = 0; y < H; y++)
             {
                 float el = (0.5f - (y + 0.5f) / H) * Mathf.PI;
@@ -285,50 +405,55 @@ namespace ShadowProtocol.EditorTools
                 {
                     float ph = ((x + 0.5f) / W - 0.5f) * Mathf.PI * 2f;
                     var d = new Vector3(Mathf.Sin(ph) * cy, sy, Mathf.Cos(ph) * cy);
-                    Color c = sy >= 0f ? Color.Lerp(mid, top, Mathf.Clamp01(sy * 2.2f)) : Color.Lerp(mid, bot, Mathf.Clamp01(-sy * 2.2f));
-                    if (sy > 0f)
+                    Color c;
+                    if (sy >= 0f)
                     {
+                        c = Color.Lerp(hor, top, Mathf.Pow(Mathf.Clamp01(sy * 1.6f), 0.6f));
+                        c += city * Mathf.Exp(-sy / 0.07f);
                         float bd = Vector3.Dot(d, band);
                         float mw = Mathf.Exp(-(bd * bd) / (0.17f * 0.17f));
                         float nz = Mathf.PerlinNoise(ph * 3.1f + 10f, el * 6.3f + 5f) * 0.7f + Mathf.PerlinNoise(ph * 9f, el * 17f) * 0.3f;
                         float fade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sy - 0.05f) / 0.35f));
-                        c += new Color(0.55f, 0.6f, 0.75f) * (0.0075f * mw * nz * nz * fade);
-                    }
-                    // 달
-                    float ang = Mathf.Acos(Mathf.Clamp(Vector3.Dot(d, moon), -1f, 1f));
-                    if (ang < 0.5f)
-                    {
-                        float halo = 0.05f * Mathf.Exp(-Mathf.Pow(ang / (4f * Mathf.Deg2Rad), 2f)) + 0.012f * Mathf.Exp(-Mathf.Pow(ang / (16f * Mathf.Deg2Rad), 2f));
-                        c += new Color(0.72f, 0.8f, 1f) * halo;
-                        if (ang < moonR * 1.02f)
+                        c += new Color(0.55f, 0.6f, 0.75f) * (0.04f * mw * nz * nz * fade);
+                        // 구름: 높이 일정한 평면에 투영한 fbm. 가장자리(얇은 곳)가 달빛에 은빛으로 밝다
+                        if (sy > 0.012f)
                         {
-                            float r = ang / moonR;
-                            float limb = Mathf.Sqrt(Mathf.Max(0f, 1f - r * r));
-                            float maria = 0.72f + 0.28f * Mathf.PerlinNoise(d.x * 260f + 3f, d.y * 260f + d.z * 130f);
-                            float edge = Mathf.Clamp01((1.02f - r) / 0.04f);
-                            c += new Color(0.9f, 0.93f, 1f) * (3.2f * (0.55f + 0.45f * limb) * maria * edge);
+                            float k = 1f / (sy + 0.06f);
+                            float u = d.x * k * 0.55f + 37f, v = d.z * k * 0.55f + 11f;
+                            float n = 0f, amp = 0.5f, fr = 1f;
+                            for (int o = 0; o < 5; o++) { n += Mathf.PerlinNoise(u * fr, v * fr) * amp; amp *= 0.5f; fr *= 2.03f; }
+                            float den = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((n - 0.45f) / 0.22f));
+                            den *= Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sy - 0.012f) / 0.06f));
+                            // 구름은 지평선 쪽 엷은 띠(별 판과 겹치지 않게 높은 하늘은 거의 맑게)
+                            den *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sy - 0.18f) / 0.3f)) * 0.85f;
+                            float thin = den * (1f - den) * 4f;
+                            Color cc = new Color(0.050f, 0.058f, 0.078f) + new Color(0.12f, 0.13f, 0.16f) * thin + city * 1.2f * Mathf.Exp(-sy / 0.12f);
+                            c = Color.Lerp(c, cc, den * 0.92f);
+                            dens[y * W + x] = den;
                         }
                     }
+                    else c = Color.Lerp(hor * 0.6f, bot, Mathf.Clamp01(-sy * 3f));
                     px[y * W + x] = c;
                 }
             }
-            // 별: 위쪽 반구, 지평선 근처는 빛공해로 흐려진다
+            // 별: 위쪽 반구, 지평선 근처는 빛공해로 흐려지고 구름에 가린다
             var rnd = new System.Random(20261209);
-            for (int i = 0; i < 9000; i++)
+            for (int i = 0; i < 7000; i++)
             {
                 float u = (float)rnd.NextDouble();
                 float v = (float)rnd.NextDouble();
-                float sinEl = v; // 반구에서 고르게
+                float sinEl = v;
                 float el = Mathf.Asin(sinEl);
-                float fade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sinEl - 0.04f) / 0.3f));
+                float fade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sinEl - 0.05f) / 0.3f));
                 double rr = rnd.NextDouble();
-                float b = (0.015f + 2.2f * (float)System.Math.Pow(rr, 9.0)) * fade;
-                if (b < 0.004f) continue;
+                float b = (0.12f + 5f * (float)System.Math.Pow(rr, 9.0)) * fade;
                 float t = (float)rnd.NextDouble();
+                if (b < 0.03f) continue;
                 Color sc = t < 0.25f ? new Color(0.75f, 0.85f, 1f) : t < 0.8f ? new Color(1f, 0.98f, 0.95f) : new Color(1f, 0.85f, 0.65f);
                 float fx = u * W, fy = (0.5f - el / Mathf.PI) * H;
-                float sig = 0.55f + 0.5f * Mathf.Clamp01(b);
                 int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
+                if (y0 >= 0 && y0 < H) b *= 1f - dens[y0 * W + ((x0 % W) + W) % W];
+                float sig = 0.7f + 0.5f * Mathf.Clamp01(b);
                 for (int oy = -2; oy <= 2; oy++)
                     for (int ox = -2; ox <= 2; ox++)
                     {
@@ -354,7 +479,7 @@ namespace ShadowProtocol.EditorTools
             imp.maxTextureSize = 2048;
             imp.textureCompression = TextureImporterCompression.CompressedHQ;
             imp.SaveAndReimport();
-            Debug.Log("[ShadowProtocol] 밤하늘 HDRI 생성: " + SkyPath);
+            Debug.Log("[ShadowProtocol] 밤하늘 HDRI 생성(2판: 구름·밝은 별, 달은 SkyMoon): " + SkyPath);
         }
 
         // ---------------------------------------------------------------- 텍스처
@@ -444,12 +569,14 @@ namespace ShadowProtocol.EditorTools
             GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccludeeStatic);
         }
 
-        static Mesh FacadeQuad(float w, float h)
+        static Mesh FacadeQuad(float w, float h, Vector2 off = default)
         {
             var m = new Mesh { name = "Facade" };
             m.vertices = new[] { new Vector3(-w / 2, -h / 2, 0), new Vector3(w / 2, -h / 2, 0), new Vector3(w / 2, h / 2, 0), new Vector3(-w / 2, h / 2, 0) };
             float u = w / 51.2f, vv = h / 51.2f; // 텍스처 한 장 = 16칸 × 3.2m
-            m.uv = new[] { new Vector2(0, 0), new Vector2(u, 0), new Vector2(u, vv), new Vector2(0, vv) };
+            // 2판: 건물마다 칸 단위(1/16)로 밀어 같은 무늬 반복을 피한다
+            off = new Vector2(Mathf.Round(off.x * 16f) / 16f, Mathf.Round(off.y * 16f) / 16f);
+            m.uv = new[] { off + new Vector2(0, 0), off + new Vector2(u, 0), off + new Vector2(u, vv), off + new Vector2(0, vv) };
             m.triangles = new[] { 0, 2, 1, 0, 3, 2 }; // -z(LookRotation(-n)의 뒤) 쪽에서 보이게 → 아래에서 확인 후 뒤집음
             m.RecalculateNormals();
             if (m.normals[0].z > 0f) { m.triangles = new[] { 0, 1, 2, 0, 2, 3 }; m.RecalculateNormals(); }
@@ -471,7 +598,7 @@ namespace ShadowProtocol.EditorTools
             GameObjectUtility.SetStaticEditorFlags(b, StaticEditorFlags.BatchingStatic);
         }
 
-        static Material LitMat(string name, Color c, float metallic, float smooth)
+        internal static Material LitMat(string name, Color c, float metallic, float smooth)
         {
             string path = $"{MatFolder}/{name}.mat";
             var m = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -496,14 +623,14 @@ namespace ShadowProtocol.EditorTools
             return src;
         }
 
-        static Transform Group(Transform parent, string name)
+        internal static Transform Group(Transform parent, string name)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             return go.transform;
         }
 
-        static void EnsureFolder(string path)
+        internal static void EnsureFolder(string path)
         {
             if (AssetDatabase.IsValidFolder(path)) return;
             string parent = System.IO.Path.GetDirectoryName(path).Replace('\\', '/');

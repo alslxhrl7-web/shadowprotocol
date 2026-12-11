@@ -12,15 +12,18 @@ namespace ShadowProtocol
         static float sens, music, sfx, fov;
         static bool invertY, blood;
 
+        static float Safe(float v, float lo, float hi, float def) => float.IsNaN(v) || float.IsInfinity(v) ? def : Mathf.Clamp(v, lo, hi);
+
         static void Load()
         {
             if (loaded) return;
             loaded = true;
-            sens = PlayerPrefs.GetFloat("sp.sens", 2.2f);
+            // 2026-12-11 점검: 레지스트리 값이 깨지면(NaN·범위 밖) 카메라·소리가 망가지므로 메뉴 슬라이더 범위로 제한한다
+            sens = Safe(PlayerPrefs.GetFloat("sp.sens", 2.2f), 0.5f, 6f, 2.2f);
             invertY = PlayerPrefs.GetInt("sp.invy", 0) == 1;
-            music = PlayerPrefs.GetFloat("sp.music", 0.6f);
-            sfx = PlayerPrefs.GetFloat("sp.sfx", 0.85f);
-            fov = PlayerPrefs.GetFloat("sp.fov", 60f);
+            music = Safe(PlayerPrefs.GetFloat("sp.music", 0.6f), 0f, 1f, 0.6f);
+            sfx = Safe(PlayerPrefs.GetFloat("sp.sfx", 0.85f), 0f, 1f, 0.85f);
+            fov = Safe(PlayerPrefs.GetFloat("sp.fov", 60f), 50f, 85f, 60f);
             blood = PlayerPrefs.GetInt("sp.blood", 1) == 1;
         }
 

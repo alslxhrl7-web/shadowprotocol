@@ -14,7 +14,7 @@ namespace ShadowProtocol.EditorTools
     /// </summary>
     public static class ShadowProtocolHumanProbe
     {
-        public struct Act { public string name; public float seconds; public Vector2 move; public bool run, crouch, action, takedown; public float turnRate; }
+        public struct Act { public string name; public float seconds; public Vector2 move; public bool run, crouch, action, takedown; public float turnRate; public float guardDist; }
 
         public static bool Running { get; private set; }
         public static string Report { get; private set; } = "";
@@ -24,6 +24,9 @@ namespace ShadowProtocol.EditorTools
         public static float PauseIfHandPen = -1f;
         /// <summary>이 프레임 구간에서 두 발(발끝) 위치·높이와 발 고정 상태를 Trace에 기록</summary>
         public static int TraceFrom = -1, TraceTo = -1;
+        /// <summary>이름에 이 글자(쉼표로 여럿)가 든 단계도 추적한다. 단계마다 처음 TraceActFrames프레임만</summary>
+        public static string TraceActs = "";
+        public static int TraceActFrames = 60;
         public static readonly StringBuilder Trace = new StringBuilder();
         public static readonly List<string> Issues = new List<string>();
 
@@ -128,6 +131,145 @@ namespace ShadowProtocol.EditorTools
 
         public static void RunAt(List<Act> seq, Vector3 pos, float yaw) { Run(seq); startPos = pos; startYaw = yaw; }
 
+        // ---------------- 웅크려 걷기 시험(2026-12-11 사용자 지시 "웅크리면서 걸을 때 문제없는지도 확인해") ----------------
+        // 앞부분: 웅크림 키로 낮춘 채 여러 방향·뒤돌기·원·짧은 출발/멈춤. 뒷부분: 자동 잠행 — 경비 1명(Guard_Yard)을 주인공에게서
+        // 정한 거리(guardDist, 초속 5m로 바뀜)에 매 프레임 옮겨 세우고, 걷는 중에 가까워지면 저절로 낮추는지, 경계 거리(9~12m)에서
+        // 깜빡이지 않는지, 멀어지면 1초 뒤 서는지, 달리면 서는지, 웅크림 고정이 자동보다 우선인지 본다. 경비는 주인공을 못 본다.
+        static bool autoMode;
+        static GuardAI pinned;
+        static int pinDir;
+        static float gCur, lastChangeT, nearT, farT, crouchSince, standSince;
+        static bool lastCrouch;
+        static int crouchChanges;
+        static double crouchMoveSpeed, crouchMoveHips, standMoveHips; static int crouchMoveN, standMoveN;
+        static float crouchSpeedMin = 99f;
+
+        public static List<Act> CrouchWalk()
+        {
+            var N = new Vector2(0f, 1f); var S = new Vector2(0f, -1f); var E = new Vector2(1f, 0f); var NW = new Vector2(-0.7071f, 0.7071f);
+            return new List<Act>
+            {
+                new Act { name = "가만히", seconds = 0.8f, guardDist = 30f },
+                new Act { name = "서서 걷기", seconds = 1.2f, move = N },
+                new Act { name = "걷다 웅크려 걷기", seconds = 2.5f, move = N, crouch = true },
+                new Act { name = "웅크려 뒤돌아 남쪽", seconds = 2.5f, move = S, crouch = true },
+                new Act { name = "웅크려 동쪽", seconds = 1.5f, move = E, crouch = true },
+                new Act { name = "웅크려 북서 대각", seconds = 1.5f, move = NW, crouch = true },
+                new Act { name = "웅크려 원 그리기", seconds = 4.0f, move = N, crouch = true, turnRate = 90f },
+                new Act { name = "웅크려 멈춤", seconds = 0.8f, crouch = true },
+                new Act { name = "웅크려 짧게 출발1", seconds = 0.35f, move = N, crouch = true },
+                new Act { name = "웅크려 짧게 멈춤1", seconds = 0.35f, crouch = true },
+                new Act { name = "웅크려 짧게 출발2", seconds = 0.35f, move = S, crouch = true },
+                new Act { name = "웅크려 짧게 멈춤2", seconds = 0.5f, crouch = true },
+                new Act { name = "웅크려 멈춤(북)", seconds = 0.9f, move = Vector2.zero, crouch = true },
+                new Act { name = "웅크려 멈췄다 옆으로 출발(동)", seconds = 1.0f, move = E, crouch = true },
+                new Act { name = "웅크려 멈춤(동)", seconds = 0.9f, crouch = true },
+                new Act { name = "웅크려 멈췄다 뒤로 출발(서)", seconds = 1.2f, move = -E, crouch = true },
+                new Act { name = "웅크린 채 달리기 입력", seconds = 1.0f, move = S, crouch = true, run = true },
+                new Act { name = "일어나 걷기", seconds = 1.0f, move = S },
+                // 자동 잠행
+                new Act { name = "[자동] 경비 멀리 걷기", seconds = 1.5f, move = N, guardDist = 20f },
+                new Act { name = "[자동] 걷는 중 경비 다가옴", seconds = 2.8f, move = S, guardDist = 7f },
+                new Act { name = "[자동] 경비 7m 원 걷기", seconds = 3.0f, move = N, turnRate = 90f, guardDist = 7f },
+                new Act { name = "[자동] 경계 10.5m(가까이서)", seconds = 2.0f, move = N, guardDist = 10.5f },
+                new Act { name = "[자동] 경비 멀어짐", seconds = 3.0f, move = N, guardDist = 16f },
+                new Act { name = "[자동] 경계 10.5m(멀리서)", seconds = 2.0f, move = S, guardDist = 10.5f },
+                new Act { name = "[자동] 경비 6m 멈춤", seconds = 1.5f, guardDist = 6f },
+                new Act { name = "[자동] 경비 6m 달리기", seconds = 1.0f, move = N, run = true, guardDist = 6f },
+                new Act { name = "[자동] 달리기 놓고 걷기", seconds = 1.5f, move = S, guardDist = 6f },
+                new Act { name = "[자동] 웅크림 고정 + 경비 멀어짐", seconds = 2.5f, move = S, crouch = true, guardDist = 20f },
+                new Act { name = "[자동] 고정 풀고 걷기", seconds = 1.5f, move = N, guardDist = 20f },
+                new Act { name = "멈춤", seconds = 1.0f },
+            };
+        }
+
+        public static void RunCrouch()
+        {
+            Run(CrouchWalk());
+            autoMode = true;
+            TraceActs = "웅크려 뒤돌아,웅크려 동쪽"; TraceActFrames = 75; // 2026-12-11 원 돌기·멈췄다 옆 출발 발 미끄러짐 진단
+        }
+
+        static float NearestGuard()
+        {
+            float best = 99f; Vector3 p = player.transform.position;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut || g.State == GuardState.Alert) continue;
+                Vector3 d = g.transform.position - p;
+                if (Mathf.Abs(d.y) > 2.5f) continue;
+                d.y = 0f; best = Mathf.Min(best, d.magnitude);
+            }
+            return best;
+        }
+
+        static void PinGuard(Act a)
+        {
+            if (pinned == null) { foreach (var g in GuardAI.All) if (g != null && g.name == "Guard_Yard") pinned = g; }
+            if (pinned == null) return;
+            float target = a.guardDist > 0f ? a.guardDist : gCur;
+            gCur = gCur <= 0f ? target : Mathf.MoveTowards(gCur, target, 5f * Time.deltaTime);
+            Vector3 pp = player.transform.position;
+            Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+            int bestI = -1; float bestErr = 99f; Vector3 bestP = Vector3.zero;
+            for (int i = 0; i < 4; i++)
+            {
+                if (!UnityEngine.AI.NavMesh.SamplePosition(pp + dirs[i] * gCur, out var hit, 3f, UnityEngine.AI.NavMesh.AllAreas)) continue;
+                Vector3 d = hit.position - pp; float dy = Mathf.Abs(d.y); d.y = 0f;
+                float err = Mathf.Abs(d.magnitude - gCur) + (dy > 2f ? 50f : 0f) + (i == pinDir ? 0f : 0.5f); // 같은 방향을 이어 쓴다
+                if (err < bestErr) { bestErr = err; bestI = i; bestP = hit.position; }
+            }
+            if (bestI < 0) return;
+            pinDir = bestI;
+            var ag = pinned.GetComponent<UnityEngine.AI.NavMeshAgent>();
+            if (ag != null && ag.enabled) ag.Warp(bestP);
+        }
+
+        static void CheckAuto(Act a, Vector2 mv)
+        {
+            float dt = Time.deltaTime; if (dt <= 0f) return;
+            float dN = NearestGuard();
+            bool c = player.IsCrouching;
+            float crouchAnim = anim != null ? anim.GetFloat("Crouch") : 0f;
+            if (Frame > 8 && c != lastCrouch)
+            {
+                crouchChanges++;
+                float gap = Time.time - lastChangeT;
+                if (gap < 0.6f) Flag("웅크림 깜빡임", gap, $"경비 {dN:0.0}m 자동 {player.AutoCrouching}");
+                lastChangeT = Time.time;
+                log.AppendLine($"t={Time.time:0.00} 자세 → {(c ? "웅크림" : "섬")} (경비 {dN:0.0}m, 자동 {player.AutoCrouching}, 키 {a.crouch}, 달리기 {a.run})");
+            }
+            lastCrouch = c;
+            crouchSince = c ? crouchSince + dt : 0f; standSince = c ? 0f : standSince + dt;
+            // 판정
+            nearT = dN < 8.5f ? nearT + dt : 0f;
+            bool settled = Time.time - actStart > 0.1f; // 단계가 바뀐 첫 프레임은 입력이 한 프레임 늦게 반영된다
+            if (nearT > 0.25f && !c && !a.run && settled) Flag("경비 가까운데 안 낮춤", dN, "");
+            farT = dN > 12.5f ? farT + dt : 0f;
+            if (farT > 1.6f && c && !a.crouch && settled) Flag("경비 멀어도 안 섬", dN, $"멀어진 지 {farT:0.0}초");
+            if (a.run && !a.crouch && c && Time.time - actStart > 0.2f) Flag("달리는데 웅크림", dN, "");
+            if (a.crouch && !c && Time.time - actStart > 0.1f) Flag("웅크림 키인데 섬", dN, "");
+            if (crouchSince > 0.6f && crouchAnim < 0.8f) Flag("웅크렸는데 동작은 서 있음", crouchAnim, "");
+            if (standSince > 0.6f && crouchAnim > 0.2f) Flag("섰는데 동작은 웅크림", crouchAnim, "");
+            // 통계(속도가 붙은 뒤의 이동 구간만)
+            float speed = player.PlanarVelocity.magnitude;
+            float hips = anim.GetBoneTransform(HumanBodyBones.Hips).position.y - player.transform.position.y;
+            if (mv.sqrMagnitude > 0.1f && Time.time - actStart > 0.6f && a.turnRate == 0f)
+            {
+                if (c && crouchSince > 0.6f) { crouchMoveSpeed += speed; crouchMoveHips += hips; crouchMoveN++; crouchSpeedMin = Mathf.Min(crouchSpeedMin, speed); }
+                else if (!c && standSince > 0.6f && !a.run) { standMoveHips += hips; standMoveN++; }
+            }
+        }
+
+        static string AutoSummary()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"[웅크려 걷기] 자세 바뀜 {crouchChanges}회");
+            if (crouchMoveN > 0) sb.AppendLine($"  웅크려 걷는 속도 평균 {crouchMoveSpeed / crouchMoveN:0.00} m/s(설정 {player.crouchSpeed:0.00}), 최저 {crouchSpeedMin:0.00} · 골반 높이 평균 {crouchMoveHips / crouchMoveN:0.000} m ({crouchMoveN}프레임)");
+            if (standMoveN > 0) sb.AppendLine($"  서서 걷는 골반 높이 평균 {standMoveHips / standMoveN:0.000} m ({standMoveN}프레임)");
+            return sb.ToString();
+        }
+
         public static void Run(List<Act> seq = null)
         {
             startPos = null;
@@ -135,6 +277,8 @@ namespace ShadowProtocol.EditorTools
             idx = 0; Frame = 0; started = false; holding = false; actStart = -1f;
             lastHipsY = float.NaN; lastYaw = float.NaN; stuckTime = 0f; lContact = rContact = 0; ankleH = -1f;
             Issues.Clear(); counts.Clear(); worst.Clear(); Trace.Clear();
+            autoMode = false; pinned = null; pinDir = 0; gCur = 0f; lastChangeT = -10f; nearT = farT = crouchSince = standSince = 0f; lastCrouch = false; crouchChanges = 0;
+            crouchMoveSpeed = crouchMoveHips = standMoveHips = 0; crouchMoveN = standMoveN = 0; crouchSpeedMin = 99f;
             log = new StringBuilder();
             player = null; anim = null; handSmr = null; vertClass = null; bodyTris = null;
             Running = true;
@@ -149,15 +293,17 @@ namespace ShadowProtocol.EditorTools
         {
             Running = false;
             EditorApplication.update -= Tick;
-            if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; player.VirtualCrouch = false; }
+            if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; player.VirtualCrouch = false; player.VirtualAutoStealth = false; }
             var sb = new StringBuilder();
             sb.AppendLine($"[사람처럼 시험] 프레임 {Frame}, 단계 {idx}/{acts.Count}");
+            if (autoMode && player != null) { sb.Append(AutoSummary()); GuardAI.IgnorePlayer = false; autoMode = false; TraceFrom = TraceTo = -1; TraceActs = ""; }
             if (counts.Count == 0) sb.AppendLine("이상 없음");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}프레임 (최악 {worst[kv.Key]:0.00})");
             sb.AppendLine("--- 이상 프레임(앞 60개) ---");
             for (int i = 0; i < Issues.Count && i < 60; i++) sb.AppendLine(Issues[i]);
             sb.AppendLine("--- 진행 ---");
             sb.Append(log);
+            if (Trace.Length > 0) { sb.AppendLine("--- 추적 ---"); sb.Append(Trace); }
             Report = sb.ToString();
         }
 
@@ -217,9 +363,11 @@ namespace ShadowProtocol.EditorTools
             player.VirtualMove = mv;
             player.VirtualRun = a.run;
             player.VirtualCrouch = a.crouch;
+            if (autoMode) { player.VirtualAutoStealth = true; GuardAI.IgnorePlayer = true; PinGuard(a); }
             if (a.action) { var pk = player.GetComponent<ParkourController>(); if (pk != null && !pk.Busy && pk.TryAction()) log.AppendLine($"t={Time.time:0.00} 동작 시작 @ {player.transform.position.x:0.0},{player.transform.position.z:0.0} 속도 {player.PlanarVelocity.magnitude:0.0}"); }
             if (a.takedown && tools != null && !tools.InTakedown) tools.TryTakedown();
             Check(mv);
+            if (autoMode) CheckAuto(a, mv);
         }
 
         /// <summary>그 위치 아래 실제 바닥 높이(플레이어·경비 충돌체 제외). 못 찾으면 fallback</summary>
@@ -365,7 +513,10 @@ namespace ShadowProtocol.EditorTools
             Vector3 lt = T(HumanBodyBones.LeftToes) != null ? T(HumanBodyBones.LeftToes).position : lf;
             Vector3 rt = T(HumanBodyBones.RightToes) != null ? T(HumanBodyBones.RightToes).position : rf;
             float speed = player.PlanarVelocity.magnitude;
-            if (Frame >= TraceFrom && Frame <= TraceTo)
+            bool traceAct = false;
+            if (!string.IsNullOrEmpty(TraceActs) && Time.time - actStart < TraceActFrames * 0.02f)
+                foreach (var w in TraceActs.Split(',')) if (w.Length > 0 && acts[Mathf.Min(idx, acts.Count - 1)].name.Contains(w)) traceAct = true;
+            if ((Frame >= TraceFrom && Frame <= TraceTo) || traceAct)
             {
                 var pose = player.GetComponentInChildren<CharacterProceduralPose>();
                 string Lk(string fld)
@@ -375,7 +526,7 @@ namespace ShadowProtocol.EditorTools
                     var o = fi != null ? fi.GetValue(pose) : null;
                     if (o == null) return "-";
                     var t = o.GetType();
-                    return $"{(bool)t.GetField("locked").GetValue(o)}/{(float)t.GetField("w").GetValue(o):0.0} a{((bool)t.GetField("armed").GetValue(o) ? 1 : 0)} s{(float)t.GetField("dbgSole").GetValue(o):0.000} v{(float)t.GetField("dbgV").GetValue(o):0.0}";
+                    return $"{(bool)t.GetField("locked").GetValue(o)}/{(float)t.GetField("w").GetValue(o):0.0} p{(float)t.GetField("pinW").GetValue(o):0.0} a{((bool)t.GetField("armed").GetValue(o) ? 1 : 0)} s{(float)t.GetField("dbgSole").GetValue(o):0.000} v{(float)t.GetField("dbgV").GetValue(o):0.0}";
                 }
                 string clips = ""; foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.weight > 0.01f) clips += ci.clip.name + ":" + ci.weight.ToString("0.00") + " ";
                 var stI = anim.GetCurrentAnimatorStateInfo(0);

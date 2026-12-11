@@ -36,7 +36,8 @@ namespace ShadowProtocol.EditorTools
             s.Add(Move(inside, crouch: true, nav: false, check: false, label: "inside vault"));
             s.Add(Move(Core + LaserN * 4.4f, crouch: false, nav: false, check: false, label: "laser start"));
             s.AddRange(Laser(true));
-            s.Add(Move(Core, crouch: false, nav: false, check: false, label: "data core"));
+            // 레시피 진열장(받침 충돌체)이 코어 자리에 생겨 정중앙으로는 못 간다(2026-12-11) → 마지막 레이저 칸에서 획득(트리거 3 m)을 기다린다
+            s.Add(Move(Core + LaserN * 0.75f, crouch: false, nav: false, check: false, label: "data core"));
             s.Add(WaitUntil("data secured", () => GameManager.Instance.HasData, false));
             s.Add(Move(Core + LaserN * 0.75f, crouch: false, nav: false, check: false, label: "laser exit start"));
             s.AddRange(Laser(false));

@@ -19,7 +19,7 @@ namespace ShadowProtocol
         public static GameManager Instance { get; private set; }
         public static bool IsOver => Instance != null && Instance.result != Result.Playing;
         /// <summary>경비 AI·플레이어 입력이 돌아가는 중(타이틀·브리핑·일시정지·결과에서는 false)</summary>
-        public static bool GameplayActive => Instance == null || (Instance.Flow == FlowState.Playing && Instance.result == Result.Playing);
+        public static bool GameplayActive => Instance == null || (Instance.Flow == FlowState.Playing && Instance.result == Result.Playing && !Instance.ChoiceOpen);
 
         public static event Action PlayBegan;
         public static event Action<FlowState> FlowChanged;
@@ -28,7 +28,7 @@ namespace ShadowProtocol
         public PlayerTools tools;
         [Tooltip("NavMesh 데이터가 비어 있으면 시작 시 다시 굽는다")]
         public NavMeshSurface[] surfaces;
-        [Tooltip("보물 회수 후 탈출 지점까지 돌아가야 성공")]
+        [Tooltip("레시피 회수 후 탈출 지점까지 돌아가야 성공")]
         public bool requireExtraction = true;
         [Tooltip("이 시간 안에 끝내면 시간 감점 없음(초)")]
         public float parTime = 210f;
@@ -59,7 +59,7 @@ namespace ShadowProtocol
             {
                 if (result == Result.Won) return "임무 완료";
                 if (Phase == MissionPhase.Extract) return "탈출: 야드 남서쪽 시작 지점(녹색 표시)으로 복귀";
-                return "목표: 북동쪽 서버실 금고에 숨겨진 보물 회수";
+                return "목표: 북동쪽 서버실 금고의 원본 레시피 카드 회수";
             }
         }
 
@@ -247,16 +247,40 @@ namespace ShadowProtocol
             if (requireExtraction)
             {
                 Phase = MissionPhase.Extract;
-                ShowBanner("보물 회수!  야드 남서쪽 시작 지점(녹색 표시)으로 탈출하라", 5f);
-                Debug.Log($"[ShadowProtocol] 보물 회수 → 탈출 단계 ({Elapsed:0.0}s)");
+                ShowBanner("레시피 회수!  곧 수색조가 홀을 뒤진다 — 야드 남서쪽 시작 지점(녹색 표시)으로 탈출하라", 5f);
+                Debug.Log($"[ShadowProtocol] 레시피 회수 → 탈출 단계 ({Elapsed:0.0}s)");
                 return;
             }
             Win();
         }
 
+        // 결말 선택(2026-12-11, STORY.md 3판): 탈출 지점에서 레시피를 마더에게 돌려줄지(1) 온 세상에 공개할지(2) 고른다
+        /// <summary>0 = 아직 없음, 1 = 원조의 귀환(마더에게 돌려준다), 2 = 모두의 떡볶이(온 세상에 공개한다)</summary>
+        public int Ending { get; private set; }
+        public bool ChoiceOpen { get; private set; }
+
         public void PlayerExtracted()
         {
-            if (result != Result.Playing || Phase != MissionPhase.Extract) return;
+            if (result != Result.Playing || Phase != MissionPhase.Extract || ChoiceOpen) return;
+            if (StoryDirector.Instance == null) { Win(); return; }
+            // 자동 시험(배치·-autotest)은 선택 창에서 멈추지 않는다
+            // 잠입 플레이(-autotest-stealth)는 사람처럼 선택 창을 실제로 띄운다
+            if ((Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") >= 0) && Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest-stealth") < 0) { Ending = 2; Win(); return; }
+            ChoiceOpen = true;
+            if (player != null) player.InputEnabled = false;
+            ThirdPersonCamera.LockCursor(false);
+            StoryDirector.SayChoicePrompt();
+        }
+
+        /// <summary>자동 시험 촬영용: 선택 창만 연다</summary>
+        public void OpenChoiceForCapture() { ChoiceOpen = true; }
+
+        public void ChooseEnding(int ending)
+        {
+            if (!ChoiceOpen || result != Result.Playing) return;
+            ChoiceOpen = false;
+            Ending = Mathf.Clamp(ending, 1, 2);
+            Debug.Log($"[ShadowProtocol] 결말 선택: {Ending} ({StoryDirector.EndingTitles[Ending]})");
             Win();
         }
 
@@ -266,7 +290,7 @@ namespace ShadowProtocol
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             resultTimer = resultDelay * 0.75f;
-            ShowBanner("임무 성공", resultDelay);
+            ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitles[Ending] : "임무 성공", resultDelay);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.winSting, 0.9f);
             Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 기절 {Knockouts}, 전투 {CombatKnockouts})");

@@ -65,7 +65,43 @@ namespace ShadowProtocol
         [System.NonSerialized] public bool VirtualCrouch;
         /// <summary>켜면 VirtualMove를 카메라가 아닌 월드 XZ 방향으로 해석(봇용)</summary>
         [System.NonSerialized] public bool VirtualMoveIsWorld;
+        /// <summary>켜면 가상 입력에서도 자동 잠행 자세를 쓴다(사람 입력과 같은 규칙, 웅크려 걷기 시험용)</summary>
+        [System.NonSerialized] public bool VirtualAutoStealth;
         bool crouchToggle; // 2026-12-04 사용자 지시: 웅크리기는 누르고 있기가 아니라 한 번 눌러 켜고 끄기. 달리기를 누르면 풀린다
+
+        // 자동 잠행 자세(2026-12-11 사용자 지적 "걸을 때 왜 항상 웅크리고 움직이나"):
+        // 웅크림이 언제나 유리해서(소리 0, 보이는 거리 0.6배) 늘 웅크린 채 다니게 되던 문제. 이제 주변에 깨어 있는 경비가
+        // 없으면 똑바로 걷고, 경비가 autoStealthEnter 안에 들어오면 슈트 근접 센서가 알려 저절로 몸을 낮춘다(autoStealthExit 밖으로 멀어지면 다시 선다).
+        // 웅크리기 키(Ctrl/C)는 "계속 낮춤 고정", 달리기(Shift)는 자동 낮춤을 무시한다. 이미 맞붙어 싸우는 경비(경보 상태)는 세지 않는다.
+        [Header("자동 잠행 자세")]
+        public bool autoStealth = true;
+        public float autoStealthEnter = 9f;
+        public float autoStealthExit = 12f;
+        /// <summary>경비가 가까워 저절로 낮춘 상태(HUD 표시용)</summary>
+        public bool AutoCrouching { get; private set; }
+        float autoStandDelay;
+
+        bool GuardWithin(float r)
+        {
+            Vector3 p = transform.position;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut || g.State == GuardState.Alert) continue;
+                Vector3 d = g.transform.position - p;
+                if (Mathf.Abs(d.y) > 2.5f) continue; // 캣워크 위·아래는 따로 본다
+                d.y = 0f;
+                if (d.sqrMagnitude < r * r) return true;
+            }
+            return false;
+        }
+
+        void UpdateAutoStealth(float dt)
+        {
+            if (!autoStealth) { AutoCrouching = false; return; }
+            if (!AutoCrouching) { if (GuardWithin(autoStealthEnter)) { AutoCrouching = true; autoStandDelay = 1f; } }
+            else if (GuardWithin(autoStealthExit)) autoStandDelay = 1f;
+            else if ((autoStandDelay -= dt) <= 0f) AutoCrouching = false; // 1초 더 낮춘 채 있다가 선다(경계에서 들썩이지 않게)
+        }
 
         /// <summary>현재 위치의 밝기(LightZone). 경비병 시야 거리 보정에 쓴다.</summary>
         public float Brightness { get; private set; } = LightZone.DefaultBrightness;
@@ -128,8 +164,9 @@ namespace ShadowProtocol
             if (InputEnabled && UseVirtualInput)
             {
                 input = Vector2.ClampMagnitude(VirtualMove, 1f);
-                wantCrouch = VirtualCrouch;
-                wantRun = VirtualRun && !wantCrouch;
+                wantRun = VirtualRun && !VirtualCrouch;
+                if (VirtualAutoStealth) UpdateAutoStealth(dt);
+                wantCrouch = VirtualCrouch || (VirtualAutoStealth && AutoCrouching && !wantRun);
             }
             else if (InputEnabled)
             {
@@ -137,7 +174,8 @@ namespace ShadowProtocol
                 if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl) || Input.GetKeyDown(KeyCode.C)) crouchToggle = !crouchToggle;
                 wantRun = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                 if (wantRun) crouchToggle = false;
-                wantCrouch = crouchToggle;
+                UpdateAutoStealth(dt);
+                wantCrouch = crouchToggle || (AutoCrouching && !wantRun);
             }
 
             if (ForceStand) wantCrouch = false;

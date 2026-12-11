@@ -92,6 +92,8 @@ namespace ShadowProtocol
         public GuardState State { get; private set; } = GuardState.Patrol;
         public float Suspicion { get; private set; }
         public bool CanSeePlayer { get; private set; }
+        /// <summary>사람 플레이 대역(PlayTour) 전용: 켜면 주인공을 보지도 듣지도 않는다</summary>
+        public static bool IgnorePlayer;
         public Vector3 LastKnownPosition { get; private set; }
         /// <summary>멈춰서 두리번거리는 중(수색·의심 조사)</summary>
         public bool IsLookingAround { get; private set; }
@@ -198,7 +200,7 @@ namespace ShadowProtocol
             float dt = Time.deltaTime;
             repathTimer -= dt;
 
-            float sight = EvaluateSight();
+            float sight = IgnorePlayer ? 0f : EvaluateSight();
             CanSeePlayer = sight > 0f;
 
             if (CanSeePlayer)
@@ -523,6 +525,7 @@ namespace ShadowProtocol
         void HandleNoise(Vector3 pos, float radius, GameObject source)
         {
             if (IsKnockedOut || GameManager.IsOver || !GameManager.GameplayActive || agent == null || !agent.isOnNavMesh) return;
+            if (IgnorePlayer && source != null && source.GetComponentInParent<PlayerController>() != null) return;
 
             float r = radius * hearingMultiplier;
             Vector3 d = pos - transform.position;

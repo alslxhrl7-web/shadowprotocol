@@ -572,14 +572,14 @@ ModelImporter:
       scale: {x: 1, y: 1.0000008, z: 1.0000008}
     - name: Neck
       parentName: Spine2
-      position: {x: 6.9849193e-10, y: 0.0053399354, z: 0.13514338}
-      rotation: {x: 0.3012933, y: -0, z: -0, w: 0.9535315}
-      scale: {x: 1, y: 1.0000001, z: 1.0000004}
+      position: {x: -9.313226e-10, y: -0.0061483346, z: 0.081008375}
+      rotation: {x: 0.3452997, y: 0, z: -0, w: 0.9384925}
+      scale: {x: 1, y: 1, z: 0.9999999}
     - name: Head
       parentName: Neck
-      position: {x: 4.656613e-10, y: 0.00000023841858, z: 0.025351468}
-      rotation: {x: 0.000000119209275, y: -0, z: -0, w: 1}
-      scale: {x: 1, y: 1, z: 0.99999994}
+      position: {x: 0.0000000013969839, y: 0.037442718, z: 0.119260445}
+      rotation: {x: -0.00000013411045, y: 0, z: -0, w: 1}
+      scale: {x: 1, y: 0.9999999, z: 1}
     - name: LeftShoulder
       parentName: Spine2
       position: {x: -0.063281216, y: 0.0069830418, z: 0.121177405}
@@ -772,9 +772,9 @@ ModelImporter:
       scale: {x: 1.0000004, y: 1.0000001, z: 1.0000011}
     - name: LeftUpLeg
       parentName: Hips
-      position: {x: -0.09140625, y: 0, z: -0.049218655}
-      rotation: {x: 0.9964734, y: 0.059280444, z: -0.05928081, w: -0.0035265614}
-      scale: {x: 1.0000019, y: 1.0000001, z: 1}
+      position: {x: -0.09140624, y: -0.000000008381903, z: -0.049218655}
+      rotation: {x: 0.99647325, y: 0.059280418, z: -0.059282836, w: -0.0035264394}
+      scale: {x: 1.0000015, y: 1, z: 0.9999998}
     - name: LeftLeg
       parentName: LeftUpLeg
       position: {x: -0.0000014826655, y: -0.000000024214387, z: 0.47444028}
@@ -792,9 +792,9 @@ ModelImporter:
       scale: {x: 1, y: 1.0000001, z: 1}
     - name: RightUpLeg
       parentName: Hips
-      position: {x: 0.09140625, y: 0, z: -0.049218655}
-      rotation: {x: 0.99647343, y: -0.059280436, z: 0.059279643, w: -0.003526633}
-      scale: {x: 1.0000017, y: 1.0000001, z: 1}
+      position: {x: 0.09140626, y: 9.313226e-10, z: -0.0492183}
+      rotation: {x: 0.99647343, y: -0.059279516, z: 0.05928041, w: -0.003526866}
+      scale: {x: 0.9999857, y: 1.0000004, z: 0.99999976}
     - name: RightLeg
       parentName: RightUpLeg
       position: {x: 0.0000015432015, y: 0.00000011175871, z: 0.4744398}

@@ -15,7 +15,7 @@ NAME="${1:?보고서 이름을 주세요}"
 ONLY="${2:-}"
 MAXSEC="${3:-900}"
 STALL=240
-PROJ="C:/Users/user/Documents/user/ShadowProtocol"
+PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" # 2026-12-11: 사용자 이름이 든 절대 경로 대신 스크립트 위치 기준
 UNITY="/c/Program Files/Unity/Hub/Editor/6000.6.8f1/Editor/Unity.exe"
 LOG="$PROJ/Captures/playtest_$NAME.log"
 cd "$PROJ" || exit 1

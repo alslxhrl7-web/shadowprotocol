@@ -114,6 +114,16 @@ namespace ShadowProtocol
             // 머리 꺾임 상한 기준: 바인드 자세(첫 평가 전)의 목 방향을 머리 로컬로 기억
             if (neck != null && head != null && (head.position - neck.position).sqrMagnitude > 1e-6f)
             { headUpLocal = Quaternion.Inverse(head.rotation) * (head.position - neck.position).normalized; hasHeadRef = true; }
+            // 고개 좌우 돌림 기준(2026-12-09 후드): 바인드 자세의 몸 앞·위 방향을 머리·가슴 로컬로 기억
+            yawChest = upperChest != null ? upperChest : chest;
+            if (head != null && yawChest != null)
+            {
+                Vector3 f0 = transform.forward, u0 = transform.up;
+                headFwdLocal = Quaternion.Inverse(head.rotation) * f0;
+                chestFwdLocal = Quaternion.Inverse(yawChest.rotation) * f0;
+                chestUpLocal = Quaternion.Inverse(yawChest.rotation) * u0;
+                hasYawRef = true;
+            }
 
             bones = new[] { hips, spine, lUpperArm, rUpperArm, lLowerArm, rLowerArm, lUpperLeg, rUpperLeg, lLowerLeg, rLowerLeg };
             rest = new Quaternion[bones.Length];
@@ -847,6 +857,7 @@ namespace ShadowProtocol
             public float dbgSole, dbgV; // 시험 도구 추적용
             public float lastKnee, prevKnee; // 지난·그 전 프레임 최종 자세의 무릎 안쪽 각(°, 180 = 곧음). 끌기 놓기 판정용
             public bool stepArc; // 바닥에 있는 채로 놓았으면 짧게 들어 옮겨 딛는다
+            public bool liftFirst; // 2026-12-11: 몸이 돌아(yawErr) 바닥에 디딘 채 놓음 → 먼저 들고 옮긴다(stepLiftFirst)
             public bool hasPrev;
             public float w;
             // 2026-12-08 5차: 발끝(앞꿈치) 고정점·마지막에 보인 발끝·이번 프레임 붙잡기 세기·닿으려면 골반을 내려야 하는 높이(m)
@@ -1025,7 +1036,7 @@ namespace ShadowProtocol
                     bool stepping = f.stepArc && f.w > 0.001f;
                     if (!f.locked && f.armed && clipPlanted && !stepping)
                     {
-                        f.locked = true; f.armed = false;
+                        f.locked = true; f.armed = false; f.liftFirst = false;
                         // 2026-12-08 6차: 붙는 순간 튐. 5차는 고정점을 지금 발 자리에 두고 가중 w를 0.05초(2.5프레임) 직선으로 올려,
                         // 클립 발이 아직 움직이는 동안 "멀어지는 클립 발 ↔ 고정점" 사이를 직선으로 섞어 발이 앞으로 갔다 뒤로 돌아왔고(속도 +0.6v → −0.4v → 0),
                         // w가 0.5를 넘는 프레임에 발 높이를 바닥에 한 번에 붙여(lift = −sole, 최대 5cm) 정강이·발 위치가 한 프레임 튀었다
@@ -1070,10 +1081,11 @@ namespace ShadowProtocol
                         f.locked = false;
                         f.buriedT = 0f; f.overReach = 0f;
                         f.stepArc = !clipSwing; // 바닥에 있는 채로 놓음 → 들어 옮김
+                        f.liftFirst = f.stepArc && yawErr > 40f;
                         if (f.stepArc) f.armed = true; // 옮겨 딛은 뒤 클립 발이 바닥에 있으면 다시 고정
                     }
                 }
-                else { f.locked = false; if (blockFeetStepping) { f.armed = true; f.stepArc = false; } }
+                else { f.locked = false; f.liftFirst = false; if (blockFeetStepping) { f.armed = true; f.stepArc = false; } }
                 // 붙은 순간 이어받은 속도로 고정점을 밀며 멈춘다(lockSettleTime 지수 감쇠, 7차: 총거리 settleLeft ≤ lockSettleMaxDist)
                 if (f.locked && f.anchorVel.sqrMagnitude > 1e-8f && f.settleLeft > 1e-5f)
                 {
@@ -1096,6 +1108,15 @@ namespace ShadowProtocol
 
                 Vector3 target = clipPos;
                 Quaternion footRot = clipRot;
+                // 2026-12-11 웅크려 걷기 시험: 원을 돌며 걸으면 몸이 돈 각도(yawErr) 때문에 발이 아직 바닥에 디딘 채 놓이는데(stepArc),
+                // 옮겨 딛기가 섞기 곡선(ws, 처음엔 느림)으로 수평 이동과 들기를 같이 시작해 첫 2~3프레임 발이 바닥 2cm 안에서 1~2.8cm씩 쓸렸다
+                // (웅크려 원 그리기 30프레임). → 바닥에 디딘 채 놓은 발은 먼저 들고(호 높이는 놓기 진행 p에 바로 비례), stepLiftFirst 뒤에 옮긴다.
+                float wsH = ws;
+                if (f.stepArc && f.liftFirst && !f.locked && lockAllowed)
+                {
+                    float pr = Mathf.Clamp01((1f - f.w - stepLiftFirst) / (1f - stepLiftFirst));
+                    wsH = 1f - pr * pr * (3f - 2f * pr);
+                }
                 if (f.w > 0.001f)
                 {
                     // 2026-12-08 4차: 발 방향은 수평 회전(요)만 고정하고 앞뒤·옆 기울기(뒤꿈치 들기·발끝 들기)는 클립을 따른다.
@@ -1115,7 +1136,7 @@ namespace ShadowProtocol
                     Vector3 lp = f.toe != null ? f.lockToe - footRot * f.toeOff : f.lockPos;
                     f.lockPos.x = lp.x; f.lockPos.z = lp.z; // 놓기 판정(클립 발과의 거리)·따라잡기 호에 쓰는 발목 자리도 같이
                     lp.y = clipPos.y; // 높이는 클립(발목 굴림)을 따르고 수평만 고정
-                    target = Vector3.Lerp(clipPos, lp, ws);
+                    target = Vector3.Lerp(clipPos, lp, wsH);
                     // 땅 높이는 실제로 발을 놓을 자리에서 다시 잰다(2026-12-04: 경사에서 돌아설 때 놓은 발은 클립 발보다 0.5m 뒤(오르막 쪽)에
                     // 있는데 클립 발 아래(내리막, 20cm 넘게 낮음) 땅으로 맞춰 경사면에 묻힌 채 끌렸다)
                     if (lockAllowed && grounded && (target - clipPos).sqrMagnitude > 0.0004f)
@@ -1129,6 +1150,7 @@ namespace ShadowProtocol
                 // 발은 바닥 높이로 붙잡혀(−sole이 몸이 오른 만큼 커짐) 다리가 아래로 당겨졌다가 빠지며 펴졌다(F38~52 정강이 6~10°/프레임, 빠지는 속도 최대 2.535초와 일치).
                 // 떠나는 순간엔 발이 바닥에 있어 lift ≈ 0이라 바로 빼도 튀지 않는다
                 f.plantK = Mathf.MoveTowards(f.plantK, f.locked ? 1f : 0f, dt / Mathf.Max(0.01f, carry && !f.locked ? 0.01f : plantSettleTime));
+                if (f.liftFirst && f.stepArc && !f.locked) f.plantK = 0f; // 먼저 들기: 바닥에 눌러 두지 않는다(그동안 발끝이 몸 회전만큼 밀렸다)
                 float pk = f.plantK * f.plantK * (3f - 2f * f.plantK);
                 float lift = -sole - 0.005f;                        // 바닥 아래면 바닥까지
                 // 휘두르는 발은 최소 높이까지(VARCO 걷기는 내딛는 발 뒤꿈치가 바닥을 긁으며 지나간다)
@@ -1149,8 +1171,9 @@ namespace ShadowProtocol
                 // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다(호는 곡선 가중 ws로 — 시작 순간 올라가는 속도 0)
                 if (f.stepArc)
                 {
-                    if (f.locked || f.w <= 0.001f) f.stepArc = false;
-                    else lift = Mathf.Max(lift, -sole + 0.07f * Mathf.Sin(Mathf.PI * ws)); // 바닥 기준 높이(클립 발이 바닥 아래여도)
+                    if (f.locked || f.w <= 0.001f) { f.stepArc = false; f.liftFirst = false; }
+                    // 바닥 기준 높이(클립 발이 바닥 아래여도). 먼저 들기는 놓기 진행에 바로 비례(위 wsH), 그 밖엔 섞기 곡선
+                    else lift = Mathf.Max(lift, -sole + 0.07f * Mathf.Sin(Mathf.PI * (f.liftFirst ? 1f - f.w : ws)));
                 }
                 // 놓은 발이 고정 자리에서 클립 발 자리로 따라잡는 동안도 들어서 옮긴다(2026-12-04: 클립 발이 낮게 휘두르는 출발 걸음에서
                 // 따라잡는 발이 바닥 1~2cm로 초속 5m 쓸려 지나갔다). 따라잡을 거리 5cm부터 최고 6cm 호.
@@ -1268,6 +1291,21 @@ namespace ShadowProtocol
                 float pinFade = dragging ? releasePinFadeDrag : releasePinFade;
                 float relFade = Mathf.Clamp01((f.w - (1f - pinFade)) / Mathf.Max(0.01f, pinFade));
                 f.pinW = lockAllowed && f.toe != null && f.w > 0.001f ? (f.locked ? f.w : player.MotionLocked ? 0f : ws * relFade * relFade * (3f - 2f * relFade)) : 0f;
+                // 2026-12-11: 들려서 놓는 발(발끝 떼기)의 첫 프레임에 붙잡기가 절반으로 줄며, 아직 바닥 2cm 안인 발끝이 발 회전 보정만큼 1.1~1.6cm
+                // 밀렸다(웅크려 직진 걸음마다 1프레임). 놓은 직후(놓기 진행 30% 안)만, 발끝이 바닥 1.5~3cm 안이면 붙잡아 둔다.
+                // (놓는 내내 붙잡으면 8차처럼 따라잡는 발이 끌린다 → 시간·높이 둘 다로 제한)
+                if (lockAllowed && f.toe != null && !f.locked && f.w > 0.7f && !player.MotionLocked && !dragging && !f.liftFirst)
+                {
+                    float th = f.toe.position.y - GroundY(f.toe.position, ground);
+                    float hold = Mathf.InverseLerp(0.03f, 0.015f, th) * Mathf.InverseLerp(0.7f, 0.85f, f.w);
+                    f.pinW = Mathf.Max(f.pinW, hold);
+                }
+                if (lockAllowed && f.toe != null && f.liftFirst && f.stepArc && !f.locked)
+                {
+                    // 먼저 드는 동안은 발끝을 붙잡고, 옮기기 시작하면 0.2(놓기 진행 비율)에 걸쳐 뺀다
+                    float pf = Mathf.Clamp01((1f - f.w - stepLiftFirst) / 0.2f);
+                    f.pinW = 1f - pf * pf * (3f - 2f * pf);
+                }
                 PinToe(f);
             }
         }
@@ -1309,6 +1347,8 @@ namespace ShadowProtocol
         public float lockSettleSpeedCap = 0.35f;
         [Tooltip("붙는 순간 이어받은 속도로 고정점을 밀어 주는 총거리 상한(m, 7차)")]
         public float lockSettleMaxDist = 0.008f;
+        [Tooltip("바닥에 디딘 채 놓은 발: 놓기 진행 중 이 비율까지는 들기만 하고 옮기지 않는다(2026-12-11 원 돌기)")]
+        public float stepLiftFirst = 0.15f;
         [Tooltip("디딘 발을 바닥 높이에 붙이고 떼는 시간(초)")]
         public float plantSettleTime = 0.08f;
         [Tooltip("공격·구르기(MotionLocked) 때 발 고정을 놓는 시간(초)")]
@@ -1775,6 +1815,7 @@ namespace ShadowProtocol
             }
 
             if (player != null) ClampHeadTilt(maxHeadTilt);
+            if (player != null) ClampHeadYaw();
 
             if (player != null)
             {
@@ -1801,6 +1842,30 @@ namespace ShadowProtocol
             if (ang <= maxDeg) return;
             Vector3 to = Vector3.RotateTowards(headUp, neckDir.normalized, (ang - maxDeg) * Mathf.Deg2Rad, 0f);
             head.rotation = Quaternion.FromToRotation(headUp, to) * head.rotation;
+        }
+
+        // 고개 좌우 돌림 상한(2026-12-09 후드 재제작): 공격·구르기·점프 찌르기 클립이 순간 ±64°까지 돌려
+        // 후드 자락이 꼬이며 안쪽끼리 겹친다(45°까지는 깨끗) → 가슴 기준 돌림이 무릎각을 넘으면 부드럽게 눌러 최대각에 수렴시킨다.
+        [Header("고개 좌우 돌림 상한(2026-12-09)")]
+        [Tooltip("여기까지는 그대로(도)")] public float headYawKnee = 45f;
+        [Tooltip("가슴 기준 고개 돌림 최대(도)")] public float headYawMax = 58f;
+        Transform yawChest; Vector3 headFwdLocal, chestFwdLocal, chestUpLocal; bool hasYawRef;
+
+        void ClampHeadYaw()
+        {
+            if (!hasYawRef || head == null || yawChest == null || headYawMax <= headYawKnee) return;
+            Vector3 cu = yawChest.rotation * chestUpLocal, cf = Vector3.ProjectOnPlane(yawChest.rotation * chestFwdLocal, cu);
+            Vector3 hf = Vector3.ProjectOnPlane(head.rotation * headFwdLocal, cu);
+            if (cf.sqrMagnitude < 1e-6f || hf.sqrMagnitude < 1e-6f) return;
+            float yaw = Vector3.SignedAngle(cf, hf, cu), a = Mathf.Abs(yaw);
+            if (a <= headYawKnee) return;
+            float span = headYawMax - headYawKnee;
+            float soft = headYawKnee + span * (float)System.Math.Tanh((a - headYawKnee) / span);
+            float corr = (a - soft) * Mathf.Sign(yaw);
+            // 목 40%·머리 60%(머리는 목 회전을 물려받아 합계 = corr)
+            Quaternion q = Quaternion.AngleAxis(-corr * 0.4f, cu);
+            if (neck != null) neck.rotation = q * neck.rotation;
+            head.rotation = Quaternion.AngleAxis(-corr * 0.6f, cu) * head.rotation;
         }
 
         // ---------------- 플레이어 마무리(2026-12-08 4차 동작 검수) ----------------

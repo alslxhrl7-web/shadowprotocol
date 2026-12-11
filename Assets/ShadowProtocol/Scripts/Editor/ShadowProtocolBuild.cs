@@ -36,8 +36,45 @@ namespace ShadowProtocol.EditorTools
             BuildReport report = BuildPipeline.BuildPlayer(opts);
             var s = report.summary;
             string line = $"[ShadowProtocol] Windows 빌드 {s.result}: {s.outputPath}  크기 {s.totalSize / (1024f * 1024f):0.0}MB  오류 {s.totalErrors}  경고 {s.totalWarnings}  시간 {s.totalTime.TotalSeconds:0}s";
+            if (s.result == BuildResult.Succeeded && (buildOptions & BuildOptions.Development) == 0)
+                line += $"  디버그 경로 지움 {StripPdbPaths(path)}개";
             if (s.result == BuildResult.Succeeded) Debug.Log(line);
             else Debug.LogError(line);
+        }
+
+        /// <summary>
+        /// 2026-12-11 보안 점검: 관리 DLL(Assembly-CSharp 등)의 디버그 디렉터리(CodeView "RSDS")에 컴파일한 PC의 PDB 절대 경로가
+        /// 들어가(C:\Users\(Windows 사용자 이름)\...\Library\Bee\...\Assembly-CSharp.pdb) 배포한 게임에서 사용자 이름이 드러났다.
+        /// 정식 빌드 뒤 그 경로를 파일 이름만 남기고 같은 길이로 0을 채운다(구조·크기는 그대로, 관리 DLL은 이 경로를 검사하지 않음).
+        /// </summary>
+        static int StripPdbPaths(string exePath)
+        {
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(exePath));
+            string managed = System.IO.Path.Combine(dir, System.IO.Path.GetFileNameWithoutExtension(exePath) + "_Data", "Managed");
+            if (!System.IO.Directory.Exists(managed)) return 0;
+            int changed = 0;
+            foreach (var file in System.IO.Directory.GetFiles(managed, "*.dll"))
+            {
+                byte[] b = System.IO.File.ReadAllBytes(file);
+                bool dirty = false;
+                for (int i = 0; i + 24 < b.Length; i++)
+                {
+                    if (b[i] != (byte)'R' || b[i + 1] != (byte)'S' || b[i + 2] != (byte)'D' || b[i + 3] != (byte)'S') continue;
+                    int start = i + 24, end = start; // RSDS + GUID 16 + age 4 뒤가 0으로 끝나는 경로
+                    while (end < b.Length && b[end] != 0 && end - start < 1024) end++;
+                    if (end >= b.Length || end - start < 5) continue;
+                    string pth = System.Text.Encoding.UTF8.GetString(b, start, end - start);
+                    if (!pth.EndsWith(".pdb", System.StringComparison.OrdinalIgnoreCase)) continue;
+                    int cut = System.Math.Max(pth.LastIndexOf('\\'), pth.LastIndexOf('/'));
+                    if (cut < 0) continue;
+                    byte[] name = System.Text.Encoding.UTF8.GetBytes(pth.Substring(cut + 1));
+                    for (int k = start; k < end; k++) b[k] = 0;
+                    System.Array.Copy(name, 0, b, start, name.Length);
+                    dirty = true;
+                }
+                if (dirty) { System.IO.File.WriteAllBytes(file, b); changed++; }
+            }
+            return changed;
         }
     }
 }

@@ -50,6 +50,7 @@ namespace ShadowProtocol
         Animator anim;
         Vector3 last;
         float speed, crouch, crouchVel, layerW, throwTimer, talkTimer, lastV;
+        bool kneelRise; // 무릎 꿇은 대기(멈춰 웅크림)에서 일어나는 중
         PlayerTools dragTools;
         bool dragBack; // 끄는 중 마지막 이동이 뒷걸음이었음(멈춰도 걷기 클립 거꾸로 재생 유지)
         bool hasCrouch, hasThrow, hasSearch, hasDown;
@@ -114,7 +115,16 @@ namespace ShadowProtocol
                 // 끌기 27차: 암살이 시작되면 입력이 꺼져 웅크림이 풀리는데, 크로스페이드(웅크림 → 선 찌르기) 동안 나가는 쪽 웅크림까지 풀리면
                 // 골반이 두 겹으로 솟았다(제압 시작 F32~F33 초속 5~10m) → 크로스페이드가 끝날 때까지는 붙잡는다(그 뒤엔 이동 상태 가중치가 0이라 안 보임)
                 if (Time.time < HoldCrouchUntil) crouchVel = 0f;
-                else crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
+                else
+                {
+                    // 2026-12-11 웅크려 걷기 시험: 경비 옆에 멈춰 웅크린 자세(무릎 꿇은 대기, 골반 0.42 m)에서 바로 달리면 꿇기에서 빠지는 것과
+                    // 웅크림 풀기가 겹쳐 0.24초 만에 골반이 0.57 m 솟았다(최대 프레임당 11 cm = 초속 5.5 m). 꿇은 대기에서 일어날 때만 0.26초로 천천히.
+                    // 걷다가 일어나기(골반 0.71 → 1.0 m)는 그대로 0.15초.
+                    if (player.IsCrouching) kneelRise = false;
+                    else if (!kneelRise && crouch > 0.95f && anim.GetFloat(HSpeed) < 0.3f) kneelRise = true;
+                    if (crouch < 0.05f) kneelRise = false;
+                    crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, kneelRise ? 0.26f : 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
+                }
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
             }

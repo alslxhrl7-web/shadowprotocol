@@ -24,6 +24,9 @@ namespace ShadowProtocol.EditorTools
         public const string AnimDir = "Assets/ShadowProtocol/Animations/Ghost7/";
         public const string ModelPath = ModelDir + "ghost7.fbx";
         public const string MaterialPath = ModelDir + "ghost7_mat.mat";
+        // 2026-12-09 후드·머리 재제작: FBX의 두 번째 재질 "ghost7_head"(후드·발라클라바·얼굴판·칼라) → 따로 굽은 텍스처(ghost7_head_*.png)
+        public const string HeadMaterialPath = ModelDir + "ghost7_head_mat.mat";
+        public const string HeadMaterialName = "ghost7_head";
         /// <summary>게임 키(m). VARCO 메시는 높이 약 1m로 정규화돼 있어 AttachModel이 이 키로 늘린다.</summary>
         public const float TargetHeight = 1.80f;
 
@@ -101,19 +104,22 @@ namespace ShadowProtocol.EditorTools
             imp.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             imp.importAnimation = false;
             imp.isReadable = true; // 손이 몸을 파고들지 않게 몸 단면을 메시 꼭짓점에서 잰다(CharacterProceduralPose.BuildTubes)
-            imp.importCameras = false; imp.importLights = false; imp.importBlendShapes = false;
+            imp.importCameras = false; imp.importLights = false;
+            imp.importBlendShapes = true; imp.importBlendShapeNormals = ModelImporterNormals.None; // 후드 흔들림 셰이프(HoodSway.cs), 1.4cm라 법선은 계산하지 않는다
             imp.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
             imp.SaveAndReimport();
             // 텍스처: Blender 최종본은 FBX 밖 textures 폴더(2K). 예전 VARCO 추출본(base_color·normal·orm.png)은 지운다.
             string texDir = ModelDir + "Textures";
             EnsureFolder(texDir);
             foreach (var old in new[] { "base_color.png", "normal.png", "orm.png" }) AssetDatabase.DeleteAsset(texDir + "/" + old);
-            foreach (var t in new[] { "ghost7_base_color.png", "ghost7_normal.png", "ghost7_orm.png" }) CopyIn(SrcDir + "textures/" + t, texDir + "/" + t);
+            foreach (var t in new[] { "ghost7_base_color.png", "ghost7_normal.png", "ghost7_orm.png", "ghost7_head_base_color.png", "ghost7_head_normal.png", "ghost7_head_orm.png" })
+                CopyIn(SrcDir + "textures/" + t, texDir + "/" + t);
             AssetDatabase.Refresh();
-            var mat = BuildMaterial(texDir, sb);
+            var mat = BuildMaterial(texDir, "ghost7_", MaterialPath, sb);
+            var headMat = File.Exists(Path.Combine(ProjectRoot, texDir + "/ghost7_head_base_color.png")) ? BuildMaterial(texDir, "ghost7_head_", HeadMaterialPath, sb) : mat;
             imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);
             foreach (var m in AssetDatabase.LoadAllAssetRepresentationsAtPath(ModelPath).OfType<Material>())
-                imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m.name), mat);
+                imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m.name), m.name == HeadMaterialName ? headMat : mat);
             imp.SaveAndReimport();
             var avatar = AssetDatabase.LoadAllAssetsAtPath(ModelPath).OfType<Avatar>().FirstOrDefault();
             sb.AppendLine($"[Ghost7] 모델 {ModelPath}: 아바타 {(avatar != null ? avatar.name + " human=" + avatar.isHuman + " valid=" + avatar.isValid : "없음")}");
@@ -218,13 +224,14 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>HDRP/Lit: 기본색, 노멀, 마스크(R 금속 ← ORM.B, G AO ← ORM.R, B 1, A 매끈함 ← 1−ORM.G)</summary>
-        static Material BuildMaterial(string texDir, StringBuilder sb)
+        static Material BuildMaterial(string texDir, string prefix, string matPath, StringBuilder sb)
         {
             Texture2D baseTex = null, normal = null, orm = null;
             foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { texDir }))
             {
                 string p = AssetDatabase.GUIDToAssetPath(guid);
                 string n = Path.GetFileNameWithoutExtension(p).ToLowerInvariant();
+                if (!n.StartsWith(prefix) || (prefix == "ghost7_" && n.StartsWith("ghost7_head_"))) continue;
                 var t = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
                 if (n.Contains("hdrpmask") || n.Contains("emissive")) continue;
                 if (n.Contains("base") || n.Contains("color") || n.Contains("albedo")) baseTex = t;
@@ -232,9 +239,9 @@ namespace ShadowProtocol.EditorTools
                 else if (n.Contains("orm")) { orm = t; SetLinear(p); }
             }
             normal = normal != null ? AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GetAssetPath(normal)) : null;
-            Texture2D mask = orm != null ? PackOrm(orm, texDir + "/ghost7_HDRPMask.png") : null;
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
-            if (mat == null) { mat = new Material(Shader.Find("HDRP/Lit")); AssetDatabase.CreateAsset(mat, MaterialPath); }
+            Texture2D mask = orm != null ? PackOrm(orm, texDir + "/" + prefix + "HDRPMask.png") : null;
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null) { mat = new Material(Shader.Find("HDRP/Lit")); AssetDatabase.CreateAsset(mat, matPath); }
             mat.shader = Shader.Find("HDRP/Lit");
             mat.SetColor("_BaseColor", Color.white);
             mat.SetTexture("_BaseColorMap", baseTex);
@@ -245,14 +252,14 @@ namespace ShadowProtocol.EditorTools
             mat.SetFloat("_SmoothnessRemapMin", 0f); mat.SetFloat("_SmoothnessRemapMax", 1f);
             mat.SetFloat("_AORemapMin", 0f); mat.SetFloat("_AORemapMax", 1f);
             // 발광(2026-12-04): 텍스처에 발광 맵이 없어 바이저·팔뚝 발광 선·장비 발광 선(기본색의 청록)이 빛나지 않았다 → 청록 부분만 뽑아 발광 맵으로
-            Texture2D emis = baseTex != null ? BuildEmissive(baseTex, texDir + "/ghost7_emissive.png") : null;
+            Texture2D emis = baseTex != null ? BuildEmissive(baseTex, texDir + "/" + prefix + "emissive.png") : null;
             mat.SetTexture("_EmissiveColorMap", emis);
             mat.SetColor("_EmissiveColorLDR", Color.white);
             mat.SetColor("_EmissiveColor", emis != null ? Color.white * EmissiveNits : Color.black);
             mat.SetFloat("_UseEmissiveIntensity", 0f);
             HDMaterial.ValidateMaterial(mat);
             EditorUtility.SetDirty(mat);
-            sb.AppendLine($"[Ghost7] 재질 {MaterialPath}: 기본색 {(baseTex ? baseTex.name : "없음")}, 노멀 {(normal ? normal.name : "없음")}, 마스크 {(mask ? mask.name : "없음")}");
+            sb.AppendLine($"[Ghost7] 재질 {matPath}: 기본색 {(baseTex ? baseTex.name : "없음")}, 노멀 {(normal ? normal.name : "없음")}, 마스크 {(mask ? mask.name : "없음")}");
             return mat;
         }
 

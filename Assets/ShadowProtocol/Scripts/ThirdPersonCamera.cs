@@ -63,6 +63,10 @@ namespace ShadowProtocol
         public float Pitch => pitch;
         public float CurrentDistance => currentDist;
         public float CurrentRaise => raise;
+        /// <summary>진단용(PlayTour가 카메라가 붙을 때 기록): 이번 프레임 뒤 허용 거리·위 공간·대체 자세·옆 이동·피벗 둘레 겹침</summary>
+        public string DebugState => $"뒤허용 {dbgAllowed:0.00} 최종 {dbgFinal:0.00} 들기 {raise:0.00}/{dbgWantRaise:0.00} 옆 {sideShift:0.00}/{dbgWantSide:0.00} 대체 {(dbgFallback ? 1 : 0)} 피벗겹침 {(player != null && Physics.CheckSphere(smoothPivot, collisionRadius, collisionMask, QueryTriggerInteraction.Ignore) ? 1 : 0)} 어깨-피벗 {dbgShoulder:0.00} pitch {pitch:0}";
+        float dbgAllowed, dbgFinal, dbgWantRaise, dbgWantSide, dbgShoulder;
+        bool dbgFallback;
 
         float yaw, pitch = 15f, targetDist, currentDist, pivotHeight, raise, orbitAngle = 200f, backLimit = 99f, sideShift;
         // 뒤·위가 모두 막혔을 때 시험해 볼 옆 위치(피벗 기준 오른쪽 +, m)
@@ -277,6 +281,7 @@ namespace ShadowProtocol
             else currentDist = Mathf.Lerp(currentDist, finalAllowed, 1f - Mathf.Exp(-5f * dt));
 
             Vector3 pos = raisedShoulder + back * currentDist;
+            dbgAllowed = allowed; dbgFinal = finalAllowed; dbgWantRaise = wantRaise; dbgWantSide = wantSide; dbgFallback = fallback; dbgShoulder = (shoulder - smoothPivot).magnitude;
             Quaternion finalRot = rot;
             if (raise > 0.01f)
             {

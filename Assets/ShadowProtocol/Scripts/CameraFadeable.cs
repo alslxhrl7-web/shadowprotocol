@@ -40,6 +40,19 @@ namespace ShadowProtocol
         void Start()
         {
             mpb = new MaterialPropertyBlock();
+            // 씬을 만든 뒤 모델을 다시 가져와 재질 수가 바뀌면(2026-12-09 주인공 머리 재질 추가) 저장해 둔 opaque로 되돌릴 때 재질이 빠져
+            // 그 부분 메시가 사라진다 → 현재 재질을 기준으로 삼고, 개수가 안 맞는 fade는 쓰지 않는다.
+            if (slots != null)
+                foreach (var s in slots)
+                {
+                    if (s == null || s.renderer == null) continue;
+                    var cur = s.renderer.sharedMaterials;
+                    if (s.opaque == null || s.opaque.Length != cur.Length)
+                    {
+                        s.opaque = cur;
+                        if (s.fade != null && s.fade.Length != cur.Length) s.fade = null;
+                    }
+                }
             RecomputeBounds();
             foreach (var c in GetComponentsInChildren<Collider>()) colliders.Add(c);
         }

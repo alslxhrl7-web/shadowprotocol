@@ -267,6 +267,28 @@ namespace ShadowProtocol.EditorTools
             ApplyPerformanceSettings();
         }
 
+        /// <summary>
+        /// 주인공 모델을 다시 가져와 재질이 바뀐 뒤(예: 머리 재질 추가) 플레이어의 CameraFadeable 재질 목록을 새로 만든다.
+        /// 배치: -executeMethod ShadowProtocol.EditorTools.ShadowProtocolSceneBuilder.RefreshPlayerFadeable
+        /// </summary>
+        public static void RefreshPlayerFadeable()
+        {
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenScene(ScenePath);
+            var pc = Object.FindAnyObjectByType<PlayerController>();
+            var model = pc != null ? pc.transform.Find("Model") : null;
+            if (model == null) { Debug.LogError("[ShadowProtocol] 플레이어 Model 없음"); return; }
+            EnsureFolder(FadeFolder);
+            foreach (var old in model.GetComponents<CameraFadeable>()) Object.DestroyImmediate(old);
+            bool ok = AddFadeable(model.gameObject, false);
+            if (model.GetComponent<HoodSway>() == null) model.gameObject.AddComponent<HoodSway>(); // 후드 흔들림(2026-12-11)
+            var f = model.GetComponent<CameraFadeable>();
+            Debug.Log($"[ShadowProtocol] 플레이어 반투명 재질 다시 만듦: {ok}, 슬롯 {(f != null ? f.slots.Length : 0)} — " +
+                      (f != null ? string.Join(", ", System.Array.ConvertAll(f.slots, s => s.renderer.name + " " + s.opaque.Length + "/" + s.fade.Length)) : ""));
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+        }
+
         /// <summary>Standard 재질의 Fade 모드 복사본(같은 텍스처)을 만들어 CameraFadeable에 등록</summary>
         static bool AddFadeable(GameObject go, bool passThrough)
         {
