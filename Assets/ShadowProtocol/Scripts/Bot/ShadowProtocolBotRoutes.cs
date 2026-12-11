@@ -9,14 +9,16 @@ namespace ShadowProtocol.EditorTools
     {
         static Vector3 V(float x, float z, float y = 0f) => new Vector3(x, y, z);
 
-        static readonly Vector3 Start = V(-35.5f, -15f);
+        static readonly Vector3 Start = V(-56.5f, -13f); // 2026-12-11: 부두(예전 야드 -35.5, -15)
+        // 부두 → 서쪽 울타리 출입문(z -4.4) → 야드
+        static readonly Vector3[] PierToYard = { V(-46.6f, -11.4f), V(-46.2f, -4.4f), V(-41.6f, -4.4f), V(-38.6f, -4.4f) };
         static readonly Vector3 Core = V(13.2f, 17.4f);
         static readonly Vector3 LaserN = new Vector3(-0.72f, 0f, -0.694f).normalized;
 
         // 야드 서쪽 → 사무동 출입문(우회로)
-        static readonly Vector3[] YardToOffice = { V(-37.8f, -6f), V(-38.2f, 8f), V(-30.5f, 10.2f), V(-26.8f, 11f), V(-22.6f, 8.3f), V(-17.5f, 12.9f), V(-13.5f, 13.1f) };
+        static readonly Vector3[] YardToOffice = { V(-46.6f, -11.4f), V(-46.2f, -4.4f), V(-41.6f, -4.4f), V(-38.6f, -4.4f), V(-38.2f, 8f), V(-30.5f, 10.2f), V(-26.8f, 11f), V(-22.6f, 8.3f), V(-17.5f, 12.9f), V(-13.5f, 13.1f) };
         // 야드 → 정면 하역문
-        static readonly Vector3[] YardToFront = { V(-37.8f, -6f), V(-31f, -0.4f), V(-24f, -0.8f), V(-17.5f, -1f), V(-13.6f, -0.6f) };
+        static readonly Vector3[] YardToFront = { V(-46.6f, -11.4f), V(-46.2f, -4.4f), V(-41.6f, -4.4f), V(-38.6f, -4.4f), V(-31f, -0.4f), V(-24f, -0.8f), V(-17.5f, -1f), V(-13.6f, -0.6f) };
         // 홀: 남쪽(캣워크 아래) → 동쪽 벽 → 서버실 정문 앞(정문 경비 등 뒤)
         static readonly Vector3[] HallToVaultDoor = { V(-12.2f, -10.4f), V(-3f, -10.4f), V(4.5f, -10.4f), V(10.4f, -10.2f), V(10.4f, -2.4f), V(13.4f, -1.2f), V(13.4f, 5.2f), V(13.3f, 9.6f) };
 

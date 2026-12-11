@@ -588,7 +588,24 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
-        public static Step Drag(bool start) => new Step { name = start ? "drag start" : "drag drop", tick = () => { if (tools.InTakedown) return false; tools.ToggleDrag(); return true; } };
+        public static Step Drag(bool start)
+        {
+            float t0 = 0f;
+            // 잡기는 기절체가 다 쓰러진 뒤에만 된다(GuardAI.Settled) — 될 때까지 최대 4초 기다린다
+            return new Step
+            {
+                name = start ? "drag start" : "drag drop",
+                enter = () => { t0 = Time.time; },
+                tick = () =>
+                {
+                    if (tools.InTakedown) return false;
+                    if (start && tools.Dragging != null) return true;
+                    if (!start && tools.Dragging == null) return true;
+                    bool ok = tools.ToggleDrag();
+                    return ok || !start || Time.time - t0 > 4f;
+                }
+            };
+        }
 
         public static Step Restart(bool fromCheckpoint)
         {

@@ -71,6 +71,13 @@ namespace ShadowProtocol
                 Application.Quit();
                 yield break;
             }
+            if (HasArg("-autotest-combat") && gm != null && gm.player != null)
+            {
+                yield return PlayTour.Combat(gm.player, ArgValue("-autotest-shots"));
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
             if (HasArg("-autotest-stealth") && gm != null && gm.player != null)
             {
                 yield return PlayTour.Stealth(gm.player, ArgValue("-autotest-shots"), ArgValue("-autotest-stealth") ?? "hall");
@@ -88,6 +95,10 @@ namespace ShadowProtocol
             // 측정 중 플레이어가 붙잡혀 경비가 멈추지 않도록 플레이어를 경비 시야 밖(시작 지점 아래)으로 숨긴다
             var player = gm != null ? gm.player : null;
             var shownRenderers = new List<Renderer>();
+            // 카메라는 제자리에 둔다(2026-12-12). 주인공을 따라 바닥 아래 50m로 내려가면 부두에서는 바다 밑에서 위를 보는 화면이 되고,
+            // 그 상태로 30초를 돌리던 고정 시점 시험만 그래픽 장치 멈춤(887a0006)으로 세 번 죽었다(빌드 34 · 35 · 37, 다른 시험 방식은 0번).
+            var hideCam = FindAnyObjectByType<ThirdPersonCamera>();
+            if (hideCam != null) hideCam.enabled = false;
             if (player != null)
             {
                 player.InputEnabled = false;
@@ -145,7 +156,8 @@ namespace ShadowProtocol
                 sb.Append($" {(guards[i] != null ? guards[i].name : "?")}={dist[i]:0.0}m{(post ? "(고정 초소)" : "")}");
             }
             QualitySettings.vSyncCount = oldVSync;
-            Debug.Log($"[AutoTest] 프레임 시간(플레이어를 바닥 아래로 숨긴 화면 — 실제 게임 화면은 아래 시점별 값, {Screen.width}×{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}): " +
+            if (hideCam != null) hideCam.enabled = true;
+            Debug.Log($"[AutoTest] 프레임 시간(주인공을 숨기고 카메라는 시작 자리에 둔 화면 — 실제 게임 화면은 아래 시점별 값, {Screen.width}×{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}): " +
                       $"GPU 평균 {Avg(gpuMs):0.00}ms 95% {Pct(gpuMs, 0.95f):0.00}ms (표본 {gpuMs.Count}) / CPU 주 스레드 평균 {Avg(cpuMs):0.00}ms 95% {Pct(cpuMs, 0.95f):0.00}ms / " +
                       $"프레임 평균 {Avg(frameMs):0.00}ms = {1000f / Mathf.Max(0.01f, Avg(frameMs)):0} fps, 95% {Pct(frameMs, 0.95f):0.00}ms");
             int tris = NavMesh.CalculateTriangulation().indices.Length / 3;
@@ -182,8 +194,13 @@ namespace ShadowProtocol
             new[] { -12.4f, 0.05f, 16.6f, 95f, 95f, 8f },   // 19 경비실 동쪽 벽(게시판)
             new[] { 8.4f, 0.05f, 13.9f, -75f, -80f, 6f },   // 20 서버실 서쪽 벽 아르고스 화면(2026-12-11 2판)
             new[] { -6.5f, 0.05f, -4.5f, 0f, 0f, 4f },      // 21 홀 A 구역 통로(매다는 표지)
+            new[] { -56.5f, 0.05f, -13f, 0f, 0f, 6f },      // 22 부두 시작 지점(북쪽: 화물선·크레인)
+            new[] { -50f, 0.05f, -1.5f, -75f, -72f, 2f },   // 23 부두에서 본 화물선 옆면
+            new[] { -57.5f, 0.05f, -9f, 215f, 212f, 8f },   // 24 부두 남서쪽 바다·건너편 불빛
+            new[] { -47.5f, 0.05f, -4.4f, 90f, 90f, 6f },   // 25 서쪽 출입문 너머 야드
+            new[] { -54f, 0.05f, -15f, -120f, -130f, 10f }, // 26 마더의 오토바이
         };
-        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34", "12_vault_recipe", "13_yard_wall", "14_office_room", "15_guard_room", "16_server_racks", "17_corridor_west", "18_office_west", "19_guard_east", "20_argos_screen", "21_hall_zone_a" };
+        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34", "12_vault_recipe", "13_yard_wall", "14_office_room", "15_guard_room", "16_server_racks", "17_corridor_west", "18_office_west", "19_guard_east", "20_argos_screen", "21_hall_zone_a", "22_pier_start", "23_pier_ship", "24_pier_water", "25_pier_gate", "26_pier_bike" };
 
         // 2026-12-09 성능 분해: 1080p 게임 시점 GPU 32~53ms(초당 19~31프레임). 어떤 효과가 비싼지 카메라 프레임 설정으로 하나씩 끄고 잰다.
         static readonly (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)[] PerfConfigs =

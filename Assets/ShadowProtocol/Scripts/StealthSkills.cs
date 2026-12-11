@@ -7,7 +7,7 @@ namespace ShadowProtocol
 {
     /// <summary>
     /// 잠입 액션 기술(2026-12-11 사용자 지시 "액션의 재미 요소, 같은 장르의 재미를 잘 섞어서"):
-    /// - <b>고스트 비전</b>(Q 누르고 있기): 세상의 색이 빠지고, 벽 너머 경비는 주황, 목표·쪽지·던질 물건은 금빛으로 겹쳐 보인다.
+    /// - <b>고스트 비전</b>(Q 누르고 있기): 세상의 색이 빠지고, 벽 너머 경비는 주황, 목표·쪽지는 금빛으로 겹쳐 보인다.
     ///   잠입 장르의 "감각 모드". 경로를 짜는 재미 — 어디에 누가 있는지 보고 움직인다.
     /// - <b>휘파람</b>(Z): 8 m 소리를 내 가까운 경비를 그 자리로 부른다. 모퉁이에서 불러 등 뒤 제압(E)으로 잇는 유인 놀이.
     /// - 자동 잠행 자세(PlayerController)가 처음 켜질 때 한 번 안내한다.
@@ -54,7 +54,11 @@ namespace ShadowProtocol
             look.isGlobal = true; look.priority = 25f; look.weight = 0f;
             var p = ScriptableObject.CreateInstance<VolumeProfile>();
             var adj = p.Add<ColorAdjustments>(true);
-            adj.saturation.Override(-45f); adj.postExposure.Override(-0.45f); adj.contrast.Override(10f); // -75는 겹쳐 그린 주황까지 빼 흰 덩어리로 만들었다
+            adj.saturation.Override(-45f); adj.postExposure.Override(0.25f); adj.contrast.Override(-5f); // -75는 겹쳐 그린 주황까지 빼 흰 덩어리로 만들었다
+            // 2026-12-11 플레이 점검: 노출 -0.45면 어두운 야드의 바닥·벽이 까맣게 사라져 비전을 켜도 길이 안 보였다 →
+            // 슈트 센서가 어둠을 끌어올리는 것으로: 노출 +0.25, 대비 -5, 중간 밝기 감마 +0.3(검정은 남기고 어두운 면을 드러냄)
+            var lgg = p.Add<LiftGammaGain>(true);
+            lgg.gamma.Override(new Vector4(1f, 1f, 1f, 0.3f));
             adj.colorFilter.Override(new Color(0.78f, 0.88f, 1f));
             var vig = p.Add<Vignette>(true);
             vig.intensity.Override(0.38f); vig.smoothness.Override(0.5f); vig.color.Override(new Color(0.02f, 0.05f, 0.1f));
@@ -86,6 +90,7 @@ namespace ShadowProtocol
         {
             float dt = Time.unscaledDeltaTime;
             bool want = (ForceVision && gm != null && GameManager.GameplayActive) || (CanAct && Input.GetKey(KeyCode.Q));
+            if (want && !VisionActive) VarcoSound.PlayUI("ghost_vision", 0.5f);
             VisionActive = want;
             weight = Mathf.MoveTowards(weight, want ? 1f : 0f, dt * (want ? 6f : 4f));
             if (look != null) look.weight = weight;
@@ -98,7 +103,7 @@ namespace ShadowProtocol
             if (want && !visionTipShown)
             {
                 visionTipShown = true;
-                StoryDirector.Evidence(4, "벽을 꿰뚫어 보는 듯 움직임(고양이 이상)", "vision");
+                StoryDirector.Evidence(4, "벽 너머 경비를 보는 듯 피해 감 — 탐지 장비 보유", "vision");
             }
 
             if (CanAct && Input.GetKeyDown(KeyCode.Z)) Whistle();
@@ -122,7 +127,7 @@ namespace ShadowProtocol
                 if (g != null && !g.IsKnockedOut && Vector3.Distance(g.transform.position, player.transform.position) <= whistleRadius) { Challenges.WhistleLures++; break; }
             if (src != null && whistleClip != null) src.PlayOneShot(whistleClip);
             GuardDirector.Say(StoryDirector.Self + "♪ 휘이익—", 1.6f);
-            StoryDirector.Evidence(5, "휘파람을 붊(고양이는 휘파람을 못 붊)", "whistle");
+            StoryDirector.Evidence(5, "휘파람으로 경비를 유인 — 순찰 패턴 숙지", "whistle");
             return true;
         }
 

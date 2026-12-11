@@ -120,6 +120,7 @@ namespace ShadowProtocol
             attackTimer = S.comboDuration[index];
             hitDone = queued = false;
             LockMotion();
+            VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, 0.55f, 1f, 9f, 0.1f);
             var t = attackTarget = Target(S.lockOnRange);
             if (t != null) Face(t.transform.position - transform.position);
             anim.SetFloat(CombatAnim.AttackSpeed, S.comboImpactFrame[index] / 30f / Mathf.Max(0.05f, S.comboHitTime[index])); // 칼이 닿는 프레임을 판정 시각에 맞춘다
@@ -178,7 +179,8 @@ namespace ShadowProtocol
             if (best == null) return;
             bool down = best.TakeHit(S.comboDamage[ComboIndex]);
             var am = AudioManager.Instance;
-            if (am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
+            if (!VarcoSound.PlayAt("hit_impact", best.transform.position + Vector3.up, down ? 1f : 0.75f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
+            if (down) VarcoSound.PlayAtDelayed("body_fall", best.transform.position, 0.55f, 0.8f, 1f, 12f);
             ActionDirector.Instance.Impact(down ? S.shakeKill : S.shakeHit);
         }
 
@@ -192,6 +194,7 @@ namespace ShadowProtocol
             Face(dodgeDir);
             dodgeTimer = S.dodgeDuration;
             LockMotion();
+            VarcoSound.PlayAt("roll_cloth", transform.position + Vector3.up * 0.4f, 0.6f, 1f, 8f, 0.08f);
             anim.Fire(CombatAnim.Dodge);
         }
 
@@ -249,6 +252,7 @@ namespace ShadowProtocol
             HitsTaken++;
             if (Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
             {
+                VarcoSound.PlayAt("block_clang", transform.position + Vector3.up * 1.2f, 0.9f, 1.5f, 16f, 0.06f);
                 if (parryEligible && Time.time - blockStart <= S.parryWindow)
                 {
                     from.Stagger(S.parryStagger);

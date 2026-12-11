@@ -71,9 +71,12 @@ namespace ShadowProtocol.EditorTools
             var steel = LitMat("PolishSteel", new Color(0.06f, 0.065f, 0.07f), 0.85f, 0.42f);
             BuildHallCeiling(root, steel);
             BuildAnnexCeiling(root);
+            ShadowProtocolSceneBuilder.PierPrepare(); // 2026-12-11: 바다 자리에 선 먼 건물을 치운다
             BuildSkyline(root);
             ShadowProtocolScenePolishProps.Build(root); // 2026-12-11: 달·데칼·표지·레시피 진열장·그리기 거리
             ShadowProtocolScenePolishInterior.Build(root); // 2026-12-11: 사무동 벽 마감·문·비닐 바닥·실내 소품
+            ShadowProtocolScenePolishRamps.Build(root); // 2026-12-11 플레이 점검: 회색 상자 경사로 → 미끄럼 방지 철판
+            ShadowProtocolSceneBuilder.BuildPier(root); // 2026-12-11: 서쪽 부두(바다·화물선·크레인) + 시작·탈출 지점 이동
             int n = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude).Length;
             Debug.Log($"[ShadowProtocol] 그래픽 다듬기: 천장·천창·달빛 줄기·실내 안개·사무동 천장·먼 건물 창불 적용 (렌더러 {n}개)");
         }

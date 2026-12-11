@@ -36,7 +36,7 @@ namespace ShadowProtocol
             {
                 foreach (var d in doors) if (d != null) d.Unlock();
                 WrongStreak = 0;
-                if (am != null) am.PlayAt(am.checkpoint, transform.position, 0.9f, 1f, 10f);
+                if (!VarcoSound.PlayAt("keypad_ok", transform.position, 0.9f, 1f, 10f, 0f) && am != null) am.PlayAt(am.checkpoint, transform.position, 0.9f, 1f, 10f);
                 if (GuardDirector.Instance != null) GuardDirector.Instance.RecordPuzzleUse(puzzleId, puzzleLabel);
                 if (GameManager.Instance != null) GameManager.Instance.ShowBanner("보안문 해제", 2.5f);
                 Debug.Log($"[ShadowProtocol] 키패드 해제: {name} 코드 {code}");
@@ -44,7 +44,7 @@ namespace ShadowProtocol
             }
             WrongStreak++;
             MakeNoise(wrongNoise);
-            if (am != null) am.PlayAt(am.guardSuspicious, transform.position, 1f, 2f, 18f, 0.6f);
+            if (!VarcoSound.PlayAt("keypad_error", transform.position, 1f, 2f, 18f, 0f) && am != null) am.PlayAt(am.guardSuspicious, transform.position, 1f, 2f, 18f, 0.6f);
             if (WrongStreak >= 3) { LockedUntil = Time.time + 10f; WrongStreak = 0; }
             Debug.Log($"[ShadowProtocol] 키패드 오답: {code} (정답 아님) — 경보음, 소음 반경 {wrongNoise}m");
             return false;

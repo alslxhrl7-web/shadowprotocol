@@ -60,3 +60,6 @@ Thumbs.db
 
 # claude-hand Unity 도구: manifest에 넣지 않고 있는 PC에서만 Tools/link_claudehand.ps1로 연결한다(2026-12-09)
 /Packages/com.claudehand.tools
+
+# VARCO Sound 원본 후보(가공 전). 가공 결과만 Assets/ShadowProtocol/Resources/VarcoAudio 에 둔다
+/VarcoSoundRaw/

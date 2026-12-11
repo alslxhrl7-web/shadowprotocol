@@ -98,7 +98,7 @@ namespace ShadowProtocol
             if (zonesDarken != null) foreach (var z in zonesDarken) if (z != null) z.brightness = Mathf.Min(z.brightness, darkBrightness);
             UpdateLamp();
             var am = AudioManager.Instance;
-            if (am != null) am.PlayAt(am.checkpoint, transform.position, 0.8f, 1f, 10f, 0.8f);
+            if (!VarcoSound.PlayAt("breaker_off", transform.position, 1f, 1.5f, 16f, 0f) && am != null) am.PlayAt(am.checkpoint, transform.position, 0.8f, 1f, 10f, 0.8f);
             if (GuardDirector.Instance != null) GuardDirector.Instance.RecordPuzzleUse(puzzleId, puzzleLabel);
             if (GameManager.Instance != null) GameManager.Instance.ShowBanner("배전반 차단: 덕트 환풍기 정지 · 창고·서버실 조명 꺼짐", 3.5f);
             Debug.Log($"[ShadowProtocol] 배전반 해제 ({Presses}번 누름)");

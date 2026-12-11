@@ -4,7 +4,7 @@ namespace ShadowProtocol
 {
     /// <summary>
     /// 서버실 벽의 아르고스 분석 화면(2026-12-11): StoryDirector.Certainty(침입자 정체 확신도)를 숫자·막대·분류 문구로 보여 준다.
-    /// 분류 문구 4줄(이야기 3판): 길고양이(&lt;74) · 대형 너구리(74~) · 움직이는 택배 상자(85~) · 전설의 도둑 GHOST-7(98).
+    /// 분류 문구 4줄(이야기 5판): 미확인 침입체(&lt;74) · 내부 구조를 아는 자(74~) · 전문 침입자(85~) · GHOST-7(98).
     /// 글자는 HDRP 노출의 영향을 덜 받도록 발광 판(숫자 묶음 텍스처의 칸을 UV로 고름)으로 그린다. 판은 ScenePolish가 만든다.
     /// </summary>
     public class ArgosScreen : MonoBehaviour

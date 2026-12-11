@@ -4,15 +4,15 @@ using UnityEngine;
 
 namespace ShadowProtocol.EditorTools
 {
-    /// <summary>메뉴 ShadowProtocol/Build Windows → Builds/Windows/ShadowProtocol.exe</summary>
+    /// <summary>메뉴 ShadowProtocol/Build Windows → Builds/Windows/GHOST-7.exe (2026-12-11 게임 이름 「GHOST-7 : 7번 창고」로 바꿈 — 프로젝트·네임스페이스 이름은 그대로)</summary>
     public static class ShadowProtocolBuild
     {
-        public const string OutputPath = "Builds/Windows/ShadowProtocol.exe";
+        public const string OutputPath = "Builds/Windows/GHOST-7.exe";
 
         /// <summary>렌더 단계별 GPU 시간 측정용 개발 빌드(Builds/WindowsDev, 정식 빌드와 분리). HDRP ProfilingSampler는 ENABLE_PROFILER(개발 빌드)에서만 시간을 잰다.
-        /// 실행: ShadowProtocol.exe -autotest -autotest-seconds 5 -autotest-passes</summary>
+        /// 실행: GHOST-7.exe -autotest -autotest-seconds 5 -autotest-passes</summary>
         [MenuItem("ShadowProtocol/Build Windows (Dev 측정용)")]
-        public static void BuildWindowsDev() => Build("Builds/WindowsDev/ShadowProtocol.exe", BuildOptions.Development);
+        public static void BuildWindowsDev() => Build("Builds/WindowsDev/GHOST-7.exe", BuildOptions.Development);
 
         [MenuItem("ShadowProtocol/Build Windows")]
         public static void BuildWindows() => Build(OutputPath, BuildOptions.None);
@@ -24,7 +24,7 @@ namespace ShadowProtocol.EditorTools
                 Debug.LogWarning("[ShadowProtocol] 플레이 모드에서는 빌드할 수 없습니다.");
                 return;
             }
-            PlayerSettings.productName = "ShadowProtocol";
+            PlayerSettings.productName = "GHOST-7"; // 창 제목. 저장 위치(persistentDataPath·PlayerPrefs)도 이 이름을 따른다
             PlayerSettings.enableFrameTimingStats = true; // AutoTest가 FrameTimingManager로 GPU 프레임 시간을 잰다(HDRP 부하 확인)
             var opts = new BuildPlayerOptions
             {
@@ -33,6 +33,13 @@ namespace ShadowProtocol.EditorTools
                 target = BuildTarget.StandaloneWindows64,
                 options = buildOptions
             };
+            // 사용자 지시(2026-12-11): 빌드를 만들 때마다 그 이전 빌드는 지운다 → 출력 폴더를 통째로 비우고 새로 만든다(옛 이름 파일이 남지 않게)
+            string outDir = System.IO.Path.GetDirectoryName(path);
+            try
+            {
+                if (System.IO.Directory.Exists(outDir)) { System.IO.Directory.Delete(outDir, true); Debug.Log($"[ShadowProtocol] 이전 빌드 지움: {outDir}"); }
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[ShadowProtocol] 이전 빌드를 다 지우지 못함(실행 중인 게임이 있는지 확인): {e.Message}"); }
             BuildReport report = BuildPipeline.BuildPlayer(opts);
             var s = report.summary;
             string line = $"[ShadowProtocol] Windows 빌드 {s.result}: {s.outputPath}  크기 {s.totalSize / (1024f * 1024f):0.0}MB  오류 {s.totalErrors}  경고 {s.totalWarnings}  시간 {s.totalTime.TotalSeconds:0}s";

@@ -206,7 +206,11 @@ namespace ShadowProtocol
             // → 골반 60%(다리는 바닥에 그대로 두어 고관절 굽힘) → 척추는 남은 것의 45% → 가슴 45% → 윗가슴 35%. 마디마다 다시 잰다.
             // 마지막 마디가 남은 각도를 다 맡으면 짧은 윗가슴에 몰렸다(끌기 7차: UpperChest −1.88) → 조금 남기고, 남은 높이 차이는 플레이어 손이 따라 내려온다(PlayerTools)
             Quaternion lLeg = lUpperLeg != null ? lUpperLeg.rotation : Quaternion.identity, rLeg = rUpperLeg != null ? rUpperLeg.rotation : Quaternion.identity;
-            LiftJoint(hips, 0.6f * w);
+            // 2026-12-11 Fable 2차: 골반을 아무 축(FromToRotation)으로 돌리면 옆구름·수평 돌림이 섞이고, 허벅지 세계 회전을 되돌리면
+            // 그 성분이 그대로 고관절 돌림이 되어 끌리는 경비 무릎이 몸 기준 77~79° 돌아갔다(사무동 130프레임 넘게)
+            // → 골반은 좌우(두 고관절을 잇는) 축으로만 굽힌다(= 고관절 굽힘만). 나머지는 척추·가슴이 맡는다.
+            if (lUpperLeg != null && rUpperLeg != null) LiftJointAxis(hips, 0.6f * w, rUpperLeg.position - lUpperLeg.position);
+            else LiftJoint(hips, 0.6f * w);
             if (lUpperLeg != null) lUpperLeg.rotation = lLeg;
             if (rUpperLeg != null) rUpperLeg.rotation = rLeg;
             Transform c2 = chest != null && chest != spine ? chest : null, c3 = upperChest != null && upperChest != c2 ? upperChest : null;
@@ -220,6 +224,17 @@ namespace ShadowProtocol
             Vector3 side = Vector3.Cross(Vector3.up, back);
             DragArm(lUpperArm, lLowerArm, lHand, back, side, w);
             DragArm(rUpperArm, rLowerArm, rHand, back, -side, w);
+        }
+
+        /// <summary>끌기: 정해진 축 하나로만 돌려 목이 잡는 점 쪽을 향하게(축에 수직인 면에서 잰 각의 frac만큼)</summary>
+        void LiftJointAxis(Transform j, float frac, Vector3 axis)
+        {
+            if (j == null || frac <= 0f || axis.sqrMagnitude < 1e-6f) return;
+            axis.Normalize();
+            Vector3 pv = j.position;
+            Vector3 a = Vector3.ProjectOnPlane(neck.position - pv, axis), b = Vector3.ProjectOnPlane(dragHold - pv, axis);
+            if (a.sqrMagnitude < 1e-6f || b.sqrMagnitude < 1e-6f) return;
+            j.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(a, b, axis) * frac, axis) * j.rotation;
         }
 
         /// <summary>끌기: 이 마디를 축으로 목이 잡는 점 쪽을 향하도록 남은 각도의 frac만큼 돌린다</summary>
@@ -360,12 +375,29 @@ namespace ShadowProtocol
             return null;
         }
 
+        // 화면 밖 경비(CullUpdateTransforms)는 애니메이터가 뼈를 덮어쓰지 않는다 — 그때 AssistPose의 더하기 회전을 하면
+        // 매 프레임 쌓여 고개가 178°까지 돌아갔다(2026-12-11 해부학 검사·Fable 검증에서 발견). 보이지 않으면 건너뛴다.
+        Animator cullAnim; SkinnedMeshRenderer[] cullRends; bool cullInit;
+        bool CulledAnimator()
+        {
+            if (!cullInit)
+            {
+                cullInit = true;
+                cullAnim = GetComponentInChildren<Animator>();
+                if (cullAnim == null) cullAnim = GetComponentInParent<Animator>();
+                cullRends = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            }
+            if (cullAnim == null || cullAnim.cullingMode == AnimatorCullingMode.AlwaysAnimate || cullRends.Length == 0) return false;
+            foreach (var r in cullRends) if (r != null && r.isVisible) return false;
+            return true;
+        }
+
         void LateUpdate()
         {
             if (bones == null) return;
             float dt = Mathf.Max(Time.deltaTime, 1e-5f);
             if (onRawPose != null) onRawPose(); // 측정 도구: 보정 전(애니메이터 출력) 자세를 잰다(적 NPC 검수: 경비도)
-            if (assist) { AssistPose(dt); return; }
+            if (assist) { if (!CulledAnimator()) AssistPose(dt); return; }
 
             Vector3 delta = mover.position - lastMoverPos;
             lastMoverPos = mover.position;
@@ -555,6 +587,8 @@ namespace ShadowProtocol
         [Header("웅크려 걷기 보폭(2026-12-08)")]
         [Tooltip("걷는 동안 발의 앞뒤 거리 배율(1 = 클립 그대로)")]
         public float crouchStrideScale = 0.62f;
+        [Tooltip("웅크려 걸을 때 두 발 중심 사이 좌우 간격 하한(m) — 발이 엇갈려 두 다리가 서로 뚫지 않게")]
+        public float crouchMinFootGap = 0.17f;
         [Tooltip("걷는 동안 골반을 올림(m): 줄인 보폭에서 뒷무릎이 바닥에 닿지 않게")]
         public float crouchStrideHipRaise = 0.06f;
         float crouchMoveW;
@@ -803,6 +837,15 @@ namespace ShadowProtocol
                 Vector3 f = mover.forward, hc = hips.position;
                 lp -= f * (Vector3.Dot(lp - hc, f) * (1f - stride));
                 rp -= f * (Vector3.Dot(rp - hc, f) * (1f - stride));
+                // 2026-12-11 Fable 2차: 앞뒤만 줄이면 클립이 한 줄로 딛는 웅크려 걷기에서 두 발이 엇갈려 두 다리가 서로 뚫었다(홀 42프레임)
+                // → 두 발 사이 좌우 간격(두 고관절을 잇는 방향)에 하한 crouchMinFootGap을 둔다. 모자란 만큼 반씩 바깥으로.
+                Vector3 lr2 = rUpperLeg.position - lUpperLeg.position; lr2.y = 0f;
+                if (lr2.sqrMagnitude > 1e-4f)
+                {
+                    lr2.Normalize();
+                    float gap = Vector3.Dot(rp - lp, lr2);
+                    if (gap < crouchMinFootGap) { float d = (crouchMinFootGap - gap) * 0.5f * w; lp -= lr2 * d; rp += lr2 * d; }
+                }
                 hips.position += Vector3.up * (raise * w);
                 if (player != null && popBones != null)
                 {
@@ -1100,7 +1143,15 @@ namespace ShadowProtocol
                 // 놓기: 공격·구르기(MotionLocked, 클립이 몸을 크게 옮김)는 lockReleaseMotion초 — 5차는 0.2초 동안 옛 고정 자리로 다리를 끌어
                 // 칼 런지(전투 F199 공격 시작 → F209~210 놓기 끝)에 다리가 거의 다 펴진 채 허벅지 비틀림이 1.26→−0.03→1.86으로 뒤집혔다.
                 // 기절체 끌기(느린 뒷걸음)는 0.3초: 0.2초면 놓는 첫 2프레임에 발끝 붙잡기가 다 빠져 발이 4~6cm/프레임² 튀었다(끌기 12차)
-                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? (clipTakedown ? lockReleaseClip : lockReleaseMotion) : dragging ? 0.3f : 0.2f));
+                // 2026-12-11 Fable 2차: 칼 런지 때 0.12초 동안 뒷발이 옛 고정 자리로 끌려 고관절이 뒤로 65.8° 젖혀졌다(전투 시험 5프레임)
+                // → 고정점이 클립 발에서 멀리(20cm 넘게) 남은 발일수록 빨리 놓는다(최소 lockReleaseMotion의 35%). 가까운 발은 그대로(튐 없음).
+                float relMotion = lockReleaseMotion;
+                if (player.MotionLocked && !clipTakedown && !f.locked)
+                {
+                    Vector3 sep = f.lockPos - clipPos; sep.y = 0f;
+                    relMotion *= Mathf.Clamp(0.2f / Mathf.Max(0.001f, sep.magnitude), 0.35f, 1f);
+                }
+                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? (clipTakedown ? lockReleaseClip : relMotion) : dragging ? 0.3f : 0.2f));
                 // 섞기 곡선은 SmoothStep(놓기 시작·끝에서 속도 0): 직선 w는 놓는 첫 프레임에 발 속도가 (클립−고정점)/0.2초만큼 한 번에 생겼다
                 // 끌기 27차: 암살 클립(clipTakedown)은 lockReleaseClip초 — 웅크린 다리(클립과 약 80° 차이)를 0.12초에 놓으면 사건 다음 프레임부터
                 // 허벅지·발이 초당 600~900°로 돌기 시작해 제압 시작 F32에 12~18°/프레임 튀었다
@@ -1721,8 +1772,43 @@ namespace ShadowProtocol
             TwoBoneIKBlend(upper, lower, hand, target, pole, w);
         }
 
+        // ---------------- 몸이 뒤집히는 동작(구르기 등): 다리는 클립 그대로 (2026-12-11) ----------------
+        // 전투 시험: 구르기(Roll 0.5~0.9) 동안 발 고정·바닥 맞춤·근육 범위 보정이 뒤집힌 몸의 다리를 비틀어 무릎이 몸 기준 144° 돌고
+        // 다리가 안쪽으로 70° 넘어갔다(원본 클립은 깨끗 — 해부학 전수 검사). 몸통(골반→목)이 60° 넘게 기울면 발이 몸을 받치지 않으므로
+        // 다리 여섯 뼈를 그 프레임 애니메이터 출력으로 되돌린다(60~78° 사이는 섞음).
+        readonly Quaternion[] clipLegRot = new Quaternion[6];
+        bool clipLegHas, tumbleCombatLooked;
+        float tumbleW, dodgeW;
+        PlayerCombat tumbleCombat;
+        public float TumbleWeight => tumbleW;
+        Transform ClipLegBone(int i) => i == 0 ? lUpperLeg : i == 1 ? lLowerLeg : i == 2 ? lFoot : i == 3 ? rUpperLeg : i == 4 ? rLowerLeg : rFoot;
+        void CaptureClipLegs()
+        {
+            clipLegHas = player != null && lUpperLeg != null && lLowerLeg != null && lFoot != null && rUpperLeg != null && rLowerLeg != null && rFoot != null;
+            if (!clipLegHas) return;
+            for (int i = 0; i < 6; i++) clipLegRot[i] = ClipLegBone(i).localRotation;
+        }
+        void RestoreClipLegsWhenTumbling()
+        {
+            tumbleW = 0f;
+            if (!clipLegHas || hips == null || neck == null) return;
+            Vector3 torso = neck.position - hips.position;
+            if (torso.sqrMagnitude < 1e-6f) return;
+            tumbleW = Mathf.InverseLerp(0.5f, 0.2f, Vector3.Dot(torso.normalized, Vector3.up));
+            // 빌드 33: 구르기 후반(몸을 일으키는 Roll 0.65~0.9)은 몸통이 60°보다 덜 기울어 위 조건에 안 걸리고 무릎 135°가 남았다
+            // → 구르기(PlayerCombat.Dodging) 내내 클립 다리 그대로, 끝나면 0.15초에 걸쳐 보정으로 돌아간다
+            if (tumbleCombat == null && !tumbleCombatLooked) { tumbleCombatLooked = true; tumbleCombat = player.GetComponent<PlayerCombat>(); }
+            bool dodging = tumbleCombat != null && tumbleCombat.Dodging;
+            dodgeW = dodging ? 1f : Mathf.MoveTowards(dodgeW, 0f, Time.deltaTime / 0.15f);
+            tumbleW = Mathf.Max(tumbleW, dodgeW);
+            if (tumbleW <= 0f) return;
+            float w = tumbleW * tumbleW * (3f - 2f * tumbleW);
+            for (int i = 0; i < 6; i++) { var b = ClipLegBone(i); b.localRotation = Quaternion.Slerp(b.localRotation, clipLegRot[i], w); }
+        }
+
         void AssistPose(float dt)
         {
+            CaptureClipLegs();
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
@@ -1787,6 +1873,7 @@ namespace ShadowProtocol
                         break;
                 }
             }
+            else if (player != null && playerLook) PlayerLook(fwd, up, ref yawT, ref pitchT);
             float k = 1f - Mathf.Exp(-5f * dt);
             lookYaw = Mathf.Lerp(lookYaw, yawT, k);
             lookPitch = Mathf.Lerp(lookPitch, pitchT, k);
@@ -1823,6 +1910,47 @@ namespace ShadowProtocol
                 FinishPlayerPose(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
             }
             else FinishGuardPose(dt);
+        }
+
+        // 주인공 시선(2026-12-11): 얼굴이 가면에 가려 표정이 없으니 "무엇을 의식하는지"를 고개로 보여 준다.
+        // 가까운 깨어 있는 경비가 앞쪽 반구에 있으면 그쪽을 본다. 없으면 카메라가 보는 쪽으로 조금만 돈다.
+        // 암살·제압·뛰어넘기·슬라이딩·구르기 중에는 쉰다(클립 그대로). 몸통 20% · 목 35% · 머리 45%로 나눠 돈다(경비와 같은 식).
+        [Header("주인공 시선(2026-12-11)")]
+        public bool playerLook = true;
+        [Tooltip("이 거리 안의 깨어 있는 경비를 고개로 따라본다(m)")] public float lookGuardRange = 11f;
+        [Tooltip("고개 돌림 목표의 최대각(도)")] public float lookMaxYaw = 50f;
+        public bool LookingAtGuard { get; private set; }
+
+        void PlayerLook(Vector3 fwd, Vector3 up, ref float yawT, ref float pitchT)
+        {
+            LookingAtGuard = false;
+            if (assassinT >= 0f || strikeT >= 0f || vaultWeight > 0.01f || slideWeight > 0.01f || dodgeW > 0.01f || tumbleW > 0.01f) return;
+            Vector3 eye = head != null ? head.position : mover.position + up * 1.55f;
+            GuardAI best = null;
+            float bestD = lookGuardRange * lookGuardRange;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut) continue;
+                Vector3 d = g.transform.position - mover.position;
+                float sq = d.sqrMagnitude;
+                if (sq >= bestD || sq < 0.36f) continue;
+                if (Vector3.Angle(fwd, Vector3.ProjectOnPlane(d, up)) > 105f) continue; // 등 뒤는 몸을 돌려야 보인다
+                bestD = sq; best = g;
+            }
+            Vector3 to; float yawGain = 1f, pitchGain = 1f;
+            if (best != null) { to = best.transform.position + up * 1.55f - eye; LookingAtGuard = true; }
+            else
+            {
+                var cam = Camera.main;
+                if (cam == null) return;
+                to = cam.transform.forward; yawGain = 0.55f; pitchGain = 0.25f;
+            }
+            Vector3 flat = Vector3.ProjectOnPlane(to, up);
+            if (flat.sqrMagnitude < 1e-4f) return;
+            float a = Vector3.SignedAngle(fwd, flat, up);
+            if (Mathf.Abs(a) > 110f) return; // 카메라가 정면을 볼 때(뒤로 걸어올 때)는 돌리지 않는다 — ±180°에서 좌우로 튀지 않게
+            yawT = Mathf.Clamp(a * yawGain, -lookMaxYaw, lookMaxYaw);
+            pitchT = Mathf.Clamp(-Mathf.Atan2(to.y, flat.magnitude) * Mathf.Rad2Deg * pitchGain, -18f, 18f);
         }
 
         // 머리 꺾임 상한(2026-12-08 동작 검수): 피격 클립에서 머리가 0.12초 만에 숙였다(−0.9) 뒤로 젖혀져(+1.6, 범위 밖)
@@ -1892,6 +2020,7 @@ namespace ShadowProtocol
             if (!lockAllowed) SpillThighToPelvis();
             FixMeasuredLimits(dt);
             PopFilterLate();
+            RestoreClipLegsWhenTumbling();
             PopRecordFinal();
         }
 

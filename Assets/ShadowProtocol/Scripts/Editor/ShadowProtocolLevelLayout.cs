@@ -15,7 +15,7 @@ namespace ShadowProtocol.EditorTools
     /// </summary>
     public static partial class ShadowProtocolSceneBuilder
     {
-        static readonly Vector3 StartPos = new Vector3(-35.5f, 0f, -15f);
+        static readonly Vector3 StartPos = new Vector3(-56.5f, 0f, -13f); // 2026-12-11: 부두의 보트 자리(= ShadowProtocolScenePier.PierStart). 예전 값은 야드 (-35.5, -15)
         static readonly Vector3 GoalPos = new Vector3(13.2f, 0f, 17.4f);
         const float HallH = 6f, AnnexH = 3.5f, RoomH = 3f, DeckY = 3.2f, DuctH = 1.35f;
 

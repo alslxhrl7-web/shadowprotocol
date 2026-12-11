@@ -74,7 +74,7 @@ namespace ShadowProtocol
             if ((maxSusp > 0.12f || (player.Brightness < 0.5f && playTime > 14f)) &&
                 Try("hide", "<b>숨기</b>  위쪽 탐지 게이지가 차면 들킨다.\n어두운 곳·컨테이너와 상자 뒤에 웅크리면 게이지가 천천히 오르고, 시야에서 벗어나면 줄어든다.")) return;
 
-            if (tools != null && tools.Throwables > 0 && playTime > 10f && nd < 18f &&
+            if (PlayerTools.ThrowingEnabled && tools != null && tools.Throwables > 0 && playTime > 10f && nd < 18f &&
                 Try("throw", "<b>던지기</b>  우클릭 조준(포물선 표시) → 좌클릭 던지기 · G 빠른 던지기\n떨어진 곳에서 소리가 나 경비가 확인하러 간다. 병·캔은 바닥에서 주울 수 있다.")) return;
 
             if (nearest != null && nd < 5f)

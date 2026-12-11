@@ -66,7 +66,7 @@ namespace ShadowProtocol.EditorTools
                 var path = AssetDatabase.GUIDToAssetPath(guid);
                 var imp = (TextureImporter)AssetImporter.GetAtPath(path);
                 string f = System.IO.Path.GetFileNameWithoutExtension(path);
-                bool tile = f.StartsWith("wall_") || f.StartsWith("vinyl");
+                bool tile = f.StartsWith("wall_") || f.StartsWith("vinyl") || f.StartsWith("ramp_");
                 bool normal = f.EndsWith("_n");
                 bool changed = false;
                 var wrap = tile ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;

@@ -26,6 +26,8 @@ namespace ShadowProtocol
         float lAmb = 1f, lTen, lAlr, lSir;
 
         public int Threat { get; private set; }
+        /// <summary>VARCO 음악이 있을 때 합성 음악 3층을 끈다(VarcoMusicDirector가 켠다)</summary>
+        [System.NonSerialized] public bool MusicMuted;
 
         void Awake()
         {
@@ -103,6 +105,7 @@ namespace ShadowProtocol
             lSir = Mathf.Lerp(lSir, tSir, tSir > lSir ? up : down * 2f);
 
             float mv = GameSettings.MusicVolume;
+            if (MusicMuted) mv = 0f;
             amb.volume = lAmb * mv * 0.8f;
             ten.volume = lTen * mv * 0.7f;
             alr.volume = lAlr * mv * 0.75f;
@@ -113,6 +116,11 @@ namespace ShadowProtocol
         {
             if (c != null) ui.PlayOneShot(c, vol * GameSettings.SfxVolume);
         }
+
+        public void PlayUIDelayed(AudioClip c, float delay, float vol = 1f) { if (c != null) StartCoroutine(DelayedUI(c, delay, vol)); }
+        System.Collections.IEnumerator DelayedUI(AudioClip c, float delay, float vol) { yield return new WaitForSecondsRealtime(delay); PlayUI(c, vol); }
+        public void PlayAtDelayed(AudioClip c, Vector3 pos, float delay, float vol, float minDist, float maxDist) { if (c != null) StartCoroutine(DelayedAt(c, pos, delay, vol, minDist, maxDist)); }
+        System.Collections.IEnumerator DelayedAt(AudioClip c, Vector3 pos, float delay, float vol, float minDist, float maxDist) { yield return new WaitForSeconds(delay); PlayAt(c, pos, vol, minDist, maxDist, Random.Range(0.96f, 1.04f)); }
 
         public void PlayAt(AudioClip c, Vector3 pos, float vol = 1f, float minDist = 1f, float maxDist = 20f, float pitch = 1f)
         {

@@ -52,7 +52,7 @@ namespace ShadowProtocol
         public static string Label;
         public static Vector3 Position;
         public static float Yaw;
-        public static int Throwables = 1;
+        public static int Throwables = 0;
         public static bool Extract;
         public static float Elapsed;
         public static int Detections, Knockouts, CombatKnockouts;
@@ -61,7 +61,7 @@ namespace ShadowProtocol
 
         public static void Clear()
         {
-            Has = false; Index = -1; Label = null; Throwables = 1; Extract = false;
+            Has = false; Index = -1; Label = null; Throwables = 0; Extract = false;
             Elapsed = 0f; Detections = 0; Knockouts = 0; CombatKnockouts = 0; CombatDamage = 0f;
             SavedKeys.Clear();
             PuzzleState.NewRun();

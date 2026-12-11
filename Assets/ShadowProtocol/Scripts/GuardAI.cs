@@ -84,6 +84,9 @@ namespace ShadowProtocol
         [System.NonSerialized] public float FallDelay;
         /// <summary>쓰러지는 애니메이션을 보여 줄 때인가</summary>
         public bool ShowDown => IsKnockedOut && Time.time >= KnockedOutTime + FallDelay;
+        /// <summary>쓰러지는 동작이 끝나 바닥에 누웠다(끌기 허용). 그 전에 잡으면 팔을 든 채 서 있는 몸을 끌어 두 인물이 겹쳤다(2026-12-11).</summary>
+        public bool Settled => IsKnockedOut && Time.time >= KnockedOutTime + FallDelay + SettleTime;
+        public const float SettleTime = 1.5f;
         /// <summary>기절한 위치(무전이 끊긴 곳). 동료는 여기로 확인하러 온다.</summary>
         public Vector3 KnockedOutPosition { get; private set; }
         /// <summary>다른 경비가 이 기절체를 발견했다</summary>

@@ -20,10 +20,10 @@ namespace ShadowProtocol
         public PlayerTools tools;
         ParkourController parkour;
         [Header("지도 범위(월드 XZ)")]
-        public Vector2 mapMin = new Vector2(-41.5f, -21.5f);
+        public Vector2 mapMin = new Vector2(-61.5f, -21.5f);
         public Vector2 mapMax = new Vector2(16.5f, 22.5f);
         public Vector3 goalPosition = new Vector3(13.2f, 0f, 17.4f);
-        public Vector3 extractPosition = new Vector3(-35.5f, 0f, -15f);
+        public Vector3 extractPosition = new Vector3(-56.5f, 0f, -13f);
         public int mapPixelsPerMeter = 8;
         public MakingOfGallery gallery;
 
@@ -47,6 +47,7 @@ namespace ShadowProtocol
         Text storyTitle, storyBody, resultStory;
         GameObject choiceWin;
         float storyTimer;
+        GameObject storyPhoto;
         RawImage minimap;
         RectTransform minimapRect, mmPlayer, mmGoal, mmExtract;
         readonly List<Image> mmGuards = new List<Image>();
@@ -96,8 +97,11 @@ namespace ShadowProtocol
         // ================= 공용 =================
 
         /// <summary>이야기 카드(금고 반전 등)를 위 가운데에 띄운다</summary>
-        public void ShowStoryCard(string title, string body, float seconds)
+        /// <param name="photo">기록 카드 그림을 보일지(프롤로그처럼 그림이 없는 카드는 false — 글 폭이 넓어진다)</param>
+        public void ShowStoryCard(string title, string body, float seconds, bool photo = true)
         {
+            if (storyPhoto != null) storyPhoto.SetActive(photo);
+            storyBody.rectTransform.sizeDelta = new Vector2(photo ? 660f : 860f, 240f);
             storyTitle.text = title;
             storyBody.text = body;
             storyTimer = seconds;
@@ -208,11 +212,14 @@ namespace ShadowProtocol
                 string kind = n > 0 ? ThrowablePickup.KindName(tools.NextKind) : "-";
                 throwText.text = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat
                     ? "<color=#FF8A70>전투 중</color>   좌클릭 공격 · Space 구르기 · 우클릭 막기(직전에 누르면 반격)"
+                    : !PlayerTools.ThrowingEnabled
+                    ? "<color=#9FC>Z 휘파람</color> 경비 부르기 · <color=#9FC>E</color> 뒤에서 제압 · <color=#9FC>F</color> 기절체 끌기"
                     : n > 0
                     ? $"던질 물건 <b>{n}/{tools.maxThrowables}</b> ({kind})   <color=#9FC>우클릭 조준 · 좌클릭 던지기 · G</color>"
                     : $"던질 물건 <b>0/{tools.maxThrowables}</b>   <color=#889>바닥의 병·캔을 주울 수 있다</color>";
                 if (parkour == null) parkour = tools.GetComponent<ParkourController>();
-                promptText.text = tools.Prompt ?? (parkour != null ? parkour.Prompt : null) ?? "";
+                // 이야기 카드(기록 공개 등)가 떠 있는 동안은 행동 안내를 숨겨 카드·첫마디 자막과 겹치지 않게 한다(2026-12-11)
+                promptText.text = storyTimer > 0.3f ? "" : tools.Prompt ?? (parkour != null ? parkour.Prompt : null) ?? "";
             }
 
             var pc = PlayerCombat.Instance;
@@ -237,9 +244,11 @@ namespace ShadowProtocol
                 else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) gm.ChooseEnding(2);
             }
 
-            if (tutorialTimer > 0f) tutorialTimer -= dt;
+            // 2026-12-11: 이야기 카드(프롤로그 등)가 떠 있는 동안은 도움말을 미룬다 — 카드 왼쪽 아래와 겹쳤다. 시간도 멈춰 카드가 걷히면 온전히 보인다
+            bool cardUp = storyTimer > 0.3f;
+            if (tutorialTimer > 0f && !cardUp) tutorialTimer -= dt;
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = Mathf.Min(tutorialTimer, 0.5f); // 전투 중엔 잠입 도움말을 걷는다
-            tutorialGroup.alpha = Mathf.Clamp01(tutorialTimer / 0.5f);
+            tutorialGroup.alpha = cardUp ? 0f : Mathf.Clamp01(tutorialTimer / 0.5f);
 
             UpdateSeen(dt);
             UpdateMinimap(gm);
@@ -369,7 +378,9 @@ namespace ShadowProtocol
             var lines = new List<string>();
             for (int i = Mathf.Max(0, hist.Count - 5); i < hist.Count; i++) lines.Add(hist[i]);
             string argus = "<color=#7FD8FF>아르고스 최종 판정</color>  정체 확신도 <b>" + StoryDirector.Certainty + "%</b> → 분류: <color=#FF9EC8><b>" + StoryDirector.ClassName(StoryDirector.Certainty) + "</b></color>" +
-                           (StoryDirector.CertaintyReasons.Count > 0 ? "\n  근거: " + string.Join(" · ", StoryDirector.CertaintyReasons) : "") + "\n";
+                           (StoryDirector.CertaintyReasons.Count > 0 ? "\n  근거: " + string.Join(" · ", StoryDirector.CertaintyReasons) : "") +
+                           // 5판: 아르고스가 처음으로 판정을 보류한다(침입자는 기록만 가져갔고, 그 기록을 지우지 않은 것도 아르고스였다)
+                           (won ? "\n  <color=#7FD8FF>판정: 보류</color> — 침입 목적: 사실 기록 회수. 피해자 0명." : "") + "\n";
             resultLog.text = argus + "<color=#8FB8C8>적응형 경비 AI 기록</color>  (시도 " + PlayerBehaviorLog.Attempts + "회)\n" + (lines.Count > 0 ? string.Join("\n", lines) : "아직 학습한 행동이 없다");
             resultChallenges.text = won ? Challenges.ResultText() : "";
             resultBest.text = !won ? "" : Challenges.NewBestGrade && Challenges.NewBestTime ? "<color=#FFD24D>최고 등급 · 최고 기록 갱신!</color>"
@@ -572,6 +583,11 @@ namespace ShadowProtocol
             nav.mode = Navigation.Mode.None;
             btn.navigation = nav;
             btn.onClick.AddListener(() => AudioManager.Click());
+            // 마우스를 올렸을 때의 짧은 선택음(VARCO 소리가 있을 때만)
+            var hover = rt.gameObject.AddComponent<EventTrigger>();
+            var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enter.callback.AddListener(_ => { if (btn.interactable) VarcoSound.PlayUI("ui_select", 0.35f); });
+            hover.triggers.Add(enter);
             btn.onClick.AddListener(onClick);
             var accent = NewImage("Accent", rt, Accent);
             var art = accent.rectTransform;
@@ -644,7 +660,7 @@ namespace ShadowProtocol
 
             // 미니맵(오른쪽 위) + 현재 목표
             float mmW = 330f, mmH = mmW * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
-            Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 12f), PanelColor);
+            Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 40f), PanelColor); // 범례 줄까지 바탕을 깐다(뒤 간판 글자와 섞이던 문제, 2026-12-11)
             var mmRt = NewRect("Minimap", h, Vector2.one, Vector2.one, new Vector2(-22f, -22f), new Vector2(mmW, mmH));
             minimap = mmRt.gameObject.AddComponent<RawImage>();
             minimap.raycastTarget = false;
@@ -669,7 +685,7 @@ namespace ShadowProtocol
             hpLabel = Label(hpBg.transform, "", 20, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 40f), FontStyle.Bold);
 
             // 안내 문구·무전 자막(아래 가운데)
-            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 230f), new Vector2(900f, 44f), FontStyle.Bold);
+            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 248f), new Vector2(900f, 44f), FontStyle.Bold); // 무전 자막(위끝 176)과 띄움
             var radioBg = Panel("Radio", h, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(1240f, 88f), new Color(0.02f, 0.04f, 0.03f, 0.85f)); // 2026-12-11 이야기 대사·기록 조각이 두 줄까지(1100×64 → 1240×88)
             radioGroup = radioBg.gameObject.AddComponent<CanvasGroup>();
             radioGroup.alpha = 0f;
@@ -682,15 +698,16 @@ namespace ShadowProtocol
             storyGroup = card.gameObject.AddComponent<CanvasGroup>();
             storyGroup.alpha = 0f;
             Panel("CardAccent", card.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(8f, 330f), new Color(1f, 0.62f, 0.78f));
-            // 레시피 카드 그림(이야기 3판): 누런 종이 + 손글씨 줄 + 빨간 「마더」 도장
-            var photo = Panel("Photo", card.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-40f, 0f), new Vector2(200f, 250f), new Color(0.93f, 0.87f, 0.72f, 1f));
+            // 기록 카드 그림(이야기 5판): 로그 출력지 + 줄 + 빨간 「폐기」 도장
+            var photo = Panel("Photo", card.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-40f, 0f), new Vector2(200f, 250f), new Color(0.86f, 0.86f, 0.83f, 1f));
             photo.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -4f);
-            Label(photo.transform, "떡볶이 소스", 22, new Color(0.35f, 0.18f, 0.1f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(180f, 30f), FontStyle.Bold);
+            storyPhoto = photo.gameObject;
+            Label(photo.transform, "ARGOS #0417", 20, new Color(0.14f, 0.2f, 0.28f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -12f), new Vector2(180f, 30f), FontStyle.Bold);
             for (int i = 0; i < 6; i++)
-                Panel("Ink", photo.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f + (i % 2) * 6f, -56f - i * 26f), new Vector2(i == 5 ? 110f : 150f - (i % 3) * 16f, 3f), new Color(0.35f, 0.2f, 0.12f, 0.75f));
+                Panel("Ink", photo.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f + (i % 2) * 6f, -56f - i * 26f), new Vector2(i == 5 ? 110f : 150f - (i % 3) * 16f, 3f), new Color(0.15f, 0.16f, 0.18f, 0.75f));
             var stamp = Panel("Stamp", photo.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-18f, 18f), new Vector2(58f, 58f), new Color(0.78f, 0.12f, 0.08f, 0.85f));
             stamp.rectTransform.pivot = new Vector2(1f, 0f);
-            Label(stamp.transform, "마더", 18, new Color(1f, 0.92f, 0.85f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(58f, 58f), FontStyle.Bold);
+            Label(stamp.transform, "폐기", 18, new Color(1f, 0.92f, 0.85f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(58f, 58f), FontStyle.Bold);
             storyTitle = Label(card.transform, "", 26, new Color(1f, 0.62f, 0.78f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -26f), new Vector2(650f, 40f), FontStyle.Bold);
             storyBody = Label(card.transform, "", 24, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -76f), new Vector2(660f, 240f));
 
@@ -698,9 +715,9 @@ namespace ShadowProtocol
             ch.raycastTarget = true;
             choiceWin = ch.gameObject;
             Label(ch.transform, "탈출 지점", 40, new Color(1f, 0.62f, 0.78f), TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -44f), new Vector2(900f, 56f), FontStyle.Bold);
-            Label(ch.transform, "마더의 배달 오토바이가 시동을 켠 채 기다린다.\n품 안에는 40년 된 레시피 카드 한 장. 특허 출원까지 남은 시간 — <b>6시간</b>.", 24, new Color(0.88f, 0.92f, 0.95f), TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -130f), new Vector2(920f, 90f));
-            MakeButton(ch.transform, "[1] 마더에게 돌려준다", new Vector2(0.5f, 0f), new Vector2(-235f, 80f), new Vector2(430f, 72f), () => GameManager.Instance?.ChooseEnding(1));
-            MakeButton(ch.transform, "[2] 온 세상에 공개한다", new Vector2(0.5f, 0f), new Vector2(235f, 80f), new Vector2(430f, 72f), () => GameManager.Instance?.ChooseEnding(2));
+            Label(ch.transform, "마더의 오토바이가 시동을 켠 채 기다린다.\n품 안에는 그날 밤의 원본 로그. 폐기 예정까지 남은 시간 — <b>6시간</b>.", 24, new Color(0.88f, 0.92f, 0.95f), TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -130f), new Vector2(920f, 90f));
+            MakeButton(ch.transform, "[1] 마더에게 맡긴다", new Vector2(0.5f, 0f), new Vector2(-235f, 80f), new Vector2(430f, 72f), () => GameManager.Instance?.ChooseEnding(1));
+            MakeButton(ch.transform, "[2] 모두에게 공개한다", new Vector2(0.5f, 0f), new Vector2(235f, 80f), new Vector2(430f, 72f), () => GameManager.Instance?.ChooseEnding(2));
             choiceWin.SetActive(false);
 
             // 도움말(왼쪽 가운데)
@@ -734,10 +751,10 @@ namespace ShadowProtocol
             var t = titleScreen.transform;
             var left = new Vector2(0f, 0.5f);
             Panel("TitleShade", t, left, left, Vector2.zero, new Vector2(860f, 1400f), new Color(0f, 0.02f, 0.05f, 0.7f));
-            Label(t, "SHADOW PROTOCOL", 96, Accent, TextAnchor.MiddleLeft, left, left, new Vector2(120f, 250f), new Vector2(1000f, 120f), FontStyle.Bold);
-            Label(t, "적응형 AI 잠입 작전", 36, Color.white, TextAnchor.MiddleLeft, left, left, new Vector2(126f, 165f), new Vector2(900f, 50f));
-            Label(t, "경비는 당신의 행동을 기억한다. 같은 길은 두 번 통하지 않는다.", 22, new Color(0.7f, 0.8f, 0.85f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 118f), new Vector2(900f, 34f));
-            Label(t, "오늘 밤 훔칠 것은 단 하나 — 40년 된 떡볶이 비법.", 22, new Color(1f, 0.66f, 0.8f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 84f), new Vector2(900f, 34f), FontStyle.Italic);
+            Label(t, "GHOST-7", 96, Accent, TextAnchor.MiddleLeft, left, left, new Vector2(120f, 250f), new Vector2(1000f, 120f), FontStyle.Bold);
+            Label(t, "7번 창고", 36, Color.white, TextAnchor.MiddleLeft, left, left, new Vector2(126f, 165f), new Vector2(900f, 50f));
+            Label(t, "오늘 밤 되찾을 것은 단 하나, 지워지기 전의 그날 밤 기록.", 22, new Color(0.7f, 0.8f, 0.85f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 118f), new Vector2(900f, 34f));
+            Label(t, "경비는 당신의 행동을 기억한다. 같은 길은 두 번 통하지 않는다.", 22, new Color(1f, 0.66f, 0.8f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 84f), new Vector2(900f, 34f), FontStyle.Italic);
             string rec = Challenges.TitleLine();
             if (rec != "") Label(t, rec, 20, new Color(1f, 0.85f, 0.35f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 48f), new Vector2(900f, 30f));
             var gm = GameManager.Instance;
@@ -761,11 +778,12 @@ namespace ShadowProtocol
             Vector2 tl = new Vector2(0f, 1f);
             Label(f, "작전 브리핑", 52, Accent, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -36f), new Vector2(800f, 70f), FontStyle.Bold);
             Label(f,
-                "<color=#AFC4CF>식품 대기업 벨로스의 7번 물류 창고. 동네 분식집 「마더 떡볶이」의 40년 비법 레시피가 이 안 금고에 있다. 내일 아침 9시, 벨로스가 그 맛을 자기 이름으로 특허 낸다. 경비는 적응형 AI <b>아르고스</b>가 지휘한다.\n" +
-                "<color=#FF9EC8>마더</color>: \"GHOST-7, 원본 카드만 되찾아 와. 아무도 다치게 하지 마 — 다 우리 가게 손님 될 사람들이야.\"</color>\n\n" +
+                "<color=#8FA3AE><i>3주 전 이 시각, 7번 창고에서 야간 하역 노동자 한도윤이 크레인 사고로 쓰러져 아직 깨어나지 못했다. 회사는 \"작업자 부주의\"로 서류를 닫았다.</i></color>\n" +
+                "<color=#AFC4CF>항만 물류 기업 벨로스의 7번 창고. 그날 밤 경비 AI <b>아르고스</b>가 남긴 원본 기록이 서버실 금고에 봉인돼 있고, 아침 9시에 폐기된다.\n" +
+                "<color=#FF9EC8>마더</color>: \"GHOST-7, 기록만 가져와. 아무도 다치게 하지 마 — 저 경비들도 그날 밤 같은 야드에 있던 사람들이야.\"</color>\n\n" +
                 "<b><color=#7CFFB0>목표</color></b>\n" +
-                "1. 북동쪽 서버실 금고의 <b>원본 레시피 카드</b>를 되찾는다.\n" +
-                "2. 야드 남서쪽 <b>시작 지점</b>(녹색 표시)으로 돌아가 탈출한다.\n\n" +
+                "1. 북동쪽 서버실 금고의 <b>사고 원본 기록</b>을 되찾는다.\n" +
+                "2. 서쪽 부두의 <b>시작 지점</b>(녹색 표시, 마더의 오토바이)으로 돌아가 탈출한다.\n\n" +
                 "<b><color=#FFD24D>정보</color></b>\n" +
                 "· 경비 6명. 눈(시야)과 소리로 감지한다. 시야는 화면에 표시되지 않으니 경비가 보는 방향을 살핀다. 어두운 곳에서는 덜 보인다.\n" +
                 "· <b>적응형 경비 AI</b>: 자주 쓰는 경로·엄폐물을 기억해 다음 시도와 경보 후 배치를 바꾼다.\n" +
@@ -774,7 +792,7 @@ namespace ShadowProtocol
                 "<b><color=#59D9FF>조작</color></b>\n" +
                 "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Space 뛰어넘기/슬라이딩 · 경비가 9m 안에 오면 <b>저절로 몸을 낮춘다</b>(Ctrl/C로 웅크림 고정)\n" +
                 "<color=#FFD24D>Q(누르고 있기) 고스트 비전</color>: 벽 너머 경비·목표·쪽지 보기 · <color=#FFD24D>Z 휘파람</color>: 가까운 경비를 그 자리로 부르기\n" +
-                "우클릭 조준 + 좌클릭 던지기 · G 빠른 던지기 · E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
+                "E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
                 "<color=#FF8A70>들키면 전투</color>: 좌클릭 공격(3연타) · Space 구르기 · 우클릭 막기(맞기 직전에 누르면 반격) · 경비 머리 위 !!가 공격 신호\n" +
                 "Tab/V 전술 시점 · P/Esc 일시정지 · R 체크포인트 재시작",
                 23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 745f)); // 전투 조작 한 줄 추가(680 → 745)
@@ -798,7 +816,7 @@ namespace ShadowProtocol
             mark("하역문", new Vector3(-17.8f, 0f, -1f), route, 15);
             mark("사무동 문", new Vector3(-19f, 0f, 12.9f), route, 15);
             mark("덕트", new Vector3(4f, 0f, 20.6f), route, 15);
-            mark("◆ 레시피 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
+            mark("◆ 기록 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
             mark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f), 16);
             MakeButton(f, "작전 개시", new Vector2(1f, 0f), new Vector2(-50f - 170f, 70f), new Vector2(340f, 70f), () => GameManager.Instance?.StartMission());
             MakeButton(f, "뒤로", new Vector2(1f, 0f), new Vector2(-50f - 340f - 30f - 110f, 70f), new Vector2(220f, 70f), () => GameManager.Instance?.BackToTitleScreen());
@@ -1018,7 +1036,7 @@ namespace ShadowProtocol
 
         public void KeypadDigit(int d)
         {
-            if (entry.Length < 4) entry += d.ToString();
+            if (entry.Length < 4) { entry += d.ToString(); VarcoSound.PlayUI("keypad_press", 0.55f); }
         }
 
         public void KeypadSubmit()
@@ -1188,7 +1206,7 @@ namespace ShadowProtocol
             Vector2 top = new Vector2(0.5f, 1f);
             Label(f, "크레딧", 48, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -50f), new Vector2(1200f, 70f), FontStyle.Bold);
             Label(f,
-                "<b>SHADOW PROTOCOL</b>  —  적응형 AI 잠입 작전\n\n" +
+                "<b>GHOST-7 : 7번 창고</b>  —  적응형 AI 잠입 작전\n\n" +
                 "<b><color=#59D9FF>3D models and animations: VARCO 3D + Blender</color></b>\n" +
                 "· 플레이어(여성 잠입 요원)·중무장 경비병·경비 반장: VARCO 3D 생성 → Blender 다듬기·리깅\n" +
                 "· 소품(컨테이너·지게차·서버·사물함·선반·상자·데이터 코어 등): VARCO 3D 생성 → Blender 정리(컨테이너는 Blender에서 새로 모델링)\n" +
@@ -1197,7 +1215,7 @@ namespace ShadowProtocol
                 "· 플레이어 웅크린 대기·걷기 애니메이션: Adobe Mixamo 원본 → Blender 보정\n\n" +
                 "<b>그 밖의 제작 방식(정확한 표기)</b>\n" +
                 "· 레벨 충돌 구조: Unity 기본 도형(겉모습은 위 환경 모델)\n" +
-                "· 보안문·키패드·배전반·환풍기 등 퍼즐 장치, 던지는 병·캔, 레이저 빔: Unity 기본 도형\n" +
+                "· 보안문·키패드·배전반·환풍기 등 퍼즐 장치, 레이저 빔: Unity 기본 도형\n" +
                 "· 소음 고리·상태 표시 등 UI 표시물: Unity 기본 도형·라인 렌더러\n" +
                 "· 사운드·음악: 코드로 합성(절차적 생성, 외부 음원 없음)\n" +
                 "· UI: Unity uGUI(코드 생성), 글꼴: 운영체제 맑은 고딕\n" +

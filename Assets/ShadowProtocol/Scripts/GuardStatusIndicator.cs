@@ -3,7 +3,7 @@ using UnityEngine;
 namespace ShadowProtocol
 {
     /// <summary>
-    /// 경비병 머리 위 상태 표시: 색 구슬, ?/! 글자, 의심 게이지 막대.
+    /// 경비병 머리 위 상태 표시: 색 구슬(평온한 순찰에서는 숨김), ?/! 글자, 의심 게이지 막대.
     /// </summary>
     public class GuardStatusIndicator : MonoBehaviour
     {
@@ -90,6 +90,14 @@ namespace ShadowProtocol
                 if (cam != null) label.transform.rotation = cam.transform.rotation;
             }
 
+            if (orb != null)
+            {
+                // 평온한 순찰에서는 구슬을 숨긴다(늘 떠 있는 빛 구슬은 시제품처럼 보였다 — 2026-12-11 플레이 점검).
+                // 의심·수색·경보·전투일 때만 작게 띄워 상태 변화를 알린다.
+                bool calm = s == GuardState.Patrol && guard.Suspicion <= 0.02f && !fight;
+                orb.enabled = !calm;
+                orb.transform.localScale = Vector3.one * 0.11f;
+            }
             if (orbMat != null)
             {
                 SPRender.SetColor(orbMat, c);

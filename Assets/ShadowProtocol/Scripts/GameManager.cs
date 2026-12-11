@@ -28,7 +28,7 @@ namespace ShadowProtocol
         public PlayerTools tools;
         [Tooltip("NavMesh 데이터가 비어 있으면 시작 시 다시 굽는다")]
         public NavMeshSurface[] surfaces;
-        [Tooltip("레시피 회수 후 탈출 지점까지 돌아가야 성공")]
+        [Tooltip("기록 회수 후 탈출 지점까지 돌아가야 성공")]
         public bool requireExtraction = true;
         [Tooltip("이 시간 안에 끝내면 시간 감점 없음(초)")]
         public float parTime = 210f;
@@ -58,8 +58,8 @@ namespace ShadowProtocol
             get
             {
                 if (result == Result.Won) return "임무 완료";
-                if (Phase == MissionPhase.Extract) return "탈출: 야드 남서쪽 시작 지점(녹색 표시)으로 복귀";
-                return "목표: 북동쪽 서버실 금고의 원본 레시피 카드 회수";
+                if (Phase == MissionPhase.Extract) return "탈출: 서쪽 부두의 오토바이(녹색 표시)로 복귀";
+                return "목표: 북동쪽 서버실 금고의 사고 원본 기록 회수";
             }
         }
 
@@ -244,18 +244,19 @@ namespace ShadowProtocol
             if (result != Result.Playing || Phase == MissionPhase.Extract) return;
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.dataJingle, 0.9f);
+            if (player != null) VarcoSound.PlayAt("vault_door", player.transform.position + player.transform.forward * 1.2f, 0.9f, 2f, 18f, 0f);
             if (requireExtraction)
             {
                 Phase = MissionPhase.Extract;
-                ShowBanner("레시피 회수!  곧 수색조가 홀을 뒤진다 — 야드 남서쪽 시작 지점(녹색 표시)으로 탈출하라", 5f);
-                Debug.Log($"[ShadowProtocol] 레시피 회수 → 탈출 단계 ({Elapsed:0.0}s)");
+                ShowBanner("기록 회수!  곧 수색조가 홀을 뒤진다 — 서쪽 부두의 오토바이(녹색 표시)로 탈출하라", 5f);
+                Debug.Log($"[ShadowProtocol] 기록 회수 → 탈출 단계 ({Elapsed:0.0}s)");
                 return;
             }
             Win();
         }
 
-        // 결말 선택(2026-12-11, STORY.md 3판): 탈출 지점에서 레시피를 마더에게 돌려줄지(1) 온 세상에 공개할지(2) 고른다
-        /// <summary>0 = 아직 없음, 1 = 원조의 귀환(마더에게 돌려준다), 2 = 모두의 떡볶이(온 세상에 공개한다)</summary>
+        // 결말 선택(2026-12-11, STORY.md 5판): 탈출 지점에서 기록을 마더에게 맡길지(1) 모두에게 공개할지(2) 고른다
+        /// <summary>0 = 아직 없음, 1 = 돌려줄 곳으로(마더에게 맡긴다), 2 = 모두가 보는 곳으로(모두에게 공개한다)</summary>
         public int Ending { get; private set; }
         public bool ChoiceOpen { get; private set; }
 
@@ -294,6 +295,8 @@ namespace ShadowProtocol
             ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitles[Ending] : "임무 성공", resultDelay);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.winSting, 0.9f);
+            if (Ending > 0) VarcoSound.PlayUI("bike_leave", 0.8f);
+            if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
             Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 기절 {Knockouts}, 전투 {CombatKnockouts})");
         }
 

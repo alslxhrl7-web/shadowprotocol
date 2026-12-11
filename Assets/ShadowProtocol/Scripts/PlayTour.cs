@@ -36,7 +36,8 @@ namespace ShadowProtocol
             return new List<WP>
             {
                 // 야드 → 정면 하역문(달리기)
-                W(-37.8f, -6f, "야드 서쪽", run: true), W(-31f, -0.4f, run: true), W(-24f, -0.8f), W(-17.5f, -1f, "하역문 앞"),
+                W(-56.5f, -13f, "부두 시작", look: 0f, hold: 2.5f), W(-52f, -10.5f, "부두(화물선 쪽)", look: -70f, hold: 2f), W(-46.6f, -11.4f, run: true), W(-46.2f, -4.4f),
+                W(-41.6f, -4.4f, "서쪽 출입문", look: 90f, hold: 1.5f), W(-38.6f, -4.4f, "야드 서쪽", run: true), W(-31f, -0.4f, run: true), W(-24f, -0.8f), W(-17.5f, -1f, "하역문 앞"),
                 W(-13.6f, -0.6f, "홀 입구", look: 90f, hold: 2f),
                 // 홀 서쪽 경사로 → 캣워크
                 W(-13f, -2.5f, "경사로 아래"), W(-13f, -9.2f, "경사로 위", y: 3.2f), W(-5f, -10.1f, "캣워크", y: 3.2f, look: 10f, hold: 2f),
@@ -56,7 +57,8 @@ namespace ShadowProtocol
                 W(6.9f, 12.9f, "서버실 나옴"), W(4.2f, 12.9f),
                 // 복도 서쪽 문 → 야드 → 시작 지점
                 W(-14.4f, 12.9f, "복도 서쪽 끝", look: -90f, hold: 1f), W(-17.5f, 12.9f, "야드 북쪽"), W(-22.6f, 8.3f), W(-26.8f, 11f), W(-30.5f, 10.2f, run: true),
-                W(-38.2f, 8f, run: true), W(-37.8f, -6f, run: true), W(-35.5f, -15f, "시작 지점", look: 30f, hold: 1.5f),
+                W(-38.2f, 8f, run: true), W(-38.6f, -4.4f, run: true), W(-41.6f, -4.4f, "서쪽 출입문"), W(-46.2f, -4.4f), W(-46.6f, -11.4f, run: true),
+                W(-56.5f, -13f, "시작 지점(부두)", look: -20f, hold: 2f),
             };
         }
 
@@ -103,6 +105,7 @@ namespace ShadowProtocol
                     if (d.magnitude < reach) { ci++; continue; }
                     // 마우스처럼: 가야 할 방향으로 카메라를 돌린다(멀리 꺾이면 걸음을 줄인다)
                     float want = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+                    if (tpc != null) camYaw = tpc.Yaw; // 마우스처럼 지금 시점에 더한다(카메라 자동 보정이 반영되게)
                     camYaw = Mathf.MoveTowardsAngle(camYaw, want, 200f * dt);
                     if (tpc != null) tpc.SetAngles(camYaw, pitch);
                     float camY = Camera.main != null ? Camera.main.transform.eulerAngles.y : camYaw;
@@ -225,6 +228,7 @@ namespace ShadowProtocol
                 if (speed > 0.4f)
                 {
                     float heading = Mathf.Atan2(mv.x, mv.z) * Mathf.Rad2Deg;
+                    if (tpc != null) camYaw = tpc.Yaw; // 마우스처럼 지금 시점에 더한다(카메라 자동 보정이 반영되게)
                     camYaw = Mathf.MoveTowardsAngle(camYaw, heading, 120f * dt);
                 }
                 if (tpc != null && gm != null && GameManager.GameplayActive) tpc.SetAngles(camYaw, 14f);
@@ -359,8 +363,98 @@ namespace ShadowProtocol
             yield return new WaitForSeconds(1.6f);
             Shot("skills", "혼자일때_서서걷기"); yield return new WaitForSeconds(0.6f);
             player.VirtualMove = Vector2.zero; player.UseVirtualInput = false;
+
             GuardAI.IgnorePlayer = false;
             Finish(sb);
+        }
+
+        /// <summary>
+        /// 전투 시험(2026-12-11, 해부학 지킴이 실전 확인 — Fable 5.2 검증이 "전투 동작이 시험에서 한 번도 재생되지 않았다"고 짚음):
+        /// 홀 경비 앞에 서서 전투에 들어가 가상 입력으로 공격 연타·구르기를 섞어 30초 싸운다. 재생된 동작 이름과
+        /// 지킴이가 잡은 항목을 combat_report.txt에 남긴다. 주인공 체력이 떨어지면 끝낸다.
+        /// </summary>
+        public static IEnumerator Combat(PlayerController player, string captureDir)
+        {
+            dir = captureDir;
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var sb = new StringBuilder();
+            var cc = player.GetComponent<CharacterController>();
+            var tpc = Object.FindAnyObjectByType<ThirdPersonCamera>();
+            var pcb = player.GetComponent<PlayerCombat>();
+            var pan = player.GetComponentInChildren<Animator>();
+            yield return new WaitForSeconds(2.5f);
+            GuardAI target = null; float best = 1e9f;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut || g.stationary) continue;
+                Vector3 gp = g.transform.position;
+                if (Mathf.Abs(gp.x) > 15f || Mathf.Abs(gp.z) > 11f || gp.y > 1f) continue;
+                float d = gp.sqrMagnitude;
+                if (d < best) { best = d; target = g; }
+            }
+            if (target == null || pcb == null) { sb.AppendLine("  홀 경비 또는 전투 컴포넌트 없음"); goto done; }
+            {
+                Vector3 front = target.transform.position + target.transform.forward * 2.2f;
+                if (NavMesh.SamplePosition(front, out var hit, 2f, NavMesh.AllAreas)) front = hit.position;
+                Warp(player, cc, front);
+                where = "전투";
+                target.JoinCombat(player.transform.position);
+                var played = new Dictionary<string, int>();
+                float t0 = Time.time, nextAtk = 0f, nextDodge = 4f, nextShot = 1f, sample = 0f;
+                int shots = 0, blockSamples = 0;
+                float lastHp = pcb.Health;
+                var hitTimes = new List<string>();
+                player.UseVirtualInput = true; player.VirtualMoveIsWorld = true; player.VirtualMove = Vector2.zero;
+                while (Time.time - t0 < 30f && pcb.Health > 0f)
+                {
+                    float t = Time.time - t0;
+                    Vector3 to = target.transform.position - player.transform.position; to.y = 0f;
+                    if (tpc != null && to.sqrMagnitude > 0.01f) tpc.SetAngles(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg + 35f, 10f);
+                    // 너무 멀어지면 다가간다
+                    player.VirtualMove = to.magnitude > 2.4f ? new Vector2(to.normalized.x, to.normalized.z) : Vector2.zero;
+                    // 2026-12-11 Fable 2차: 공격만 연타하면 7초 만에 쓰러져 막기·받아치기가 한 번도 재생되지 않았다
+                    // → 3m 안 경비가 내려치려고 준비(WindingUp)하면 막는다(사람 플레이처럼). 막는 동안은 공격하지 않는다.
+                    bool threat = false;
+                    foreach (var gc in GuardCombat.All)
+                        if (gc != null && gc.WindingUp && (gc.transform.position - player.transform.position).sqrMagnitude < 9f) { threat = true; break; }
+                    pcb.VirtualBlock = threat;
+                    if (threat) blockSamples++;
+                    if (pcb.Health < lastHp - 0.01f) { hitTimes.Add($"{t:0.0}s(-{lastHp - pcb.Health:0})"); }
+                    lastHp = pcb.Health;
+                    if (t >= nextDodge) { pcb.VirtualDodge = true; nextDodge = t + 4f; player.VirtualMove = new Vector2(-to.normalized.z, to.normalized.x); }
+                    else if (!threat && t >= nextAtk) { pcb.VirtualAttack = true; nextAtk = t + 0.25f; }
+                    if (t >= sample && pan != null)
+                    {
+                        sample = t + 0.1f;
+                        foreach (var ci in pan.GetCurrentAnimatorClipInfo(0))
+                            if (ci.clip != null && ci.weight > 0.5f) played[ci.clip.name] = played.TryGetValue(ci.clip.name, out var c) ? c + 1 : 1;
+                    }
+                    if (t >= nextShot && shots < 8) { nextShot = t + 3.5f; shots++; Shot("combat", $"전투_{shots:00}"); }
+                    // 경비가 기절·이탈했으면 다시 붙인다
+                    if (target.IsKnockedOut)
+                    {
+                        GuardAI next = null; float nb = 1e9f;
+                        foreach (var g in GuardAI.All)
+                            if (g != null && !g.IsKnockedOut && !g.stationary) { float d = (g.transform.position - player.transform.position).sqrMagnitude; if (d < nb) { nb = d; next = g; } }
+                        if (next == null) break;
+                        target = next;
+                        Vector3 f2 = target.transform.position + target.transform.forward * 2.2f;
+                        if (NavMesh.SamplePosition(f2, out var h2, 2f, NavMesh.AllAreas)) f2 = h2.position;
+                        Warp(player, cc, f2);
+                        target.JoinCombat(player.transform.position);
+                    }
+                    yield return null;
+                }
+                player.VirtualMove = Vector2.zero; player.UseVirtualInput = false; pcb.VirtualBlock = false;
+                sb.AppendLine($"  싸운 시간 {Time.time - t0:0.0}초, 주인공 체력 {pcb.Health:0}, 막은 프레임 {blockSamples}");
+                sb.AppendLine("  맞은 시각: " + (hitTimes.Count > 0 ? string.Join(", ", hitTimes) : "없음"));
+                sb.AppendLine("  재생된 주인공 동작(0.1초 표본 수): " + string.Join(", ", System.Linq.Enumerable.Select(System.Linq.Enumerable.OrderByDescending(played, x => x.Value), x => $"{x.Key} {x.Value}")));
+            }
+            done:
+            sb.AppendLine("  " + AnatomyLimiter.Report().Replace("\n", "\n  "));
+            sb.Insert(0, "[PlayTour] 전투 시험 끝\n");
+            Debug.Log(sb.ToString());
+            if (!string.IsNullOrEmpty(dir)) File.WriteAllText(Path.Combine(dir, "combat_report.txt"), sb.ToString());
         }
 
         static void Finish(StringBuilder sb)

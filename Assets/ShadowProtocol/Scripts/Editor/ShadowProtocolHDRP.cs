@@ -47,6 +47,9 @@ namespace ShadowProtocol.EditorTools
             s.supportVolumetrics = true;
             s.supportMotionVectors = true;
             s.supportDecals = true;
+            s.supportWater = true; // 2026-12-11: 부두의 바다(ShadowProtocolScenePier)
+            s.waterSimulationResolution = WaterSimulationResolution.Low64; // 잔물결만 쓰므로 가장 낮은 해상도로 충분
+            s.supportWaterDecals = false;
             s.supportShadowMask = false;
             s.supportLightLayers = true; // 인물 전용 보조광(CharacterLayer)
             s.supportedLitShaderMode = RenderPipelineSettings.SupportedLitShaderMode.DeferredOnly; // 조명이 많은 실내·야외 → 디퍼드
@@ -625,6 +628,9 @@ namespace ShadowProtocol.EditorTools
 
             var ssr = Comp<ScreenSpaceReflection>(profile);
             ssr.enabled.Override(true);
+
+            var water = Comp<WaterRendering>(profile); // 부두의 바다
+            water.enable.Override(true);
 
             var gi = Comp<GlobalIllumination>(profile);
             gi.enable.Override(true); // 화면 공간 GI: 투광등 빛이 바닥·벽에서 튀어 그늘을 채움

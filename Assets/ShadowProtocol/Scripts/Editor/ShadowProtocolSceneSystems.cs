@@ -135,28 +135,7 @@ namespace ShadowProtocol.EditorTools
             tpc.tools = tools;
             gm.tools = tools;
 
-            // 바닥의 병/캔
-            var pickups = new GameObject("Throwables").transform;
-            var pickupDefs = new (Vector3 p, ThrowKind k)[]
-            {
-                (new Vector3(-33.6f, 0f, -12.6f), ThrowKind.Can), (new Vector3(-22.4f, 0f, -2.2f), ThrowKind.Bottle),
-                (new Vector3(-13.2f, 0f, 6.6f), ThrowKind.Bottle), (new Vector3(-9f, 0f, 13.2f), ThrowKind.Can),
-                (new Vector3(2.6f, 0f, 16.6f), ThrowKind.Bottle), (new Vector3(-29f, 0f, 14.6f), ThrowKind.Can)
-            };
-            foreach (var d in pickupDefs)
-            {
-                var go = new GameObject("Pickup_" + d.k);
-                go.transform.SetParent(pickups, false);
-                go.transform.position = d.p;
-                var vis = Primitive(PrimitiveType.Cylinder, go.transform, "Visual", new Vector3(0f, 0.1f, 0f),
-                    d.k == ThrowKind.Bottle ? new Vector3(0.09f, 0.13f, 0.09f) : new Vector3(0.08f, 0.06f, 0.08f), d.k == ThrowKind.Bottle ? tools.bottleMat : tools.canMat);
-                vis.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-                var glow = Primitive(PrimitiveType.Cylinder, go.transform, "Glint", new Vector3(0f, 0.005f, 0f), new Vector3(0.4f, 0.003f, 0.4f), Mat("PickupGlint", new Color(0.8f, 0.65f, 0.3f), 0.45f));
-                glow.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-                var pk = go.AddComponent<ThrowablePickup>();
-                pk.kind = d.k;
-                pk.visual = vis.transform;
-            }
+            // 바닥의 병/캔: 2026-12-11 사용자 지시로 던지기 기능을 뺐다(유인은 휘파람만) — 줍는 물건을 만들지 않는다
 
             // ---------- 적응형 지휘 ----------
             var dirGO = new GameObject("GuardDirector");

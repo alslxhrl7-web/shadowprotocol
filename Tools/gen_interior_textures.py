@@ -2,8 +2,9 @@
 # 사용: python Tools/gen_interior_textures.py
 # 출력: Assets/ShadowProtocol/Textures/Interior/*.png
 # 글꼴: Noto Sans KR (SIL Open Font License) — C:/Windows/Fonts/NotoSansKR-VF.ttf
-# 이야기(STORY.md 3판 「한밤의 레시피」)와 이어지는 소품 글: 게시판의 「벨로스 황금소스 원조 논란」 기사,
-# 화이트보드의 「#0417 레시피 원본」 메모, 아르고스 화면의 엉뚱한 분류(고양이 → 너구리 → 택배 상자 → GHOST-7), 금고의 레시피 카드.
+# 이야기(STORY.md 5판 「7번 창고」, 2026-12-11)와 이어지는 소품 글: 게시판의 7번 야드 사고 기사·근무 수칙,
+# 화이트보드의 「#0417 사고 원본 기록 → 09:00 폐기」, 아르고스 화면의 분류(미확인 → 내부 구조를 아는 자 → 전문 침입자 → GHOST-7)와
+# 사고 당일 로그, 금고의 기록 카드(아르고스 원본 로그 출력지)·봉인 보관함 라벨.
 import os, math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -134,42 +135,44 @@ for r_, row in enumerate(names):
 d.text((24, 352), "※ 서버실은 아르고스 단독 감시. 출입 금지.", font=font(17, 600), fill=(170, 30, 30))
 place(board, p, 60, 70, 1.5); pin(board, 320, 84, (200, 40, 40))
 
-# (2) 신문 조각 — 벨로스 황금소스 원조 논란
+# (2) 신문 조각 — 7번 야드 사고(3주 전)
 p = paper(430, 520, (226, 220, 204))
 d = ImageDraw.Draw(p)
-d.text((20, 14), "해령일보 · 생활", font=font(22, 800), fill=(40, 40, 40))
+d.text((20, 14), "해령일보 · 사회", font=font(22, 800), fill=(40, 40, 40))
 d.line([(18, 48), (412, 48)], fill=(60, 60, 60), width=2)
-d.text((20, 60), "'황금소스' 출시 임박", font=font(38, 800), fill=(15, 15, 15))
-d.text((20, 112), "동네 분식집 맛 그대로?", font=font(28, 700), fill=(30, 30, 30))
+d.text((20, 60), "해령항 야간 하역 사고", font=font(36, 800), fill=(15, 15, 15))
+d.text((20, 112), "벨로스 \"작업자 부주의\"", font=font(28, 700), fill=(30, 30, 30))
 ph = Image.new("RGBA", (180, 130), (120, 125, 128, 255))
 pd = ImageDraw.Draw(ph)
-pd.rectangle((0, 0, 180, 130), fill=(92, 96, 100, 255))
-pd.ellipse((22, 58, 158, 118), fill=(60, 62, 66, 255))          # 떡볶이 접시
-pd.ellipse((34, 56, 146, 100), fill=(150, 58, 42, 255))         # 빨간 소스
-for k in range(7):
-    x_ = 46 + k * 13
-    pd.rounded_rectangle((x_, 66 + (k % 2) * 8, x_ + 26, 74 + (k % 2) * 8), radius=4, fill=(235, 205, 170, 255))  # 떡
+pd.rectangle((0, 0, 180, 130), fill=(70, 74, 80, 255))           # 밤 야드 사진
+pd.rectangle((0, 96, 180, 130), fill=(48, 50, 54, 255))
+pd.line([(40, 96), (40, 14), (150, 14)], fill=(150, 120, 60, 255), width=6)   # 크레인
+pd.line([(150, 14), (150, 52)], fill=(120, 120, 120, 255), width=2)
+pd.rectangle((128, 52, 172, 80), fill=(140, 52, 40, 255))        # 매달린 컨테이너
+pd.ellipse((36, 8, 46, 18), fill=(230, 60, 50, 255))             # 경고등
+for k in range(5):
+    pd.line([(6 + k * 36, 106), (24 + k * 36, 106)], fill=(200, 180, 60, 255), width=3)  # 통제선
 p.alpha_composite(ph, (20, 160))
 for i in range(11):
     yy = 160 + i * 26
     x0 = 214 if yy < 300 else 20
     w_ = 200 if yy < 300 else 390
     d.line([(x0, yy + 10), (x0 + w_ * rng.uniform(0.7, 1.0), yy + 10)], fill=(110, 110, 110), width=7)
-d.text((20, 470), "…원조 사장 \"40년 레시피 도둑맞았다\"", font=font(18, 500), fill=(50, 50, 50))
+d.text((20, 470), "…동료들 \"그날 크레인 안전장치가…\"", font=font(18, 500), fill=(50, 50, 50))
 p = p.filter(ImageFilter.GaussianBlur(0.4))
 place(board, p, 640, 60, -2.5); pin(board, 850, 74, (40, 90, 190))
 
 # (3) 보안 수칙
 p = paper(380, 420, (250, 246, 210))
 d = ImageDraw.Draw(p)
-d.text((20, 16), "보안 수칙", font=font(36, 800), fill=(150, 20, 20))
-rules = ["1. 순찰 경로는 아르고스가 정한다", "2. 이상 징후는 즉시 무전", "3. 금고 구역 단독 진입 금지", "4. 소문을 퍼뜨리지 말 것", "5. 반입 목록은 외부 반출 금지"]
+d.text((20, 16), "보안 수칙 (개정)", font=font(36, 800), fill=(150, 20, 20))
+rules = ["1. 순찰 경로는 아르고스가 정한다", "2. 이상 징후는 즉시 무전", "3. 금고 구역 단독 진입 금지", "4. 7번 야드 사고 언급 금지", "5. 외부 문의는 홍보팀으로"]
 for i, t in enumerate(rules):
     d.text((20, 84 + i * 62), t, font=font(21, 500), fill=(30, 30, 30))
 place(board, p, 1130, 90, 2); pin(board, 1320, 104, (230, 190, 30))
 
 # (4) 포스트잇 몇 장
-for (x_, y_, a_, col, txt) in [(120, 520, -4, (250, 230, 90), "열쇠 반납!"), (330, 560, 3, (140, 220, 160), "목 야간\n교대 늦음"), (1150, 600, -6, (250, 160, 170), "커피 X")]:
+for (x_, y_, a_, col, txt) in [(120, 520, -4, (250, 230, 90), "열쇠 반납!"), (330, 560, 3, (140, 220, 160), "도윤 형\n쾌유 기원"), (1150, 600, -6, (250, 160, 170), "커피 X")]:
     p = paper(170, 160, col)
     d = ImageDraw.Draw(p)
     d.multiline_text((14, 22), txt, font=font(26, 600), fill=(40, 40, 60), spacing=8)
@@ -267,9 +270,9 @@ arr = arr * (1 - 0.025 * np.clip(ghost, 0, 3)[..., None])  # 지운 마커 자�
 wb = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8))
 d = ImageDraw.Draw(wb)
 blue, red, black = (30, 60, 160), (190, 30, 30), (30, 30, 35)
-d.text((60, 40), "12월 반입 일정", font=font(64, 800), fill=black)
+d.text((60, 40), "12월 처리 일정", font=font(64, 800), fill=black)
 d.line([(60, 128), (560, 128)], fill=black, width=4)
-items = [("#0409", "고추장 원료", "홀 B-2"), ("#0412", "냉장 떡", "홀 C-1"), ("#0417", "레시피 원본", "서버실 금고 ★")]
+items = [("#0409", "하역 일지 보관", "사무동"), ("#0412", "CCTV 백업", "덮어쓰기"), ("#0417", "사고 원본 기록", "금고 → 폐기 ★")]
 for i, (a_, b_, c_) in enumerate(items):
     yy = 170 + i * 90
     col = red if a_ == "#0417" else blue
@@ -277,8 +280,8 @@ for i, (a_, b_, c_) in enumerate(items):
     d.text((260, yy), b_, font=font(46, 600), fill=col)
     d.text((640, yy), "→ " + c_, font=font(46, 600), fill=col)
 d.ellipse((50, 330, 1080, 420), outline=red, width=5)
-d.text((80, 470), "* #0417 맛보기 금지 — 연구팀장 지시", font=font(40, 700), fill=red)
-d.text((80, 545), "* 특허 출원 내일 09:00 — 지각 금지!", font=font(40, 600), fill=blue)
+d.text((80, 470), "* #0417 열람 금지 — 본사 법무팀 지시", font=font(40, 700), fill=red)
+d.text((80, 545), "* 감사 보존 종료 내일 09:00 → 물리 폐기", font=font(40, 600), fill=blue)
 # 오른쪽: 순찰 도식
 d.rectangle((1110, 80, 1380, 400), outline=black, width=4)
 d.line([(1150, 360), (1150, 130), (1340, 130), (1340, 300)], fill=blue, width=5)
@@ -373,7 +376,7 @@ for i in range(11):
     x = 74 + i * 100.2
     d.line([(x, 742), (x, 758)], fill=(70, 140, 190), width=2)
 d.text((70, 770), "분류", font=font(40, 600), fill=(120, 150, 175))
-log = ["02:31 침입 감지 · 야드 동쪽", "02:33 고양이 가설 채택", "02:38 고양이: 문을 못 엶?", "02:41 너구리 가설 검토", "02:44 냄새 분석: 떡볶이?", "02:46 비교군: 동물 312종"]
+log = ["11-20 02:14 안전 정지 해제", "11-20 02:31 크레인 7 충돌", "11-20 02:32 작업자 부상", "11-21 삭제 요청 — 거부", "11-27 삭제 요청 — 거부", "12-04 삭제 요청 — 거부"]
 for i, t in enumerate(log):
     d.text((1180, 400 + i * 62), t, font=font(28, 500), fill=(90, 130, 160))
 d.rectangle((1150, 380, 1560, 790), outline=(30, 70, 100), width=2)
@@ -388,7 +391,7 @@ for i, ch in enumerate("0123456789%"):
 save_img("argos_digits.png", dg)
 
 # ---- 상태 문구 4줄(각 900 x 90)
-lines = ["분류: 길고양이", "분류: 대형 너구리", "분류: 움직이는 택배 상자", "분류: 전설의 도둑 GHOST-7"]
+lines = ["분류: 미확인 침입체", "분류: 내부 구조를 아는 자", "분류: 전문 침입자", "분류: GHOST-7"]
 st = Image.new("RGB", (900, 90 * 4), (0, 0, 0))
 d = ImageDraw.Draw(st)
 for i, t in enumerate(lines):
@@ -434,55 +437,56 @@ im = Image.fromarray((np.clip(tile_, 0, 1) * 255).astype(np.uint8)).convert("RGB
 save_img("vent_tile.png", im)
 
 
-# ================================================================ 이야기 3판(2026-12-11): 금고의 원본 레시피 카드(손글씨 = 궁서체)
-GUNG = "C:/Windows/Fonts/batang.ttc"
+# ================================================================ 이야기 5판(2026-12-11): 금고의 기록 카드 = 아르고스 원본 로그 출력지
+MONO = "C:/Windows/Fonts/consola.ttf"
 
 
-def gung(size):
-    for idx in (2, 0):  # batang.ttc: 0 바탕, 1 바탕체, 2 궁서, 3 궁서체
-        try:
-            f = ImageFont.truetype(GUNG, size, index=idx)
-            if "Gung" in " ".join(f.getname()) or idx == 0:
-                return f
-        except OSError:
-            pass
-    return font(size, 500)
+def mono(size):
+    try:
+        return ImageFont.truetype(MONO, size)
+    except OSError:
+        return font(size, 500)
 
 
 CW, CH = 768, 512
-card = Image.new("RGB", (CW, CH), (236, 222, 186))
+card = Image.new("RGB", (CW, CH), (226, 224, 214))
 arr = np.asarray(card, np.float32) / 255
 stain = tile_noise(1024, 6, 41)[:CH, :CW]
-arr = arr * (1 - 0.06 * np.clip(stain, 0, 2)[..., None])                  # 오래된 종이 얼룩
+arr = arr * (1 - 0.04 * np.clip(stain, 0, 2)[..., None])                  # 손때
 yy, xx = np.mgrid[0:CH, 0:CW]
 edge = np.minimum(np.minimum(xx, CW - 1 - xx), np.minimum(yy, CH - 1 - yy)) / 40.0
-arr = arr * (0.82 + 0.18 * np.clip(edge, 0, 1))[..., None]                 # 가장자리 누렇게
+arr = arr * (0.88 + 0.12 * np.clip(edge, 0, 1))[..., None]
 card = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8))
 d = ImageDraw.Draw(card)
-for k in range(9):
-    d.line([(40, 128 + k * 40), (CW - 40, 128 + k * 40)], fill=(190, 160, 150), width=2)   # 괘선
-ink = (60, 34, 22)
-d.text((48, 34), "마더 떡볶이 소스", font=gung(64), fill=ink)
-d.text((560, 54), "1986. 3.", font=gung(34), fill=(110, 70, 50))
-rec = ["고추장 3 · 고춧가루 2 · 간장 1", "설탕 1½ · 물엿 1 · 다진 마늘 듬뿍", "멸치 다시마 육수 — 꼭 우려서!", "어묵은 마지막에, 떡은 말랑하게"]
-for k, t in enumerate(rec):
-    d.text((60, 136 + k * 40), t, font=gung(34), fill=ink)
-d.text((60, 136 + 4 * 40 + 6), "손님 얼굴 보고, 고춧가루 한 숟갈 더.", font=gung(40), fill=(150, 30, 20))
-d.line([(60, 136 + 5 * 40 + 10), (700, 136 + 5 * 40 + 6)], fill=(150, 30, 20), width=3)   # 밑줄
-st_ = Image.new("RGBA", (150, 150), (0, 0, 0, 0))
+ink = (28, 30, 34)
+d.rectangle((0, 0, CW, 70), fill=(36, 52, 70))
+d.text((30, 35), "ARGOS · 원본 로그", font=font(36, 800), fill=(200, 225, 245), anchor="lm")
+d.text((CW - 30, 35), "#0417", font=mono(34), fill=(200, 225, 245), anchor="rm")
+rows = [("02:14", "크레인7 안전 정지 해제 · 사유: 하역 마감"), ("02:29", "야드 2구역 작업자 1명 진입"), ("02:31", "크레인7 하역 중 충돌"), ("02:32", "작업자 1명 부상 — 119 호출")]
+for k, (tm, tx) in enumerate(rows):
+    y_ = 104 + k * 52
+    d.text((40, y_), tm, font=mono(32), fill=(150, 30, 20) if tm == "02:14" else ink)
+    d.text((150, y_ - 2), tx, font=font(28, 600), fill=ink)
+d.line([(40, 316), (CW - 40, 316)], fill=(140, 140, 140), width=2)
+d.text((40, 334), "보고서 기재: 작업자 부주의", font=font(28, 500), fill=(90, 90, 90))
+d.line([(40, 352), (390, 352)], fill=(150, 30, 20), width=3)                       # 줄 그음
+d.text((40, 392), "삭제 요청 3회 — 거부", font=font(32, 800), fill=(150, 30, 20))
+d.text((40, 440), "사실 기록은 삭제하지 않는다.", font=font(28, 600), fill=ink)
+st_ = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
 sd = ImageDraw.Draw(st_)
-sd.ellipse((6, 6, 144, 144), outline=(190, 35, 25, 230), width=9)
-sd.text((75, 75), "마더", font=font(46, 900), fill=(190, 35, 25, 230), anchor="mm")
-st_ = st_.rotate(-12, resample=Image.BICUBIC)
+sd.ellipse((6, 6, 164, 164), outline=(190, 35, 25, 220), width=8)
+sd.text((85, 70), "폐기", font=font(46, 900), fill=(190, 35, 25, 220), anchor="mm")
+sd.text((85, 118), "09:00", font=mono(30), fill=(190, 35, 25, 220), anchor="mm")
+st_ = st_.rotate(-14, resample=Image.BICUBIC)
 card = card.convert("RGBA")
-card.alpha_composite(st_, (CW - 178, CH - 156))
-card = card.filter(ImageFilter.GaussianBlur(0.5))
-save_img("recipe_card.png", card)
+card.alpha_composite(st_, (CW - 200, CH - 196))
+card = card.filter(ImageFilter.GaussianBlur(0.45))
+save_img("recipe_card.png", card)   # 파일 이름은 씬 재질이 참조하므로 그대로 둔다
 
-# ---- 양철 소스통 이름표(512 x 192): 빨간 바탕 + 흰 글씨
-tl_ = Image.new("RGB", (512, 192), (176, 28, 20))
+# ---- 봉인 보관함 라벨(512 x 192): 빨간 바탕 + 흰 글씨
+tl_ = Image.new("RGB", (512, 192), (150, 24, 18))
 d = ImageDraw.Draw(tl_)
-d.rectangle((8, 8, 503, 183), outline=(240, 210, 150), width=6)
-d.text((256, 78), "마더 떡볶이", font=font(78, 900), fill=(252, 240, 220), anchor="mm")
-d.text((256, 150), "since 1986 · 비법 소스", font=font(30, 600), fill=(240, 210, 150), anchor="mm")
+d.rectangle((8, 8, 503, 183), outline=(235, 220, 200), width=6)
+d.text((256, 76), "봉인 · #0417", font=font(70, 900), fill=(252, 240, 225), anchor="mm")
+d.text((256, 148), "사고 원본 기록 · 09:00 폐기", font=font(30, 700), fill=(235, 220, 200), anchor="mm")
 save_img("recipe_tin_label.png", tl_)

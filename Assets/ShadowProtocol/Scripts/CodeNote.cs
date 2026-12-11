@@ -45,7 +45,7 @@ namespace ShadowProtocol
             string txt = $"{place}: <color=#{PuzzleState.ColorHex[color]}>{PuzzleState.Icons[color]} {PuzzleState.ColorNames[color]} = {PuzzleState.DigitOf(color)}</color>  ({PuzzleState.NotesRead.Count}/4 조각)";
             if (gm != null) gm.ShowBanner(txt, 4f);
             var am = AudioManager.Instance;
-            if (am != null && first) am.PlayUI(am.pickup, 0.6f);
+            if (first && !VarcoSound.PlayUI("paper_take", 0.7f) && am != null) am.PlayUI(am.pickup, 0.6f);
             if (first)
             {
                 if (GuardDirector.Instance != null) GuardDirector.Instance.RecordPuzzleUse(puzzleId, puzzleLabel);

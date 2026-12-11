@@ -330,7 +330,7 @@ namespace ShadowProtocol
             transform.position = new Vector3(transform.position.x, land.y, transform.position.z);
             cc.enabled = ccWas;
             NoiseSystem.Emit(transform.position, vaultNoise * (dropH > 0f ? 1.6f : 1f), gameObject);
-            if (am != null) am.PlayAt(am.canLand, transform.position, dropH > 0f ? 0.9f : 0.6f, 1f, 12f, 0.6f);
+            if (!VarcoSound.PlayAt("vault_land", transform.position, dropH > 0f ? 0.9f : 0.6f, 1f, 12f) && am != null) am.PlayAt(am.canLand, transform.position, dropH > 0f ? 0.9f : 0.6f, 1f, 12f, 0.6f);
             ActionDirector.Instance.Impact(dropH > 0f ? 0.6f : 0.3f);
             // 보정은 0으로 바로 끄지 않고 CharacterProceduralPose가 0.15초에 걸쳐 뺀다(클립→이동 동작 전환 동안 허리가 다시 접히지 않게)
             if (pose != null) { pose.vaultClipWeight = 0f; pose.vaultHasBox = false; pose.vaultDropFrom = -1f; }
@@ -355,7 +355,7 @@ namespace ShadowProtocol
             float rate = Mathf.Clamp(player.PlanarVelocity.magnitude / 5.2f, 0.85f, 1.15f);
             NoiseSystem.Emit(transform.position, slideNoise, gameObject);
             var am = AudioManager.Instance;
-            if (am != null) am.PlayAt(am.throwWhoosh, transform.position, 0.5f, 1f, 10f, 0.55f);
+            if (!VarcoSound.PlayAt("slide_concrete", transform.position, 0.7f, 1f, 10f) && am != null) am.PlayAt(am.throwWhoosh, transform.position, 0.5f, 1f, 10f, 0.55f);
             ActionDirector.Instance.Impact(0.25f);
             anim.SetFloat(HParkourSpeed, rate);
             anim.SetTrigger(HSlide);
@@ -434,7 +434,7 @@ namespace ShadowProtocol
             if (pose != null) pose.vaultWeight = 0f;
             cc.enabled = ccWas;
             NoiseSystem.Emit(transform.position, vaultNoise, gameObject); // 착지 소리
-            if (am != null) am.PlayAt(am.canLand, transform.position, 0.6f, 1f, 12f, 0.6f);
+            if (!VarcoSound.PlayAt("vault_land", transform.position, 0.6f, 1f, 12f) && am != null) am.PlayAt(am.canLand, transform.position, 0.6f, 1f, 12f, 0.6f);
             ActionDirector.Instance.Impact(0.35f);
             player.ForceCrouch = false;
             player.MotionLocked = false;
@@ -454,7 +454,7 @@ namespace ShadowProtocol
             float v0 = Mathf.Max(slideMinSpeed, player.PlanarVelocity.magnitude);
             NoiseSystem.Emit(transform.position, slideNoise, gameObject);
             var am = AudioManager.Instance;
-            if (am != null) am.PlayAt(am.throwWhoosh, transform.position, 0.5f, 1f, 10f, 0.55f);
+            if (!VarcoSound.PlayAt("slide_concrete", transform.position, 0.7f, 1f, 10f) && am != null) am.PlayAt(am.throwWhoosh, transform.position, 0.5f, 1f, 10f, 0.55f);
             ActionDirector.Instance.Impact(0.25f);
             float t = 0f, vy = -2f;
             while (t < slideTime)

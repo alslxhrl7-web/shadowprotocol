@@ -70,7 +70,8 @@ namespace ShadowProtocol
 
         float yaw, pitch = 15f, targetDist, currentDist, pivotHeight, raise, orbitAngle = 200f, backLimit = 99f, sideShift;
         // 뒤·위가 모두 막혔을 때 시험해 볼 옆 위치(피벗 기준 오른쪽 +, m)
-        static readonly float[] sideCandidates = { 1.1f, -0.6f, -1.1f };
+        // 2026-12-11: 0(문 한가운데)·±0.3 추가 — 금고 문틀을 나설 때 어깨 자리가 문설주에 막혀도 가운데로 빠질 길이 없었다
+        static readonly float[] sideCandidates = { 1.1f, 0f, 0.3f, -0.3f, -0.6f, -1.1f };
         Vector3 smoothPivot;
         Camera cam;
         readonly List<Renderer> playerRenderers = new List<Renderer>();
@@ -183,8 +184,10 @@ namespace ShadowProtocol
             if (GameManager.GameplayActive && Cursor.lockState == CursorLockMode.Locked)
             {
                 float sens = GameSettings.MouseSensitivity;
-                yaw += Input.GetAxis("Mouse X") * sens;
-                pitch -= Input.GetAxis("Mouse Y") * sens * (GameSettings.InvertY ? -1f : 1f);
+                float mx = Input.GetAxis("Mouse X"), my = Input.GetAxis("Mouse Y");
+                if (Mathf.Abs(mx) + Mathf.Abs(my) > 0.01f) lastLookInput = Time.unscaledTime;
+                yaw += mx * sens;
+                pitch -= my * sens * (GameSettings.InvertY ? -1f : 1f);
                 float wheel = Input.GetAxis("Mouse ScrollWheel");
                 if (Mathf.Abs(wheel) > 0.0001f)
                     targetDist = Mathf.Clamp(targetDist - Mathf.Sign(wheel) * zoomStep, minDistance, maxDistance);
@@ -196,6 +199,7 @@ namespace ShadowProtocol
             crouchBlend = Mathf.Lerp(crouchBlend, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-5f * dt));
             runBlend = Mathf.Lerp(runBlend, player.IsRunning ? 1f : 0f, 1f - Mathf.Exp(-3f * dt));
             UpdateFocus(udt);
+            AutoSteer(dt, aiming);
             float wantPivot = player.IsCrouching ? crouchPivotHeight : standPivotHeight;
             // 낮은 천장(환기구·덕트 1.35m): 피벗 + 충돌 구가 천장에 닿으면 SphereCast가 시작부터 겹쳐 카메라가 머리까지 당겨졌다
             // (피벗 1.10 + 반지름 0.25 = 1.35, 2026-11-30 실측 거리 0 = 1인칭). 플레이어 둘레의 천장 아래로 피벗을 내린다.
@@ -217,7 +221,7 @@ namespace ShadowProtocol
             float want = aiming ? Mathf.Min(aimDistance, targetDist) : Mathf.Max(minDistance, targetDist * stanceMul);
             float allowed = CastDistance(shoulder, back, want);
             float wantRaise = 0f, wantSide = 0f;
-            bool fallback = false;
+            bool fallback = false, sided = false;
             if (allowed < minCameraDistance && want > minCameraDistance)
             {
                 float upRoom = CastDistance(shoulder, Vector3.up, maxRaise);
@@ -250,6 +254,7 @@ namespace ShadowProtocol
                     float bestScore = (rc - smoothPivot).magnitude;
                     if (bestScore < 1.0f)
                     {
+                        float baseSide0 = Vector3.Dot(side, right);
                         foreach (float s in sideCandidates)
                         {
                             Vector3 o = ClipOffset(smoothPivot, right * s);
@@ -258,16 +263,16 @@ namespace ShadowProtocol
                             Vector3 toC = c2 - smoothPivot;
                             float sc = toC.magnitude;
                             if (sc < 0.05f || CastDistance(smoothPivot, toC / sc, sc) < sc - 0.06f) continue;
-                            // 이미 비켜 선 쪽을 조금 더 선호해 좌우로 튀지 않게
-                            if (sideShift * s > 0f) sc += 0.2f;
-                            if (sc > bestScore + 0.15f) { bestScore = sc; wantSide = s; }
+                            // 지금 서 있는 자리에 가까운 후보를 조금 더 선호해 좌우로 튀지 않게
+                            if (Mathf.Abs(baseSide0 + sideShift - s) < 0.2f) sc += 0.2f;
+                            if (sc > bestScore + 0.15f) { bestScore = sc; wantSide = s; sided = true; }
                         }
-                        if (wantSide != 0f) { wantRaise = 0f; fallback = false; backLimit = want; }
+                        if (sided) { wantRaise = 0f; fallback = false; backLimit = want; }
                     }
                 }
             }
             float baseSide = Vector3.Dot(side, right);
-            float wantShift = wantSide != 0f ? wantSide - baseSide : 0f;
+            float wantShift = sided ? wantSide - baseSide : 0f;
             sideShift = Mathf.Lerp(sideShift, wantShift, 1f - Mathf.Exp(-8f * dt));
             if (Mathf.Abs(sideShift) > 0.01f) shoulder = ClipOffset(smoothPivot, side + right * sideShift);
 
@@ -303,6 +308,53 @@ namespace ShadowProtocol
             float camToPivot = Vector3.Distance(pos, smoothPivot);
             if (playerFade != null && camToPivot < fadePlayerDistance) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
             ShowPlayer(camToPivot > hidePlayerDistance);
+        }
+
+        [Header("시점 자동 보정(2026-12-11 플레이 점검: 모퉁이·좁은 복도에서 카메라가 벽을 봄)")]
+        [Tooltip("마우스를 이 시간(초) 놓은 채 움직이면 시점이 이동 방향 뒤로 천천히 돈다")]
+        public float followDelay = 1.5f;
+        [Tooltip("이동 방향 따라가기 최대 속도(도/초)")]
+        public float followRate = 45f;
+        [Tooltip("등 뒤 공간이 좁을 때 열린 쪽으로 돌리는 최대 속도(도/초)")]
+        public float feelerRate = 110f;
+        float lastLookInput = -99f;
+
+        /// <summary>
+        /// 카메라 더듬이와 이동 방향 따라가기. 마우스를 움직이는 동안(0.35초)은 손대지 않아 플레이어와 싸우지 않는다.
+        /// ① 더듬이: 지난 프레임 뒤 허용 거리가 1.6m보다 짧으면 시점 ±40° 뒤쪽 공간을 재서 넓은 쪽으로 돌린다.
+        /// ② 따라가기: 마우스를 followDelay 넘게 놓고 걸으면 이동 방향 뒤로 돈다(카메라 쪽으로 걸어올 때는 하지 않음).
+        /// </summary>
+        void AutoSteer(float dt, bool aiming)
+        {
+            if (aiming || focusTarget != null || player == null || dt <= 0f) return;
+            if (Time.unscaledTime - lastLookInput < 0.35f) return;
+            Vector3 v = player.PlanarVelocity;
+            float spd = v.magnitude;
+            if (spd < 0.3f) return;
+            float moveYaw = Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+            float off = Mathf.DeltaAngle(yaw, moveYaw);
+
+            float tight = Mathf.InverseLerp(1.6f, 0.5f, dbgAllowed);
+            if (tight > 0f)
+            {
+                float want = Mathf.Max(minDistance, targetDist);
+                float l = CastDistance(smoothPivot, Quaternion.Euler(0f, yaw - 40f, 0f) * Vector3.back, want);
+                float rr = CastDistance(smoothPivot, Quaternion.Euler(0f, yaw + 40f, 0f) * Vector3.back, want);
+                float diff = rr - l;
+                if (Mathf.Abs(diff) > 0.3f)
+                {
+                    float dir = Mathf.Sign(diff);
+                    // 이동 방향과 반대로 돌리면 앞이 안 보이므로, 이동 방향 쪽이거나 어긋남이 작을 때만
+                    if (dir * off >= 0f || Mathf.Abs(off) < 50f)
+                        yaw += dir * feelerRate * tight * Mathf.Clamp01(Mathf.Abs(diff) / 1.5f) * dt;
+                }
+            }
+
+            if (Time.unscaledTime - lastLookInput > followDelay && Mathf.Abs(off) > 12f && Mathf.Abs(off) < 135f)
+            {
+                float k = followRate * Mathf.Clamp01(spd / Mathf.Max(0.1f, player.walkSpeed)) * dt;
+                yaw = Mathf.MoveTowardsAngle(yaw, moveYaw, k);
+            }
         }
 
         [Header("자세별 구도(어쌔신 크리드식)")]
@@ -418,6 +470,9 @@ namespace ShadowProtocol
             ShowPlayer(true);
         }
 
+        [Tooltip("카메라를 가리는 소품의 알파. 0.28이면 소품이 또렷한 유령처럼 남아(2026-12-11 점검) 더 낮춤")]
+        public float occluderAlpha = 0.1f;
+
         /// <summary>카메라와 피벗 사이를 가리는 큰 소품을 반투명하게</summary>
         void UpdateFades(Vector3 pivot, Vector3 camPos)
         {
@@ -431,7 +486,7 @@ namespace ShadowProtocol
                 var b = f.WorldBounds;
                 b.Expand(0.3f);
                 if (b.Contains(camPos) || (b.IntersectRay(ray, out float hit) && hit < len - 0.2f))
-                    f.SetTarget(f.fadedAlpha);
+                    f.SetTarget(Mathf.Min(f.fadedAlpha, occluderAlpha));
             }
         }
 

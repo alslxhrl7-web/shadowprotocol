@@ -18,7 +18,9 @@ namespace ShadowProtocol
 
         [Header("던지기")]
         public int maxThrowables = 3;
-        public int startThrowables = 1;
+        public int startThrowables = 0;
+        /// <summary>2026-12-11 사용자 지시: 던지기 기능을 게임에서 뺐다(유인은 휘파람만). 줍기·조준·던지기 입력을 모두 쉰다.</summary>
+        public const bool ThrowingEnabled = false;
         public float maxThrowDistance = 16f;
         public float minThrowDistance = 2f;
         public float bottleNoise = 11f;
@@ -99,7 +101,7 @@ namespace ShadowProtocol
             // 전투 중: 좌·우클릭은 공격·막기(PlayerCombat), 조준·던지기·암살·끌기는 쉰다
             if (combat.InCombat) { Aiming = false; ShowArc(false); UpdatePendingThrow(); return; }
 
-            UpdatePickups();
+            if (ThrowingEnabled) UpdatePickups();
             UpdatePendingThrow();
             UpdateDrag();
             UpdateTakedownTarget();
@@ -107,10 +109,10 @@ namespace ShadowProtocol
             bool userInput = !player.UseVirtualInput;
             if (userInput)
             {
-                Aiming = Input.GetMouseButton(1) && kinds.Count > 0 && Dragging == null;
+                Aiming = ThrowingEnabled && Input.GetMouseButton(1) && kinds.Count > 0 && Dragging == null;
                 if (Aiming) ComputeAim();
                 if (Aiming && Input.GetMouseButtonDown(0) && AimValid) ThrowAt(AimPoint);
-                else if (Input.GetKeyDown(KeyCode.G) && kinds.Count > 0 && Dragging == null)
+                else if (ThrowingEnabled && Input.GetKeyDown(KeyCode.G) && kinds.Count > 0 && Dragging == null)
                 {
                     ComputeAim();
                     if (AimValid) ThrowAt(AimPoint);
@@ -419,7 +421,7 @@ namespace ShadowProtocol
                 float m = d.magnitude;
                 if (g.IsKnockedOut)
                 {
-                    if (m < 1.8f && m < bestBody) { bestBody = m; DragCandidate = g; }
+                    if (g.Settled && m < 1.8f && m < bestBody) { bestBody = m; DragCandidate = g; }
                 }
                 else if (m < best && g.CanBeTakenDownBy(player))
                 {
@@ -502,6 +504,7 @@ namespace ShadowProtocol
 
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
+            if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
             ActionDirector.Instance.Impact(1f);
 
             yield return new WaitForSeconds(0.22f);
@@ -674,6 +677,7 @@ namespace ShadowProtocol
 
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
+            if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
             ActionDirector.Instance.Impact(hop > 0f ? 1.3f : 1f);
             if (g != null)
             {

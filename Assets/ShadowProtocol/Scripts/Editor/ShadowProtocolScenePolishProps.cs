@@ -11,7 +11,7 @@ namespace ShadowProtocol.EditorTools
     /// - 달: SkyMoon 판(가산·안개 끔). 카메라 그리기 거리 100 → 340m(먼 탑이 잘려 하늘에 삼각형으로 보였다).
     /// - 바닥 데칼(HDRP Decal Projector): 기름·때·금·타이어 자국, 차선, 하역문 빗금, 홀 구역 글자, 시작 지점 「하역장 2」 표시(짙은 사각 매트 대신).
     /// - 벽: 외벽 창고 번호 「07」(데칼), 회사 간판, 비상구·서버실 표지(발광 판). 벽 면은 레이캐스트로 찾는다(레벨 치수가 바뀌어도 붙는다).
-    /// - 서버실 목표: 돌던 초록 큐브 대신 유리 진열장 속 「마더 떡볶이」 레시피 통·카드(이야기 3판). GoalZone.visual을 레시피로 바꿔 회수하면 레시피만 사라진다.
+    /// - 서버실 목표: 돌던 초록 큐브 대신 유리 진열장 속 봉인 보관함·기록 카드(이야기 5판, 3·4판은 레시피 통·카드 — 모양은 같고 텍스처만 바뀜). GoalZone.visual을 레시피로 바꿔 회수하면 레시피만 사라진다.
     /// 텍스처: Tools/gen_polish_decals.py(Noto Sans KR, OFL)가 만든 Textures/Polish/Decals/*.png.
     /// </summary>
     public static class ShadowProtocolScenePolishProps
