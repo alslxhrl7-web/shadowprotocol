@@ -36,6 +36,32 @@ namespace ShadowProtocol
         public float[] pointWaitScale;
         [Tooltip("설계 대기 배율(순찰 지점별). 적응형 지휘가 pointWaitScale을 정하기 전, 그리고 정할 때의 출발값")]
         public float[] designWaitScale;
+        [Header("출발 신호(2026-12-12: 사람이 감독관 박자를 들을 수 있게)")]
+        [Tooltip("이 순찰 지점에서 기다림을 끝내고 출발할 때 혼잣말 자막과 3D 소리를 낸다. -1이면 없음")]
+        public int departSignalPoint = -1;
+        [Tooltip("돌려 쓰는 혼잣말(가까이 있을 때만 자막)")]
+        public string[] departLines;
+        [Tooltip("VarcoSound 소리 이름(없으면 AudioManager 딸깍)")]
+        public string departSound = "gate_creak";
+        public float departHearRadius = 18f;
+        int departLineIdx;
+        /// <summary>마지막 출발 신호 시각(Time.time, 없으면 음수) — 시험 봇 기록용</summary>
+        public float LastDepartSignal { get; private set; } = -100f;
+
+        void DepartSignal()
+        {
+            LastDepartSignal = Time.time;
+            Vector3 at = transform.position + Vector3.up * 1.2f;
+            if (!VarcoSound.PlayAt(departSound, at, 0.75f, 2f, departHearRadius, 0.06f))
+            {
+                var am = AudioManager.Instance;
+                if (am != null) am.PlayAt(am.uiClick, at, 0.8f, 1.5f, departHearRadius, 0.6f);
+            }
+            string line = departLines != null && departLines.Length > 0 ? departLines[departLineIdx++ % departLines.Length] : null;
+            bool near = player != null && Vector3.Distance(player.transform.position, transform.position) <= departHearRadius;
+            if (!string.IsNullOrEmpty(line) && near) GuardDirector.Say($"<color=#9FB4C8>{(string.IsNullOrEmpty(callSign) ? name : callSign)}</color>  <i>(혼잣말)</i> {line}", 2.6f);
+            Debug.Log($"[ShadowProtocol] {name} 출발 신호: {line} (가까움 {near})");
+        }
         /// <summary>지점 i에서 기다리는 배율: 적응형 값 → 설계 값 → 1</summary>
         public float WaitScaleAt(int i)
         {
@@ -330,6 +356,7 @@ namespace ShadowProtocol
                 float scale = WaitScaleAt(patrolIndex);
                 if (waitTimer >= waitAtPoint * scale)
                 {
+                    if (patrolIndex == departSignalPoint) DepartSignal();
                     waitTimer = 0f;
                     hasLookBase = false;
                     patrolIndex = (patrolIndex + 1) % patrolPoints.Length;

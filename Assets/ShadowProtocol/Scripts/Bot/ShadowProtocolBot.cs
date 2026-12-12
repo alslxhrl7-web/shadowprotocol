@@ -196,7 +196,7 @@ namespace ShadowProtocol.EditorTools
             }
             return false;
         }
-        static float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+        internal static float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
         static bool Chance(float p) => rng.NextDouble() < p;
         static void Mistake(string what) { Mistakes++; Log.AppendLine($"    t={Now:0.0} 실수: {what}"); }
 
@@ -221,6 +221,8 @@ namespace ShadowProtocol.EditorTools
             {
                 if (c.d < 0.5f) continue;
                 var path = NavPath(p, c.p);
+                // 경비 길찾기(반지름 0.5)가 깎은 좁은 틈(사무실 문 안 구석)은 마지막 점을 실제 숨을 자리로(Move와 같은 방식)
+                if (path.Count > 0) path[path.Count - 1] = new Vector3(c.p.x, path[path.Count - 1].y, c.p.z);
                 float len = 0f; for (int i = 0; i + 1 < path.Count; i++) len += Vector3.Distance(path[i], path[i + 1]);
                 if (len > 20f) continue;
                 if (PathSafe(path, true, spd, 4f, out _)) { best = c.p; name = c.name; return true; }
@@ -285,7 +287,7 @@ namespace ShadowProtocol.EditorTools
         static float waitAccum;
         static bool safeInit;
 
-        static float Now => Time.time;
+        internal static float Now => Time.time;
 
         public static void Run(string name, List<Step> steps)
         {
@@ -616,6 +618,8 @@ namespace ShadowProtocol.EditorTools
             player.VirtualMove = d.sqrMagnitude > 0.0001f ? new Vector2(d.x, d.z).normalized * mag : Vector2.zero;
         }
 
+        internal static void HoldStill(bool crouch) => Hold(crouch);
+
         static void Hold(bool crouch)
         {
             player.VirtualMove = Vector2.zero;
@@ -722,11 +726,26 @@ namespace ShadowProtocol.EditorTools
                             rest.Add(path[i]); budget -= seg; prevPt = path[i];
                         }
                         bool nearEnd = budget > 0f;
-                        if (!PathSafe(rest, crouch, speed, nearEnd ? hold : 0f, standAfter && nearEnd, out string wr)
-                            && PathSafe(new List<Vector3> { p, p }, true, speed, 3f, out _))
+                        if (!PathSafe(rest, crouch, speed, nearEnd ? hold : 0f, standAfter && nearEnd, out string wr))
                         {
-                            Log.AppendLine($"    t={Now:0.0} 걷다 멈춤({wr}) at {p.x:0.0},{p.z:0.0}");
-                            committed = false; path = null; Hold(true); return false;
+                            // 트인 자리에 그대로 서지 않는다(감독 세션 시험 빌드 53: 사무동 복도 한가운데 웅크려 멈췄다가 4m 앞에서 들킴).
+                            // 가까운 숨을 곳 → 6초 안전한 직전 자리 → (둘 다 없으면) 지금 자리가 6초 안전할 때만 멈춤 → 아니면 그대로 간다
+                            Vector3 back = Vector3.Distance(p, lastSafe) > 0.5f ? lastSafe : prevSafe;
+                            if (FindHide(p, out Vector3 hide2, out string hn2))
+                            {
+                                Log.AppendLine($"    t={Now:0.0} 걷다 숨기({wr}) → {hn2} {hide2.x:0.0},{hide2.z:0.0}");
+                                committed = false; path = null; retreating = true; retreatTo = hide2; Drive(hide2, true, false); return false;
+                            }
+                            if (Vector3.Distance(p, back) > 0.5f && PathSafe(new List<Vector3> { p, back }, true, speed, 6f, out _))
+                            {
+                                Log.AppendLine($"    t={Now:0.0} 걷다 물러남({wr}) → {back.x:0.0},{back.z:0.0}");
+                                committed = false; path = null; retreating = true; retreatTo = back; Drive(back, true, false); return false;
+                            }
+                            if (PathSafe(new List<Vector3> { p, p }, true, speed, 6f, out _))
+                            {
+                                Log.AppendLine($"    t={Now:0.0} 걷다 멈춤({wr}) at {p.x:0.0},{p.z:0.0}");
+                                committed = false; path = null; Hold(true); return false;
+                            }
                         }
                     }
                     // 마지막 0.6m 안에서 1초 넘게 못 나아가면(책상 · 선반에 막힘) 그 자리를 도착으로 본다

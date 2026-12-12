@@ -41,6 +41,7 @@ namespace ShadowProtocol.EditorTools
             h.Add(("홀 동남 모퉁이", V(10.4f, -10.2f)));
             // 2026-12-12: 서버실 정문 경비를 제압해도 12m 안에 숨길 곳이 없어 몸을 늘 그대로 뒀다(빌드 46~50 6번)
             h.Add(("서버실 안 옆문 북쪽(복도 축에서 비켜남)", V(7.2f, 15.0f))); // 옆문과 일직선(7.1, 13.0)이면 복도 끝 감독관이 문 너머로 봤다
+            h.Add(("사무실 문 안 서쪽 구석(상자 옆)", V(-5.85f, 14.92f))); // 문틀이 감독관 시야를 끊는 자리, 가림막 Crate_OfficeCover 남쪽(LevelPatch1212.OfficeHidePos)
             h.Add(("홀 동북 모퉁이 그늘", V(14.2f, 9.0f)));
         }
 
@@ -178,6 +179,9 @@ namespace ShadowProtocol.EditorTools
             s.Add(Move(V(-11.3f, 15.6f), label: "guard room"));
             s.Add(Move(NoteStand(0), label: "red note (CCTV)", standAfter: true));
             s.Add(ReadNote(0));
+            // 사무동 복도는 감독관이 (-1, 13.1)에서 서쪽을 훑는 외길 — 감독관이 창고에 들어가 기다리기 시작한 뒤에만 나간다
+            // (감독 세션 시험 빌드 53: 홀 경로 20단계 · 암호 경로 15단계 대부분이 이 복도에서 마주침). 사람은 보고 움직이기까지 늦다
+            s.Add(SupervisorInStorage("supervisor in storage (guard room)"));
             s.Add(Move(V(-11.3f, 13.2f), label: "guard room out"));
             // 사무실(화이트보드 → 사물함)
             s.Add(Move(V(-3.3f, 13.1f)));
@@ -188,6 +192,26 @@ namespace ShadowProtocol.EditorTools
             s.Add(ReadNote(1));
             s.Add(Move(V(-3.3f, 13.1f), label: "office out"));
             // 노랑 쪽지는 2026-12-12부터 홀 서쪽 상자(YellowNoteHall)
+        }
+
+        /// <summary>사무동 감독관이 창고 지점에 도착해 기다리기 시작할 때까지(쓰러졌거나 경계 중이 아닐 때). 사람 대역은 0.3~1.2초 늦게 움직인다</summary>
+        static Step SupervisorInStorage(string label)
+        {
+            float goAt = -1f;
+            return new Step
+            {
+                name = label,
+                enter = () => goAt = -1f,
+                tick = () =>
+                {
+                    ShadowProtocolBot.HoldStill(true);
+                    var g = G("Guard_Office");
+                    bool ok = g == null || g.IsKnockedOut || (g.State == GuardState.Patrol && g.transform.position.z > 16.2f && g.WaitTimer < 3f);
+                    if (!ok) { goAt = -1f; return false; }
+                    if (goAt < 0f) goAt = ShadowProtocolBot.Now + (ShadowProtocolBot.Human ? ShadowProtocolBot.R(0.3f, 1.2f) : 0f);
+                    return ShadowProtocolBot.Now >= goAt;
+                }
+            };
         }
 
         /// <summary>홀 서쪽 상자의 노랑 쪽지(2026-12-12 레벨 손질). 사무동 문(홀 쪽) 앞 Crate_W4 뒤에서 시작 · 끝</summary>

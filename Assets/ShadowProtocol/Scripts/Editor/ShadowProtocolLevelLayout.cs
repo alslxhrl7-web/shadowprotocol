@@ -149,6 +149,7 @@ namespace ShadowProtocol.EditorTools
             Box(cover, "Crate_W2", new Vector3(-11f, 0.6f, -4.5f), new Vector3(1.5f, 1.2f, 1.5f), M.lowCrate);
             Box(cover, "Crate_W3", new Vector3(-11.5f, 0.75f, 8.5f), new Vector3(1.5f, 1.5f, 1.5f), M.crate);
             Box(cover, "Crate_W4", new Vector3(-7.6f, 0.6f, 7.6f), new Vector3(1.5f, 1.2f, 1.5f), M.lowCrate); // 2026-12-12 사무동 문 앞에서 숨어 기다릴 자리
+            Box(cover, "Crate_OfficeCover", ShadowProtocolLevelPatch1212.OfficeCoverPos, ShadowProtocolLevelPatch1212.OfficeCoverSize, M.lowCrate); // 2026-12-12 사무실 문 안 가림막(감독관 순찰점 시야 끊기)
             Box(cover, "Shelf_Start", new Vector3(-10f, 1.1f, -6.75f), new Vector3(1f, 2.2f, 4.5f), M.shelf);
             Box(cover, "Crate_E1", new Vector3(5f, 0.75f, -7f), new Vector3(1.5f, 1.5f, 1.5f), M.crate);
             Box(cover, "Crate_E2", new Vector3(5f, 0.75f, 6f), new Vector3(2f, 1.5f, 2f), M.crate);
@@ -383,7 +384,8 @@ namespace ShadowProtocol.EditorTools
 
             var office = BuildGuard(ctx, "Guard_Office", new[] { new Vector3(-1f, 0f, 13.1f), new Vector3(2.7f, 0f, 17f) }, "super");  // 복도 중앙 ↔ 창고 안(창고에서 북쪽을 볼 때 복도 동쪽이 빈다)
             office.patrolSpeed = 1.3f; office.waitAtPoint = 3f; office.viewDistance = 9f;
-            office.designWaitScale = new[] { 1f, ShadowProtocolLevelPatch1212.OfficeStorageWaitScale }; // 창고 선반을 오래 확인 — 옆문 키패드 틈(2026-12-12)
+            office.designWaitScale = new[] { 1f, ShadowProtocolLevelPatch1212.OfficeStorageWaitScale };
+            ShadowProtocolLevelPatch1212.SetupOfficeSignal(office); // 창고에서 나올 때 혼잣말 + 문 소리 // 창고 선반을 오래 확인 — 옆문 키패드 틈(2026-12-12)
         }
     }
 }
