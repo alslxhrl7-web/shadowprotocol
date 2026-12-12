@@ -39,6 +39,9 @@ namespace ShadowProtocol.EditorTools
             h.Add(("A 구역 선반 옆", V(-8.6f, -4.5f)));
             h.Add(("홀 남쪽 벽", V(-3f, -10.4f)));
             h.Add(("홀 동남 모퉁이", V(10.4f, -10.2f)));
+            // 2026-12-12: 서버실 정문 경비를 제압해도 12m 안에 숨길 곳이 없어 몸을 늘 그대로 뒀다(빌드 46~50 6번)
+            h.Add(("서버실 안 옆문 북쪽(복도 축에서 비켜남)", V(7.2f, 15.0f))); // 옆문과 일직선(7.1, 13.0)이면 복도 끝 감독관이 문 너머로 봤다
+            h.Add(("홀 동북 모퉁이 그늘", V(14.2f, 9.0f)));
         }
 
         static void AddMoves(List<Step> s, IEnumerable<Vector3> pts, bool crouch = true)
@@ -216,11 +219,11 @@ namespace ShadowProtocol.EditorTools
             s.Add(WaitUntil("supervisor inside storage", () =>
             {
                 var g = G("Guard_Office");
-                return g == null || g.IsKnockedOut || (g.State == GuardState.Patrol && g.transform.position.z > 15.3f);
+                // 창고 지점에 도착해 기다리기 시작한 뒤(걸어 들어가는 중에 나가면 남은 틈이 모자랐다, 빌드 52)
+                return g == null || g.IsKnockedOut || (g.State == GuardState.Patrol && g.transform.position.z > 16.2f && g.WaitTimer < 1.5f);
             }));
-            s.Add(Move(V(-3.3f, 13.1f), check: false, label: "office out"));
-            // 옆문 키패드(읽은 숫자로, 모르는 칸은 힌트)
-            s.Add(Move(V(4.4f, 12.75f), hold: 5f, label: "side keypad", standAfter: true));
+            // 옆문 키패드(읽은 숫자로, 모르는 칸은 힌트). 사무실에서 곧장(복도에 따로 서지 않는다)
+            s.Add(Move(V(4.4f, 12.75f), hold: 4f, label: "side keypad", standAfter: true));
             s.Add(Keypad("Keypad_Side"));
             VaultAndBack(s, V(7.2f, 13.2f), V(8.8f, 13.6f), () => { var g = G("Guard_Vault"); return g == null || g.IsKnockedOut || g.State == GuardState.Patrol; }, "east guard back on patrol");
             s.Add(Move(V(6.9f, 12.9f), crouch: true, nav: false, hold: 1.5f));

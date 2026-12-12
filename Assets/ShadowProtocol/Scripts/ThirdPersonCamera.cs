@@ -64,7 +64,7 @@ namespace ShadowProtocol
         public float CurrentDistance => currentDist;
         public float CurrentRaise => raise;
         /// <summary>진단용(PlayTour가 카메라가 붙을 때 기록): 이번 프레임 뒤 허용 거리·위 공간·대체 자세·옆 이동·피벗 둘레 겹침</summary>
-        public string DebugState => $"뒤허용 {dbgAllowed:0.00} 최종 {dbgFinal:0.00} 들기 {raise:0.00}/{dbgWantRaise:0.00} 옆 {sideShift:0.00}/{dbgWantSide:0.00} 대체 {(dbgFallback ? 1 : 0)} 피벗겹침 {PivotOverlapCount()} 막은것 {dbgBlocker} 어깨-피벗 {dbgShoulder:0.00} pitch {pitch:0}";
+        public string DebugState => $"시야막힘 {(dbgLos ? 1 : 0)} 가운데 {losCenter:0.00} 뒤허용 {dbgAllowed:0.00} 최종 {dbgFinal:0.00} 들기 {raise:0.00}/{dbgWantRaise:0.00} 옆 {sideShift:0.00}/{dbgWantSide:0.00} 대체 {(dbgFallback ? 1 : 0)} 피벗겹침 {PivotOverlapCount()} 막은것 {dbgBlocker} 어깨-피벗 {dbgShoulder:0.00} pitch {pitch:0}";
         string dbgBlocker = "-";
         readonly Collider[] overlapBuf = new Collider[16];
         int PivotOverlapCount()
@@ -140,6 +140,7 @@ namespace ShadowProtocol
             smoothPivot = Pivot();
             raise = 0f;
             sideShift = 0f;
+            losCenter = 0f;
             currentDist = targetDist;
             LateUpdate();
         }
@@ -221,6 +222,7 @@ namespace ShadowProtocol
             // 1) 피벗 → 어깨 지점(옆벽에 붙었을 때 어깨 오프셋이 벽을 뚫지 않게)
             Vector3 right = rot * Vector3.right;
             Vector3 side = rot * (aiming ? aimShoulderOffset : Vector3.Lerp(shoulderOffset, crouchShoulderOffset, crouchBlend));
+            side *= 1f - losCenter; // 피벗 → 카메라 시야가 막히면 어깨 오프셋을 줄여 가운데로(아래 4) 참고)
             Vector3 shoulder = ClipOffset(smoothPivot, side);
 
             // 2) 어깨 → 뒤쪽. 0.8m보다 가까워지면 0으로 당기는 대신 카메라를 들어 올린다.
@@ -300,6 +302,19 @@ namespace ShadowProtocol
             else currentDist = Mathf.Lerp(currentDist, finalAllowed, 1f - Mathf.Exp(-5f * dt));
 
             Vector3 pos = raisedShoulder + back * currentDist;
+            // 4) 피벗 → 카메라를 곧게 잇는 선 검사(2026-12-12 빌드 49: 피벗 → 어깨, 어깨 → 뒤 두 구간은 비어도 곧은 선이 문틀 모서리를 지나
+            //    사무실 문간에서 주인공이 벽 뒤에 가려졌다). 막히면 다음 프레임부터 어깨 오프셋을 빠르게 줄이고, 이번 프레임은 막힌 자리 앞으로 당긴다
+            {
+                Vector3 tc = pos - smoothPivot; float tl = tc.magnitude;
+                bool losBlocked = false;
+                if (tl > 0.1f)
+                {
+                    float free = CastDistance(smoothPivot, tc / tl, tl, losRadius);
+                    if (free < tl - 0.08f) { losBlocked = true; if (free > 0.3f) pos = smoothPivot + tc / tl * free; } // 피벗이 벽에 겹친 경우(0.3m 안)는 당기지 않는다(머리 속으로 들어감)
+                }
+                losCenter = Mathf.MoveTowards(losCenter, losBlocked ? 1f : 0f, dt * (losBlocked ? 6f : 1.2f));
+                dbgLos = losBlocked;
+            }
             dbgAllowed = allowed; dbgFinal = finalAllowed; dbgWantRaise = wantRaise; dbgWantSide = wantSide; dbgFallback = fallback; dbgShoulder = (shoulder - smoothPivot).magnitude;
             Quaternion finalRot = rot;
             if (raise > 0.01f)
@@ -528,9 +543,13 @@ namespace ShadowProtocol
         }
 
         Collider lastHit;
-        float CastDistance(Vector3 origin, Vector3 dir, float maxDist)
+        float losCenter;
+        bool dbgLos;
+        const float losRadius = 0.06f;
+        float CastDistance(Vector3 origin, Vector3 dir, float maxDist) => CastDistance(origin, dir, maxDist, collisionRadius);
+        float CastDistance(Vector3 origin, Vector3 dir, float maxDist, float radius)
         {
-            int n = Physics.SphereCastNonAlloc(origin, collisionRadius, dir, hits, maxDist, collisionMask, QueryTriggerInteraction.Ignore);
+            int n = Physics.SphereCastNonAlloc(origin, radius, dir, hits, maxDist, collisionMask, QueryTriggerInteraction.Ignore);
             float best = maxDist;
             lastHit = null;
             for (int i = 0; i < n; i++)

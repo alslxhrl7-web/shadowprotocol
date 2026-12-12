@@ -184,6 +184,7 @@ namespace ShadowProtocol
             var sb = new StringBuilder();
             sb.AppendLine($"[PlayTour] 끝: {total:0}초, 걸은 거리 {walked:0}m, 프레임 평균 {avg:0.0}ms(느린 5% {p95:0.0}ms), 문제 {issues.Count}건");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}회");
+            if (wallBy.Count > 0) { var wl = new List<KeyValuePair<string, int>>(wallBy); wl.Sort((x, y) => y.Value.CompareTo(x.Value)); var wsb = new StringBuilder("    가린 벽: "); for (int wi = 0; wi < Mathf.Min(6, wl.Count); wi++) wsb.Append($"{wl[wi].Key} {wl[wi].Value} "); sb.AppendLine(wsb.ToString()); }
             foreach (var s in issues) sb.AppendLine("  - " + s);
             Debug.Log(sb.ToString());
             if (!string.IsNullOrEmpty(dir)) File.WriteAllText(Path.Combine(dir, "tour_report.txt"), sb.ToString());
@@ -332,6 +333,7 @@ namespace ShadowProtocol
             sb.AppendLine($"  암호 조각: 알아낸 칸 {PuzzleState.NotesRead.Count}/4(쪽지 · 힌트 합계, 어느 쪽인지는 아래 봇 기록)");
             sb.AppendLine($"  {Time.time - t0:0}초, 프레임 평균 {avg:0.0}ms(느린 5% {p95:0.0}ms), 문제 {issues.Count}건");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}회");
+            if (wallBy.Count > 0) { var wl = new List<KeyValuePair<string, int>>(wallBy); wl.Sort((x, y) => y.Value.CompareTo(x.Value)); var wsb = new StringBuilder("    가린 벽: "); for (int wi = 0; wi < Mathf.Min(6, wl.Count); wi++) wsb.Append($"{wl[wi].Key} {wl[wi].Value} "); sb.AppendLine(wsb.ToString()); }
             foreach (var s in issues) sb.AppendLine("  - " + s);
             sb.AppendLine(ShadowProtocol.EditorTools.ShadowProtocolBot.Log.ToString());
             Debug.Log(sb.ToString());
@@ -548,6 +550,7 @@ namespace ShadowProtocol
         }
 
         static readonly Collider[] overlap = new Collider[16];
+        static readonly Dictionary<string, int> wallBy = new Dictionary<string, int>();
 
         static void CheckCamera(PlayerController player, HashSet<Collider> playerCols)
         {
@@ -568,7 +571,15 @@ namespace ShadowProtocol
             }
             if (Physics.Linecast(c, head, out var hit, ~0, QueryTriggerInteraction.Ignore) && !playerCols.Contains(hit.collider)
                 && hit.collider.GetComponentInParent<CameraFadeable>() == null)
-                Issue("벽에 주인공이 가려짐", player.transform.position, hit.collider.name);
+            {
+                // 2026-12-12: 경비 몸이 카메라와 주인공 사이를 지나가는 것은 벽 문제가 아니다(따로 센다). 벽은 물체 이름별 횟수도 남긴다
+                if (hit.collider.GetComponentInParent<GuardAI>() != null) Issue("경비가 카메라 앞을 지나감", player.transform.position, hit.collider.name);
+                else
+                {
+                    wallBy.TryGetValue(hit.collider.name, out int wc); wallBy[hit.collider.name] = wc + 1;
+                    Issue("벽에 주인공이 가려짐", player.transform.position, hit.collider.name);
+                }
+            }
         }
 
         static void Issue(string kind, Vector3 pos, string detail)

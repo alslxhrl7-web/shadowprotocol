@@ -458,7 +458,7 @@ namespace ShadowProtocol.EditorTools
             var legs = Legs(g);
             int idx = g.PatrolIndex;
             float time = 0f;
-            float waitFull(int i) => g.waitAtPoint * ((g.pointWaitScale != null && i < g.pointWaitScale.Length) ? g.pointWaitScale[i] : 1f);
+            float waitFull(int i) => g.waitAtPoint * g.WaitScaleAt(i);
             // 1) 현재 목적지까지
             var first = new List<Vector3> { pos };
             bool enRoute = agent != null && agent.hasPath && agent.remainingDistance > 0.4f;
@@ -585,7 +585,7 @@ namespace ShadowProtocol.EditorTools
                     {
                         Vector3 p = PointAt(path, Mathf.Min(tp, legT) * speed);
                         bool c = crouch && !(standAtEnd && tp > legT);
-                        if (Visible(g, gp, gf, ex, hostile, p, c)) { who = $"{g.name}@{t:0.0}s"; return false; }
+                        if (Visible(g, gp, gf, ex, hostile, p, c)) { who = $"{g.name}@{t:0.0}s 경비예측({gp.x:0.0},{gp.z:0.0} 향{Mathf.Atan2(gf.x, gf.z) * Mathf.Rad2Deg:0}° 폭{ex:0}) 나({p.x:0.0},{p.z:0.0})"; return false; }
                     }
                 }
             }
@@ -689,7 +689,7 @@ namespace ShadowProtocol.EditorTools
                                     retreatTo = hide;
                                     Log.AppendLine($"    t={Now:0.0} 숨기({w2}) → {hname} {hide.x:0.0},{hide.z:0.0}");
                                 }
-                                else if (Vector3.Distance(p, back) > 0.5f)
+                                else if (Vector3.Distance(p, back) > 0.5f && PathSafe(new List<Vector3> { back, back }, true, speed, 4f, out _)) // 물러날 자리도 위험하면 가지 않는다(빌드 51: 옆문 안 ↔ 복도 사이를 오감)
                                 {
                                     retreating = true;
                                     retreatTo = back;
@@ -707,6 +707,28 @@ namespace ShadowProtocol.EditorTools
                         }
                     }
                     if (corner >= path.Count) { Hold(crouch); prevSafe = lastSafe; lastSafe = p; return true; }
+                    // 걷는 중에도 다시 본다(2026-12-12 빌드 51: 제압을 포기한 먼 자리에서 긴 길로 출발해 9초 앞 예측이 빗나가 사무동 복도 입구에서 감독관과 마주침).
+                    // 남은 길이 위험해졌고 지금 자리는 3초 안전하면 멈춘다. 지금 자리도 위험하면 그대로 간다(멈추는 게 더 나쁘다)
+                    if (check && Now - lastCheck > (Human ? 0.6f : 0.4f) && Now - goTime > 0.5f)
+                    {
+                        lastCheck = Now;
+                        // 앞으로 2.5초 걸을 구간만 본다(빌드 52: 6초 뒤 위험으로 캣워크 위에서 멈췄다 섰다를 150초 반복)
+                        var rest = new List<Vector3> { p };
+                        float budget = speed * 2.5f; Vector3 prevPt = p;
+                        for (int i = corner; i < path.Count && budget > 0f; i++)
+                        {
+                            float seg = Vector3.Distance(prevPt, path[i]);
+                            if (seg >= budget) { rest.Add(Vector3.Lerp(prevPt, path[i], budget / Mathf.Max(seg, 0.001f))); budget = 0f; break; }
+                            rest.Add(path[i]); budget -= seg; prevPt = path[i];
+                        }
+                        bool nearEnd = budget > 0f;
+                        if (!PathSafe(rest, crouch, speed, nearEnd ? hold : 0f, standAfter && nearEnd, out string wr)
+                            && PathSafe(new List<Vector3> { p, p }, true, speed, 3f, out _))
+                        {
+                            Log.AppendLine($"    t={Now:0.0} 걷다 멈춤({wr}) at {p.x:0.0},{p.z:0.0}");
+                            committed = false; path = null; Hold(true); return false;
+                        }
+                    }
                     // 마지막 0.6m 안에서 1초 넘게 못 나아가면(책상 · 선반에 막힘) 그 자리를 도착으로 본다
                     Vector3 toEnd = target - p; toEnd.y = 0f;
                     float stepMv = Vector3.Distance(new Vector3(p.x, 0f, p.z), new Vector3(lastP.x, 0f, lastP.z));

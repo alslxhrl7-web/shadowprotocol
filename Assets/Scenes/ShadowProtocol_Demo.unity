@@ -2800,9 +2800,11 @@ MonoBehaviour:
   waitAtPoint: 1.5
   patrolSpeed: 1.5
   pointWaitScale: []
+  designWaitScale: []
   stationary: 1
   scanAngle: 45
   scanSpeed: 0.55
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -3464,9 +3466,11 @@ MonoBehaviour:
   waitAtPoint: 1.5
   patrolSpeed: 1.5
   pointWaitScale: []
+  designWaitScale: []
   stationary: 0
   scanAngle: 55
   scanSpeed: 0.6
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -35979,9 +35983,11 @@ MonoBehaviour:
   waitAtPoint: 1.5
   patrolSpeed: 1.5
   pointWaitScale: []
+  designWaitScale: []
   stationary: 0
   scanAngle: 55
   scanSpeed: 0.6
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -94965,9 +94971,11 @@ MonoBehaviour:
   waitAtPoint: 0.8
   patrolSpeed: 1.9
   pointWaitScale: []
+  designWaitScale: []
   stationary: 0
   scanAngle: 55
   scanSpeed: 0.6
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -104043,9 +104051,11 @@ MonoBehaviour:
   waitAtPoint: 1.5
   patrolSpeed: 1.5
   pointWaitScale: []
+  designWaitScale: []
   stationary: 0
   scanAngle: 55
   scanSpeed: 0.6
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -177822,9 +177832,13 @@ MonoBehaviour:
   waitAtPoint: 3
   patrolSpeed: 1.3
   pointWaitScale: []
+  designWaitScale:
+  - 1
+  - 3.4
   stationary: 0
   scanAngle: 55
   scanSpeed: 0.6
+  lookUpLimit: 35
   darkRangeFactor: 0.6
   brightRangeFactor: 1.15
   suspiciousSpeed: 2
@@ -186448,6 +186462,7 @@ MonoBehaviour:
   stepSeconds: 1.1
   hitRadius: 0.32
   alarmRadius: 30
+  warnings: 1
   player: {fileID: 2068573205}
   order: 00000000020000000100000003000000i
 --- !u!1 &2030075573

@@ -443,7 +443,7 @@ namespace ShadowProtocol
             var shots = new[]
             {
                 (name: "29_yellow_note", stand: new Vector3(-11.5f, 0.05f, 6.5f), yaw: 0f, cam: new Vector3(-10.6f, 1.75f, 4.4f), look: new Vector3(-11.5f, 1.0f, 7.8f)),
-                (name: "30_crate_w4", stand: new Vector3(-8.4f, 0.05f, 8.9f), yaw: 90f, cam: new Vector3(-9.6f, 1.9f, 3.2f), look: new Vector3(-7.4f, 0.6f, 8.4f)),
+                (name: "30_crate_w4", stand: new Vector3(-8.4f, 0.05f, 8.9f), yaw: 90f, cam: new Vector3(-6.0f, 1.8f, 5.2f), look: new Vector3(-7.8f, 0.7f, 8.0f)),
             };
             if (tpc != null) tpc.enabled = false;
             foreach (var s in shots)

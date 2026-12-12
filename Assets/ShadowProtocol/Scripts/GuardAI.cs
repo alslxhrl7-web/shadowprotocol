@@ -34,6 +34,14 @@ namespace ShadowProtocol
         public float patrolSpeed = 1.5f;
         [Tooltip("순찰 지점별 대기 시간 배율(적응형 지휘가 자주 쓰는 구역 쪽을 늘린다)")]
         public float[] pointWaitScale;
+        [Tooltip("설계 대기 배율(순찰 지점별). 적응형 지휘가 pointWaitScale을 정하기 전, 그리고 정할 때의 출발값")]
+        public float[] designWaitScale;
+        /// <summary>지점 i에서 기다리는 배율: 적응형 값 → 설계 값 → 1</summary>
+        public float WaitScaleAt(int i)
+        {
+            var a = pointWaitScale ?? designWaitScale;
+            return a != null && i >= 0 && i < a.Length ? a[i] : 1f;
+        }
 
         [Header("Post (고정 감시형)")]
         [Tooltip("켜면 첫 순찰 지점(초소)에 서서, 그 지점 회전 방향을 중심으로 좌우를 둘러본다")]
@@ -319,7 +327,7 @@ namespace ShadowProtocol
             {
                 waitTimer += dt;
                 LookAround(dt, 35f);
-                float scale = (pointWaitScale != null && patrolIndex < pointWaitScale.Length) ? pointWaitScale[patrolIndex] : 1f;
+                float scale = WaitScaleAt(patrolIndex);
                 if (waitTimer >= waitAtPoint * scale)
                 {
                     waitTimer = 0f;
@@ -650,6 +658,7 @@ namespace ShadowProtocol
             stationary = post;
             scanAngle = scan;
             pointWaitScale = null;
+            designWaitScale = null; // 새 경로에는 설계 배율이 맞지 않는다
             patrolIndex = 0;
             RefreshHome();
             if (!IsKnockedOut && State == GuardState.Patrol && agent != null && agent.isOnNavMesh) EnterState(GuardState.Patrol);

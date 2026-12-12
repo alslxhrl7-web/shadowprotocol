@@ -383,6 +383,7 @@ namespace ShadowProtocol.EditorTools
 
             var office = BuildGuard(ctx, "Guard_Office", new[] { new Vector3(-1f, 0f, 13.1f), new Vector3(2.7f, 0f, 17f) }, "super");  // 복도 중앙 ↔ 창고 안(창고에서 북쪽을 볼 때 복도 동쪽이 빈다)
             office.patrolSpeed = 1.3f; office.waitAtPoint = 3f; office.viewDistance = 9f;
+            office.designWaitScale = new[] { 1f, ShadowProtocolLevelPatch1212.OfficeStorageWaitScale }; // 창고 선반을 오래 확인 — 옆문 키패드 틈(2026-12-12)
         }
     }
 }

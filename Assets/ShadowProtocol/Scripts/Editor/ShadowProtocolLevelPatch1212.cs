@@ -19,6 +19,23 @@ namespace ShadowProtocol.EditorTools
         public const string YellowNotePlace = "홀 서쪽 상자에 붙은 메모";
         public static readonly Vector3 CrateW4Pos = new Vector3(-7.6f, 0.6f, 7.6f);
         public const float WestNorthZ = 4.5f;
+        /// <summary>사무동 감독관이 창고 안(순찰 2번 지점)에서 기다리는 배율</summary>
+        public const float OfficeStorageWaitScale = 3.4f; // 3초 × 3.4 ≈ 10초(빌드 52: 7.8초로는 사무실 → 키패드 → 입력 약 10초에 모자람)
+
+        /// <summary>2026-12-12 2차: 옆문 키패드 틈. 감독관이 창고에서 3초만 머물러, 사무실에서 나와 키패드를 누르는 사이(약 8초)에
+        /// 나와서 봤다(사람 대역 8번 중 0번, 정답 봇도 실패). 창고 선반 확인을 8초로 늘린다. 길찾기는 그대로.</summary>
+        public static void ApplyOfficeDwellBatch()
+        {
+            var scene = EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath, OpenSceneMode.Single);
+            var go = GameObject.Find("Guard_Office");
+            var g = go != null ? go.GetComponent<GuardAI>() : null;
+            if (g == null) { Debug.LogError("[LevelPatch] Guard_Office 없음"); return; }
+            g.designWaitScale = new[] { 1f, OfficeStorageWaitScale };
+            EditorUtility.SetDirty(g);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            Debug.Log($"[LevelPatch] 완료: 사무동 감독관 창고 대기 {g.waitAtPoint * OfficeStorageWaitScale:0.0}초");
+        }
 
         public static void ApplyBatch()
         {

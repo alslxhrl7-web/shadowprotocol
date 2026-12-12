@@ -235,8 +235,8 @@ namespace ShadowProtocol
                 }
                 if (bestI < 0 || bestHeat < 8f) continue;
                 var scale = new float[g.patrolPoints.Length];
-                for (int i = 0; i < scale.Length; i++) scale[i] = 1f;
-                scale[bestI] = heatWaitScale;
+                for (int i = 0; i < scale.Length; i++) scale[i] = g.designWaitScale != null && i < g.designWaitScale.Length ? g.designWaitScale[i] : 1f;
+                scale[bestI] = Mathf.Max(scale[bestI], heatWaitScale);
                 g.pointWaitScale = scale;
                 Log($"순찰 가중치: {g.callSign} → {ZoneName(g.patrolPoints[bestI].position)} 지점 대기 {heatWaitScale:0.#}배 (히트 {bestHeat:0}초)");
             }
