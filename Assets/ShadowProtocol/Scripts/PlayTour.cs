@@ -200,7 +200,9 @@ namespace ShadowProtocol
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             GuardAI.IgnorePlayer = false;
             var gm = GameManager.Instance;
-            var steps = route == "office" ? ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.OfficeTools() : ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallQuiet();
+            var steps = route == "office" ? ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.OfficeTools()
+                      : route == "code" ? ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.CodeRoute()
+                      : ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallQuiet();
             ShadowProtocol.EditorTools.ShadowProtocolBot.RuntimeDriven = true;
             ShadowProtocol.EditorTools.ShadowProtocolBot.Run(route, steps);
             var tpc = Object.FindAnyObjectByType<ThirdPersonCamera>();
@@ -210,9 +212,23 @@ namespace ShadowProtocol
             Vector3 last = player.transform.position;
             int lastDet = gm != null ? gm.Detections : 0;
             var frameMs = new List<float>();
-            Debug.Log($"[PlayTour] 잠입 플레이 시작: 경로 {route}, 단계 {steps.Count}");
+            // 2026-12-12 사용자 "무조건 1배속에 플레이어 눈높이": 배속(timeScale)과 화면이 주인공 3인칭 카메라였는지 매 프레임 센다
+            float scaleSum = 0f, scaleMax = 0f; int scaleFrames = 0, eyeFrames = 0, playFrames = 0;
+            // 사람 대역: 실패(붙잡힘 · 막힘)하면 사람처럼 체크포인트에서 다시 한다(최대 3번 더)
+            bool human = ShadowProtocol.EditorTools.ShadowProtocolBot.Human;
+            int maxAttempts = human ? 4 : 1, attempt = 1;
+            var attempts = new List<string>();
+            Debug.Log($"[PlayTour] 잠입 플레이 시작: 경로 {route}, 단계 {steps.Count}, {(human ? "사람 대역" : "정답 봇")}");
+            while (true)
+            {
             while (ShadowProtocol.EditorTools.ShadowProtocolBot.Running)
             {
+                if (GameManager.GameplayActive)
+                {
+                    playFrames++;
+                    scaleSum += Time.timeScale; scaleFrames++; scaleMax = Mathf.Max(scaleMax, Time.timeScale);
+                    if (tpc != null && tpc.enabled && !tpc.IsTopDown && Camera.main != null && Camera.main.transform == tpc.transform) eyeFrames++;
+                }
                 if (gm != null && gm.ChoiceOpen) { ShadowProtocol.EditorTools.ShadowProtocolBot.Stop($"탈출 → 결말 선택 창 t={gm.Elapsed:0.0}s 발각 {gm.Detections} 기절 {gm.Knockouts}"); break; }
                 ShadowProtocol.EditorTools.ShadowProtocolBot.RuntimeFrame();
                 float dt = Time.deltaTime;
@@ -244,6 +260,35 @@ namespace ShadowProtocol
                 yield return null;
             }
             StealthSkills.ForceVision = false;
+            string st = ShadowProtocol.EditorTools.ShadowProtocolBot.Status;
+            bool failed = st.StartsWith("LOST") || st.StartsWith("timeout");
+            string kind = st.StartsWith("LOST") ? "붙잡힘" : st.StartsWith("timeout") ? "막힘(150초 못 나아감 — 들킨 뒤 봇이 빠져나갈 길을 못 찾는 봇 한계일 수 있음)" : st.StartsWith("WON") || st.StartsWith("탈출") ? "성공" : "기타";
+            attempts.Add($"{attempt}회차 [{kind}]: {st} (단계 {ShadowProtocol.EditorTools.ShadowProtocolBot.StepIndex}/{steps.Count})");
+            if (!failed || attempt >= maxAttempts) break;
+            // 실패 화면을 한 장 남기고, 사람처럼 R(체크포인트에서 다시)
+            Issue("실패", player != null ? player.transform.position : Vector3.zero, st);
+            yield return new WaitForSeconds(2.5f);
+            Shot("fail", $"실패_{attempt}");
+            int failIdx = ShadowProtocol.EditorTools.ShadowProtocolBot.StepIndex;
+            var oldGm = GameManager.Instance;
+            if (oldGm != null) oldGm.Restart();
+            float wait = 0f;
+            while ((GameManager.Instance == null || GameManager.Instance == oldGm || Time.timeSinceLevelLoad < 1f) && wait < 20f) { wait += Time.unscaledDeltaTime; yield return null; }
+            gm = GameManager.Instance;
+            if (gm != null && gm.Flow != GameManager.FlowState.Playing) gm.StartMission();
+            yield return new WaitForSeconds(0.5f);
+            player = gm != null ? gm.player : Object.FindAnyObjectByType<PlayerController>();
+            if (player == null) { attempts.Add("다시 하기 실패: 주인공을 못 찾음"); break; }
+            tpc = Object.FindAnyObjectByType<ThirdPersonCamera>();
+            playerCols = new HashSet<Collider>(player.GetComponentsInChildren<Collider>());
+            last = player.transform.position;
+            camYaw = tpc != null ? tpc.Yaw : player.transform.eulerAngles.y;
+            lastDet = gm != null ? gm.Detections : 0;
+            attempt++;
+            int resume = ShadowProtocol.EditorTools.ShadowProtocolBot.NearestStep(player.transform.position, failIdx);
+            Debug.Log($"[PlayTour] {attempt}회차: 체크포인트({player.transform.position:F1})에서 다시, 단계 {resume}부터");
+            ShadowProtocol.EditorTools.ShadowProtocolBot.ResumeAt(resume);
+            }
             player.VirtualMove = Vector2.zero;
             string status = ShadowProtocol.EditorTools.ShadowProtocolBot.Status;
             if (gm != null && gm.ChoiceOpen)
@@ -269,6 +314,10 @@ namespace ShadowProtocol
             float avg = 0f; foreach (var f in frameMs) avg += f; avg /= Mathf.Max(1, frameMs.Count);
             var sb = new StringBuilder();
             sb.AppendLine($"[PlayTour] 잠입 플레이 끝: {status}");
+            sb.AppendLine($"  방식: {(human ? "사람 대역(실수 " + ShadowProtocol.EditorTools.ShadowProtocolBot.Mistakes + "번)" : "정답 봇")} · 휘파람 {ShadowProtocol.EditorTools.ShadowProtocolBot.Whistles}번 · 제압 {ShadowProtocol.EditorTools.ShadowProtocolBot.Takedowns}번(놓침 {ShadowProtocol.EditorTools.ShadowProtocolBot.TakedownMisses}, 몸 숨김 {ShadowProtocol.EditorTools.ShadowProtocolBot.BodiesHidden}), 시도 {attempt}번" + (attempt > 1 ? $"(실패 {attempt - 1}번)" : ""));
+            foreach (var a in attempts) sb.AppendLine("    " + a);
+            sb.AppendLine($"  배속: 평균 {(scaleFrames > 0 ? scaleSum / scaleFrames : 0f):0.000} 최대 {scaleMax:0.00} / 주인공 3인칭 카메라 화면 {(playFrames > 0 ? 100f * eyeFrames / playFrames : 0f):0.0}%");
+            sb.AppendLine($"  암호 조각: 알아낸 칸 {PuzzleState.NotesRead.Count}/4(쪽지 · 힌트 합계, 어느 쪽인지는 아래 봇 기록)");
             sb.AppendLine($"  {Time.time - t0:0}초, 프레임 평균 {avg:0.0}ms(느린 5% {p95:0.0}ms), 문제 {issues.Count}건");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}회");
             foreach (var s in issues) sb.AppendLine("  - " + s);

@@ -281,7 +281,9 @@ namespace ShadowProtocol
                     ShareAlert();
                     break;
                 case GuardState.Search:
-                    Suspicion = Mathf.Max(Suspicion, 0.6f);
+                    // 2026-12-12: 경보 중 의심도는 1로 고정되고 수색 중에는 줄지 않아, 경보 → 수색 다음 프레임에 UpdateSearch가 "의심도 1 → 경보"로
+                    // 되돌렸다(1초에 39번 왕복, 그때마다 무전 · 동료 호출, 수색이 끝나지 않음). 다시 보여야만 경보로 돌아가게 1 아래로 둔다
+                    Suspicion = Mathf.Clamp(Suspicion, 0.6f, 0.95f);
                     agent.speed = searchSpeed;
                     searchTimer = searchDuration;
                     // 플레이어가 자주 숨던 엄폐물부터 확인(적응형 지휘)

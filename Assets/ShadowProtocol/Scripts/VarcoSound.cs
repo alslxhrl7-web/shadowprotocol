@@ -247,7 +247,9 @@ namespace ShadowProtocol
         static readonly float[] Gain = { 0.55f, 0.6f, 0.62f, 0.6f, 0.6f };
         readonly AudioSource[] src = new AudioSource[5];
         readonly float[] level = new float[5];
-        int current = -1;
+        readonly float[] lastHeard = { -99f, -99f, -99f, -99f, -99f };
+        int current = -1, pending = -1;
+        float pendingSince;
 
         void Start()
         {
@@ -279,15 +281,25 @@ namespace ShadowProtocol
             if (src[want] == null) want = 0;
             if (src[want] == null) return;
 
-            if (want != current)
+            // 2026-12-12 기술 시험: 경비 상태가 한 프레임씩 흔들리자 긴장 ↔ 탈출 곡이 0.3초에 20번 바뀌며 탈출 곡을 매번 처음부터 틀었다.
+            // 원하는 곡이 잠시 유지될 때만 바꾼다(더 급한 쪽은 0.25초, 누그러지는 쪽은 2초). 메뉴 · 결말은 바로.
+            float now = Time.unscaledTime;
+            if (want != pending) { pending = want; pendingSince = now; }
+            bool urgentUp = current < 0 || want >= 3 || (want == 2 && current < 2) || (want == 1 && current == 0);
+            float need = urgentUp ? 0.25f : 2f;
+            if (current >= 3 || current == 4) need = 0f; // 메뉴 · 결말에서 넘어갈 때
+            if (want != current && now - pendingSince >= need)
             {
-                // 타이틀 · 결말 · 탈출 곡은 처음부터, 잠입 · 긴장 곡은 멈췄던 자리에서 이어서
+                // 타이틀 · 결말 · 탈출 곡은 처음부터(최근 8초 안에 듣던 곡이면 이어서), 잠입 · 긴장 곡은 멈췄던 자리에서 이어서
                 var s = src[want];
-                if (want >= 2 || (!s.isPlaying && s.time <= 0f)) { s.Stop(); s.time = 0f; s.Play(); }
+                bool fresh = want >= 2 && now - lastHeard[want] > 8f;
+                if (fresh || (!s.isPlaying && s.time <= 0f)) { s.Stop(); s.time = 0f; s.Play(); }
                 else if (!s.isPlaying) s.UnPause();
                 current = want;
-                Debug.Log("[VarcoMusic] " + Names[want] + " t=" + Time.unscaledTime.ToString("0.0"));
+                Debug.Log("[VarcoMusic] " + Names[want] + " t=" + now.ToString("0.0"));
             }
+            if (current >= 0) lastHeard[current] = now;
+            want = current >= 0 ? current : want;
 
             float dt = Time.unscaledDeltaTime;
             float mv = GameSettings.MusicVolume;

@@ -59,6 +59,8 @@ namespace ShadowProtocol
             var v = ArgValue("-autotest-seconds");
             if (v != null && float.TryParse(v, out float f) && f > 1f) seconds = f;
             Debug.Log($"[AutoTest] 시작: {seconds:0}초 동안 경비 이동 거리 측정");
+            // 시험은 무조건 1배속(2026-12-12 사용자 지시). 배속을 바꾸는 시험 옵션은 두지 않는다
+            Time.timeScale = 1f;
             yield return null;
             yield return null;
             var gm = GameManager.Instance;
@@ -80,6 +82,9 @@ namespace ShadowProtocol
             }
             if (HasArg("-autotest-stealth") && gm != null && gm.player != null)
             {
+                // -autotest-human <seed>: 사람 대역(반응 지연 · 실수 · 실패 뒤 다시 하기). 없으면 정답 봇
+                var hs = ArgValue("-autotest-human");
+                ShadowProtocol.EditorTools.ShadowProtocolBot.SetHuman(hs != null && int.TryParse(hs, out int seed), hs != null && int.TryParse(hs, out int seed2) ? seed2 : 0);
                 yield return PlayTour.Stealth(gm.player, ArgValue("-autotest-shots"), ArgValue("-autotest-stealth") ?? "hall");
                 yield return new WaitForSeconds(1f);
                 Application.Quit();
@@ -427,6 +432,60 @@ namespace ShadowProtocol
             yield return null; yield return null; yield return new WaitForEndOfFrame();
         }
 
+        /// <summary>
+        /// 주인공 시선 확인(2026-12-12): 홀에 세우고 정면 가까이에서 두 장 — 볼 대상 없음 / 앞쪽 왼편 4.5m에 경비.
+        /// 정면 사진(08)은 경비 AI를 꺼 두어 고개를 돌릴 대상이 없어 시선이 한 번도 찍히지 않았다.
+        /// </summary>
+        IEnumerator LookShots(PlayerController player, ThirdPersonCamera tpc, string dir, StringBuilder line)
+        {
+            var pose = player.GetComponentInChildren<CharacterProceduralPose>();
+            GuardAI guard = null;
+            foreach (var g in FindObjectsByType<GuardAI>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) if (g != null && !g.IsKnockedOut) { guard = g; break; }
+            var cc = player.GetComponent<CharacterController>();
+            // 부두 시작 지점(탁 트인 안벽). 홀 가운데(-10.5, 0.2)는 카메라가 선반 속에 들어갔다(2026-12-12 빌드 40)
+            Vector3 c0 = new Vector3(-56.5f, 0.05f, -13f);
+            if (cc != null) cc.enabled = false;
+            player.transform.SetPositionAndRotation(c0, Quaternion.Euler(0f, 20f, 0f));
+            Physics.SyncTransforms();
+            if (cc != null) cc.enabled = true;
+            if (tpc != null) tpc.enabled = false;
+            var pt = player.transform; Vector3 f = pt.forward, r = pt.right;
+            Vector3 camPos = c0 + f * 2.3f + Vector3.up * 1.45f + r * 0.25f;
+            Vector3 guardPos = c0 + Quaternion.Euler(0f, -45f, 0f) * f * 4.5f;
+            if (guard != null)
+            {
+                var ag = guard.GetComponent<NavMeshAgent>();
+                if (NavMesh.SamplePosition(guardPos, out var hit, 2f, NavMesh.AllAreas)) guardPos = hit.position;
+                if (ag != null && ag.isOnNavMesh) ag.Warp(guardPos); else guard.transform.position = guardPos;
+                guard.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(c0 - guardPos, Vector3.up));
+            }
+            var target = new GameObject("AutoTest_LookTarget").transform;
+            target.position = guardPos;
+            for (int k = 0; k < 2; k++)
+            {
+                CharacterProceduralPose.LookTargetOverride = k == 1 ? target : null;
+                // 1장: 경비를 감춰 둔다(대상 없음)
+                if (guard != null) guard.gameObject.SetActive(k == 1);
+                float t = 0f;
+                while (t < 2.5f)
+                {
+                    if (Camera.main != null) Camera.main.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(c0 + Vector3.up * 1.25f - r * 0.4f - camPos));
+                    yield return null;
+                    t += Time.unscaledDeltaTime;
+                }
+                string name = k == 0 ? "27_look_none" : "28_look_guard";
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, "hdrp_" + name + ".png"), 1);
+                yield return null; yield return null;
+                yield return new WaitForEndOfFrame();
+                Debug.Log($"[AutoTest] 시선 {name}: 고개 {(pose != null ? pose.LookYaw : float.NaN):0.0}° (목표 {(k == 1 ? "왼쪽 45° 경비" : "없음")}, 경비 {(guard != null ? guard.name : "없음")})");
+                line.Append($" {name}");
+            }
+            CharacterProceduralPose.LookTargetOverride = null;
+            if (guard != null) guard.gameObject.SetActive(true);
+            Destroy(target.gameObject);
+            if (tpc != null) tpc.enabled = true;
+        }
+
         IEnumerator Shots(PlayerController player, List<Renderer> shown, string dir)
         {
             System.IO.Directory.CreateDirectory(dir);
@@ -491,6 +550,7 @@ namespace ShadowProtocol
             }
             foreach (var c in canvases) if (c != null) c.enabled = true;
             if (HasArg("-autotest-story")) yield return StoryShots(player, dir);
+            yield return LookShots(player, tpc, dir, line);
             Debug.Log($"[AutoTest] 시점별 GPU 시간({Screen.width}×{Screen.height}):{line} → 캡처 {dir}");
         }
     }

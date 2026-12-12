@@ -1920,6 +1920,10 @@ namespace ShadowProtocol
         [Tooltip("이 거리 안의 깨어 있는 경비를 고개로 따라본다(m)")] public float lookGuardRange = 11f;
         [Tooltip("고개 돌림 목표의 최대각(도)")] public float lookMaxYaw = 50f;
         public bool LookingAtGuard { get; private set; }
+        /// <summary>지금 실제로 돌아간 고개 각(도, +오른쪽). 자동 시험 기록용</summary>
+        public float LookYaw => lookYaw;
+        /// <summary>자동 시험 전용: 이 대상이 있으면 경비 대신 이쪽을 본다(정면 사진에서는 경비 AI를 꺼 두어 볼 대상이 없다)</summary>
+        public static Transform LookTargetOverride;
 
         void PlayerLook(Vector3 fwd, Vector3 up, ref float yawT, ref float pitchT)
         {
@@ -1938,7 +1942,8 @@ namespace ShadowProtocol
                 bestD = sq; best = g;
             }
             Vector3 to; float yawGain = 1f, pitchGain = 1f;
-            if (best != null) { to = best.transform.position + up * 1.55f - eye; LookingAtGuard = true; }
+            if (LookTargetOverride != null) { to = LookTargetOverride.position + up * 1.55f - eye; LookingAtGuard = true; }
+            else if (best != null) { to = best.transform.position + up * 1.55f - eye; LookingAtGuard = true; }
             else
             {
                 var cam = Camera.main;

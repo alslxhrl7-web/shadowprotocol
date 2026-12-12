@@ -24,6 +24,238 @@ namespace ShadowProtocol.EditorTools
             public string name;
             public Func<bool> tick;   // true면 다음 단계
             public Action enter;
+            public Vector3? target;   // 이동 단계의 목표(실패 뒤 체크포인트에서 이어 갈 단계를 고를 때 쓴다)
+        }
+
+        // ================= 사람 대역(2026-12-12) =================
+        // 사용자 "사람이 플레이할 때의 실패하는 것도 넣어서 100% 성공으로 보지 말고".
+        // 원래 봇은 경비 순찰을 9초 앞까지 정확히 계산하고, 안전해진 그 프레임에 출발하고, 정답 암호를 바로 넣었다(사람보다 훨씬 유리).
+        // Human을 켜면: 앞을 4초까지만 내다보고, 출발 · 레이저 통과에 반응 지연(0.25~0.7초 · 0.15~0.5초)이 있고,
+        // 가끔 웅크리는 걸 잊고 서서 걷고(5%), 쪽지를 못 보고 지나치고(10%), 키패드에 오타를 낸다(첫 입력의 20%).
+        // 모두 정해진 seed의 난수라 같은 seed면 같은 실수를 한다.
+        public static bool Human;
+        public static int Mistakes;
+        static System.Random rng = new System.Random(1);
+        public static void SetHuman(bool on, int seed) { Human = on; rng = new System.Random(seed); Mistakes = 0; }
+
+        // ---------------- 전술(2026-12-12): 플레이어처럼 휘파람 · 제압을 쓴다 ----------------
+        /// <summary>이동 단계에서 휘파람 · 등 뒤 제압을 쓰는가(사람 대역 · 정답 봇 둘 다)</summary>
+        public static bool Tactics = true;
+        public static int Takedowns, Whistles, TakedownMisses;
+        static GuardAI stalkG;
+        static float stalkStart, lastWhistle = -99f, blockedSince = -1f, reactAt = -1f;
+        static GuardAI reactG;
+        static string blockedBy;
+        static GuardAI dragG;
+        static float dragT0;
+        static Vector3 dragTo;
+        public static int BodiesHidden;
+
+        /// <summary>경비가 horizon초 안에 p 쪽으로 돌아서는가(순찰 끝 · 막다른 방에서 되돌아옴). 사람도 순찰 리듬을 보고 판단한다</summary>
+        static bool WillTurn(GuardAI g, Vector3 p, float horizon)
+        {
+            for (float tt = 0.25f; tt <= horizon; tt += 0.25f)
+            {
+                Predict(g, tt, out Vector3 gp, out Vector3 gf, out float ex, out bool host);
+                Vector3 d = p - gp; d.y = 0f;
+                if (d.magnitude < 0.6f) continue;
+                if (Vector3.Angle(gf, d) < 115f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>등 뒤 제압 · 휘파람. 이번 프레임 입력을 맡았으면 true. blocker: 길을 막은 경비 이름(없으면 null)</summary>
+        static bool TacticsTick(Vector3 p, string blocker)
+        {
+            if (!Tactics || tools == null) return false;
+            if (tools.InTakedown) { Hold(true); return true; }
+            // 0) 쓰러진 몸 끌어다 숨기기
+            if (dragG != null)
+            {
+                if (tools.Dragging == null)
+                {
+                    if (Now - dragT0 > 5f) { Log.AppendLine($"    t={Now:0.0} 몸을 잡지 못함({dragG.name})"); dragG = null; return false; }
+                    tools.ToggleDrag(); Hold(true); return true;
+                }
+                Vector3 dd0 = dragTo - p; dd0.y = 0f;
+                if (dd0.magnitude > 0.5f && Now - dragT0 < 25f)
+                {
+                    var dp = NavPath(p, dragTo);
+                    Vector3 nx = dragTo;
+                    for (int i = 1; i < dp.Count; i++) { Vector3 q = dp[i] - p; q.y = 0f; if (q.magnitude > 0.3f || i == dp.Count - 1) { nx = dp[i]; break; } }
+                    Drive(nx, true, false);
+                    return true;
+                }
+                tools.ToggleDrag(); BodiesHidden++;
+                Log.AppendLine($"    t={Now:0.0} 몸을 숨김: {dragG.name} → {dragTo.x:0.0},{dragTo.z:0.0}");
+                dragG = null; Hold(true); return true;
+            }
+            // 1) 따라붙는 중
+            if (stalkG != null)
+            {
+                var g = stalkG;
+                if (g.IsKnockedOut) { stalkG = null; return false; }
+                if (g.State == GuardState.Alert || g.CanSeePlayer || Now - stalkStart > 9f)
+                {
+                    Log.AppendLine($"    t={Now:0.0} 제압 포기({g.name}: " + (g.CanSeePlayer ? "돌아봄" : g.State == GuardState.Alert ? "경보" : "9초 못 붙음") + ")");
+                    stalkG = null; return false;
+                }
+                if (!g.CanBeTakenDownBy(player) && WillTurn(g, p, 0.75f))
+                {
+                    Log.AppendLine($"    t={Now:0.0} 제압 포기({g.name}: 곧 돌아섬)");
+                    stalkG = null; return false;
+                }
+                if (g.CanBeTakenDownBy(player))
+                {
+                    Hold(true);
+                    // 사람: 너무 일찍 누르거나 늦게 눌러 한 번 놓친다(다음 프레임 다시)
+                    if (Human && Chance(0.12f)) { TakedownMisses++; Mistake($"제압 버튼을 늦게 누름({g.name})"); stalkStart -= 0f; return true; }
+                    if (tools.TryTakedown())
+                    {
+                        Takedowns++; Log.AppendLine($"    t={Now:0.0} 제압: {g.name} ({g.transform.position.x:0.0},{g.transform.position.z:0.0})"); stalkG = null;
+                        // 쓰러진 몸을 가까운 숨을 곳(방 안 · 그늘)으로 끌어다 둔다 — 순찰 중인 동료가 보면 경보
+                        float bd = 12f; bool found = false;
+                        foreach (var h in HidePoints)
+                        {
+                            var hp2 = NavPath(g.transform.position, h.p);
+                            float len = 0f; for (int i = 0; i + 1 < hp2.Count; i++) len += Vector3.Distance(hp2[i], hp2[i + 1]);
+                            if (len < bd) { bd = len; dragTo = h.p; found = true; }
+                        }
+                        if (found) { dragG = g; dragT0 = Now; }
+                        else Log.AppendLine($"    t={Now:0.0} 12m 안에 숨길 곳 없음 — 몸을 그대로 둠");
+                    }
+                    return true;
+                }
+                Vector3 behind = g.transform.position - g.transform.forward * 1.0f;
+                bool far = Vector3.Distance(p, g.transform.position) > 4.2f;
+                var path = NavPath(p, behind);
+                Vector3 next = behind;
+                for (int i = 1; i < path.Count; i++)
+                {
+                    Vector3 dd = path[i] - p; dd.y = 0f;
+                    if (dd.magnitude > 0.3f || i == path.Count - 1) { next = path[i]; break; }
+                }
+                Drive(next, !far, false);
+                return true;
+            }
+            // 2) 등을 보인 가까운 경비 → 뒤로 붙는다(다른 경비가 그쪽을 보고 있으면 안 함)
+            GuardAI best = null; float bestD = 7.5f;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut || g.State == GuardState.Alert || g.CanSeePlayer) continue;
+                Vector3 d = p - g.transform.position; d.y = 0f;
+                float m = d.magnitude;
+                if (m > bestD || Mathf.Abs(p.y - g.transform.position.y) > 0.8f) continue;
+                if (Vector3.Angle(g.transform.forward, d) < 125f) continue;
+                var path = NavPath(p, g.transform.position);
+                float len = 0f; for (int i = 0; i + 1 < path.Count; i++) len += Vector3.Distance(path[i], path[i + 1]);
+                if (len > m * 1.4f + 1f) continue; // 벽 너머
+                if (WillTurn(g, p, 1.5f)) continue; // 막 돌아서려는 경비만 거른다(다가가는 시간 전체로 보면 순찰 끝 회전 때문에 기회가 0번이 됐다, 빌드 44)
+                // 다른 경비가 경계 중(의심 · 수색 · 경보)이면 근처에서는 하지 않고, 4초 안에 제압 자리(서서 찌름)나 지금 자리를 볼 수 있으면 하지 않는다
+                // (빌드 47: 홀에서 정문 경비를 제압하자 수색 중이던 동쪽 경비가 바로 봄)
+                bool others = false;
+                foreach (var o in GuardAI.All)
+                {
+                    if (o == null || o == g || o.IsKnockedOut) continue;
+                    if (o.State != GuardState.Patrol && Vector3.Distance(o.transform.position, g.transform.position) < 18f) { others = true; break; }
+                    for (float tt = 0f; tt <= 4f && !others; tt += 1f)
+                    {
+                        Predict(o, tt, out Vector3 op, out Vector3 of, out float ex, out bool host);
+                        if (Visible(o, op, of, ex, host, g.transform.position, false) || Visible(o, op, of, ex, host, p, true)) others = true;
+                    }
+                    if (others) break;
+                }
+                if (others) continue;
+                best = g; bestD = m;
+            }
+            if (best != null)
+            {
+                // 사람: "지금이다"를 알아차리기까지 0.3~0.8초
+                if (Human)
+                {
+                    if (reactG != best) { reactG = best; reactAt = Now + R(0.3f, 0.8f); }
+                    if (Now < reactAt) return false;
+                }
+                stalkG = best; stalkStart = Now; reactG = null;
+                Log.AppendLine($"    t={Now:0.0} 제압 노림: {best.name} {bestD:0.0}m 등 뒤");
+                return TacticsTick(p, blocker);
+            }
+            // 3) 같은 경비에 8초 넘게 막힘 → 휘파람으로 끌어낸다(숨기는 이동 단계가 알아서 한다)
+            if (blocker == null) { blockedSince = -1f; blockedBy = null; return false; }
+            if (blockedBy != blocker) { blockedBy = blocker; blockedSince = Now; }
+            float wait = Human ? 12f : 8f; // 사람은 좀 더 망설인다
+            var sk = StealthSkills.Instance;
+            if (sk != null && Now - blockedSince > wait && Now - lastWhistle > 10f && sk.WhistleReady >= 1f)
+            {
+                var g = GameObject.Find("Guards/" + blocker)?.GetComponent<GuardAI>();
+                if (g != null && !g.IsKnockedOut && g.State != GuardState.Alert && !g.CanSeePlayer
+                    && Vector3.Distance(g.transform.position, p) <= sk.whistleRadius)
+                {
+                    if (sk.Whistle()) { Whistles++; lastWhistle = Now; blockedSince = Now; Log.AppendLine($"    t={Now:0.0} 휘파람 → {g.name} {Vector3.Distance(g.transform.position, p):0.0}m"); }
+                }
+            }
+            return false;
+        }
+        static float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+        static bool Chance(float p) => rng.NextDouble() < p;
+        static void Mistake(string what) { Mistakes++; Log.AppendLine($"    t={Now:0.0} 실수: {what}"); }
+
+        /// <summary>숨을 곳(방 안 · 그늘 모퉁이). 경로가 정한다. 위험할 때 가까운 순서로 "가는 길과 도착해서 4초"가 안전한 곳을 고른다</summary>
+        public static readonly List<(string name, Vector3 p)> HidePoints = new List<(string, Vector3)>();
+
+        static bool FindHide(Vector3 p, out Vector3 best, out string name)
+        {
+            best = p; name = null;
+            var cands = new List<(string name, Vector3 p, float d)>();
+            foreach (var h in HidePoints)
+            {
+                Vector3 d = h.p - p; d.y = 0f;
+                float m = d.magnitude;
+                if (m > 0.8f && m < 16f) cands.Add((h.name, h.p, m));
+            }
+            cands.Add(("직전 자리", lastSafe, Vector3.Distance(p, lastSafe)));
+            cands.Add(("한 칸 전 자리", prevSafe, Vector3.Distance(p, prevSafe)));
+            cands.Sort((a, b) => a.d.CompareTo(b.d));
+            float spd = player.crouchSpeed;
+            foreach (var c in cands)
+            {
+                if (c.d < 0.5f) continue;
+                var path = NavPath(p, c.p);
+                float len = 0f; for (int i = 0; i + 1 < path.Count; i++) len += Vector3.Distance(path[i], path[i + 1]);
+                if (len > 20f) continue;
+                if (PathSafe(path, true, spd, 4f, out _)) { best = c.p; name = c.name; return true; }
+            }
+            return false;
+        }
+
+        /// <summary>실패 뒤(체크포인트 재시작) idx 단계부터 다시 진행</summary>
+        public static void ResumeAt(int idx)
+        {
+            StepIndex = Mathf.Clamp(idx, 0, Steps.Count);
+            entered = false;
+            stalkG = null; reactG = null; dragG = null; blockedSince = -1f; blockedBy = null; // 재시작하면 경비가 새로 만들어진다
+            Running = true;
+            safeInit = false;
+            waitAccum = 0f;
+            player = null;
+            legCache.Clear();
+            Status = "running";
+            Log.AppendLine($"[봇] 단계 {StepIndex}({(StepIndex < Steps.Count ? Steps[StepIndex].name : "끝")})부터 다시");
+        }
+
+        /// <summary>지금 자리에서 이어 갈 단계: failIdx 이하의 이동 단계 중 목표가 가장 가까운 것</summary>
+        public static int NearestStep(Vector3 p, int failIdx)
+        {
+            int best = 0; float bd = float.MaxValue;
+            for (int i = 0; i <= Mathf.Min(failIdx, Steps.Count - 1); i++)
+            {
+                var tg = Steps[i].target;
+                if (!tg.HasValue) continue;
+                Vector3 d = tg.Value - p; d.y *= 2f;
+                float sq = d.sqrMagnitude;
+                if (sq <= bd) { bd = sq; best = i; }
+            }
+            return best;
         }
 
         public static bool Running { get; private set; }
@@ -335,7 +567,7 @@ namespace ShadowProtocol.EditorTools
             float total = 0f;
             for (int i = 0; i + 1 < path.Count; i++) total += Vector3.Distance(path[i], path[i + 1]);
             float legT = total / speed;
-            float horizon = Mathf.Min(legT, 9f) + extraHold;
+            float horizon = Mathf.Min(legT, Human ? 4f : 9f) + extraHold; // 사람은 4초 앞까지만 어림한다
             // 실제 플레이어는 출발 가속·모퉁이 감속 때문에 예측보다 최대 LagSlack초 늦는다(2026-12-03: 사무동 복도에서 1.5초 늦어 감독관과 마주침).
             // 그래서 t초에 플레이어가 "예측 위치"와 "LagSlack초 늦은 위치" 사이 어디에 있어도 들키지 않아야 안전하다.
             // 시간 범위는 늘리지 않는다(늘리면 제자리 대기 검사가 안전한 자리를 위험으로 보고 경비 쪽으로 후퇴했다)
@@ -397,14 +629,26 @@ namespace ShadowProtocol.EditorTools
             bool retreating = false;
             Vector3 retreatTo = Vector3.zero;
             float lastCheck = -1f;
+            float commitAt = -1f, goTime = 0f, blockedT = 0f;
+            bool standSlip = false;
+            Vector3 lastP = Vector3.zero;
             return new Step
             {
                 name = label ?? $"move {target.x:0.0},{target.z:0.0}" + (crouch ? " (웅크림)" : ""),
-                enter = () => { path = null; committed = false; retreating = false; corner = 0; },
+                target = target,
+                enter = () => { path = null; committed = false; retreating = false; corner = 0; commitAt = -1f; standSlip = false; blockedT = 0f; lastP = player != null ? player.transform.position : Vector3.zero; },
                 tick = () =>
                 {
                     Vector3 p = player.transform.position;
                     float speed = crouch ? player.crouchSpeed : player.walkSpeed;
+                    if (check && (stalkG != null || dragG != null || (tools != null && tools.InTakedown)) && TacticsTick(p, null)) { committed = false; path = null; return false; }
+                    if (!committed && commitAt >= 0f)
+                    {
+                        // 사람: "지금이다"라고 본 뒤 손이 움직이기까지(그 사이 경비는 계속 걷는다)
+                        if (Now < commitAt) { Hold(crouch); waitAccum += Time.deltaTime; return false; }
+                        committed = true; corner = 1; commitAt = -1f; goTime = Now;
+                        if (Human && crouch && check && Chance(0.05f)) { standSlip = true; Mistake($"웅크리는 걸 잊고 서서 걸음({target.x:0.0},{target.z:0.0})"); }
+                    }
                     if (!committed)
                     {
                         if (Now - lastCheck < 0.1f)
@@ -416,21 +660,38 @@ namespace ShadowProtocol.EditorTools
                         lastCheck = Now;
                         path = nav ? NavPath(p, target) : new List<Vector3> { p, target };
                         if (path.Count > 0) path[path.Count - 1] = new Vector3(target.x, path[path.Count - 1].y, target.z);
-                        if (!check || PathSafe(path, crouch, speed, hold, standAfter, out string who))
+                        string who = null;
+                        bool safe = !check || PathSafe(path, crouch, speed, hold, standAfter, out who);
+                        if (safe)
                         {
+                            blockedSince = -1f; blockedBy = null;
+                            if (Human && check) { commitAt = Now + R(0.25f, 0.7f); Hold(crouch); return false; }
                             committed = true;
                             corner = 1;
+                            goTime = Now;
                         }
                         else
                         {
+                            // 플레이어처럼: 등 보인 경비는 뒤에서 제압, 같은 경비에 오래 막히면 휘파람
+                            if (TacticsTick(p, who != null ? who.Split('@')[0] : null)) { retreating = false; return false; }
                             // 지금 자리도 곧 위험하면 직전 안전 지점(지금 그 자리면 한 칸 전 지점)으로 물러난다
                             var here = new List<Vector3> { p, p };
                             Vector3 back = Vector3.Distance(p, lastSafe) > 0.5f ? lastSafe : prevSafe;
-                            if (!retreating && Vector3.Distance(p, back) > 0.5f && !PathSafe(here, true, speed, 4f, out string w2))
+                            if (!retreating && !PathSafe(here, true, speed, 4f, out string w2))
                             {
-                                retreating = true;
-                                retreatTo = back;
-                                Log.AppendLine($"    t={Now:0.0} 후퇴({w2}) → {back.x:0.0},{back.z:0.0}");
+                                // 2026-12-12: 직전 자리도 같은 외길(사무동 복도 · A 구역 통로)이면 거기서 마주쳤다 → 사람처럼 옆 방 · 그늘로 숨는다
+                                if (FindHide(p, out Vector3 hide, out string hname))
+                                {
+                                    retreating = true;
+                                    retreatTo = hide;
+                                    Log.AppendLine($"    t={Now:0.0} 숨기({w2}) → {hname} {hide.x:0.0},{hide.z:0.0}");
+                                }
+                                else if (Vector3.Distance(p, back) > 0.5f)
+                                {
+                                    retreating = true;
+                                    retreatTo = back;
+                                    Log.AppendLine($"    t={Now:0.0} 후퇴({w2}) → {back.x:0.0},{back.z:0.0}");
+                                }
                             }
                             if (retreating)
                             {
@@ -443,10 +704,16 @@ namespace ShadowProtocol.EditorTools
                         }
                     }
                     if (corner >= path.Count) { Hold(crouch); prevSafe = lastSafe; lastSafe = p; return true; }
+                    // 마지막 0.6m 안에서 1초 넘게 못 나아가면(책상 · 선반에 막힘) 그 자리를 도착으로 본다
+                    Vector3 toEnd = target - p; toEnd.y = 0f;
+                    float stepMv = Vector3.Distance(new Vector3(p.x, 0f, p.z), new Vector3(lastP.x, 0f, lastP.z));
+                    lastP = p;
+                    blockedT = (toEnd.magnitude < 0.6f && stepMv < 0.004f) ? blockedT + Time.deltaTime : 0f;
+                    if (blockedT > 1f) { Log.AppendLine($"    t={Now:0.0} 목표 {toEnd.magnitude:0.00}m 앞에서 막혀 거기 섬"); Hold(crouch); prevSafe = lastSafe; lastSafe = p; return true; }
                     Vector3 c = path[corner];
                     Vector3 d = c - p; d.y = 0f;
                     if (d.magnitude < (corner == path.Count - 1 ? 0.2f : 0.35f)) { corner++; return false; }
-                    Drive(c, crouch, false);
+                    Drive(c, crouch && !(standSlip && Now - goTime < 1.6f), false);
                     return false;
                 }
             };
@@ -466,28 +733,108 @@ namespace ShadowProtocol.EditorTools
             return new Step { name = $"wait {s:0.0}s", enter = () => until = Now + s, tick = () => { Hold(crouch); return Now >= until; } };
         }
 
-        /// <summary>키패드: UI를 열고 숫자 버튼을 하나씩 누른 뒤 입력(정답은 API로 얻는다)</summary>
+        /// <summary>
+        /// 키패드: UI를 열고 숫자 버튼을 하나씩 누른 뒤 입력.
+        /// 2026-12-12: 정답을 API로 얻지 않는다 — 지금까지 읽은 쪽지(PuzzleState.NotesRead)의 숫자만 쓰고,
+        /// 모르는 칸은 키패드의 힌트 버튼(+20초 · 소음)으로 하나씩 연다. 사람 대역은 첫 입력에 오타를 낼 수 있다(오답 = 경고음 · 소음).
+        /// </summary>
         public static Step Keypad(string name)
         {
-            int phase = 0; float next = 0f; KeypadPanel k = null; string code = null;
+            int phase = 0, typed = 0, tries = 0; float next = 0f; KeypadPanel k = null; string code = null;
             return new Step
             {
                 name = "keypad " + name,
-                enter = () => { phase = 0; k = GameObject.Find("Puzzles/" + name)?.GetComponent<KeypadPanel>(); code = PuzzleState.Code; },
+                enter = () => { phase = 0; tries = 0; k = GameObject.Find("Puzzles/" + name)?.GetComponent<KeypadPanel>(); },
                 tick = () =>
                 {
                     Hold(false);
                     if (k == null) throw new Exception("keypad not found " + name);
                     if (k.Solved && phase < 6) phase = 6;
                     if (Now < next) return false;
-                    next = Now + 0.25f;
+                    next = Now + (Human ? R(0.2f, 0.45f) : 0.25f);
+                    if (phase < 6 && Time.time < k.LockedUntil) return false; // 3번 틀려 잠김
                     if (phase == 0) { k.Interact(tools); phase = 1; return false; }
-                    if (phase >= 1 && phase <= 4) { GameUI.Instance.KeypadDigit(code[phase - 1] - '0'); phase++; return false; }
-                    if (phase == 5) { GameUI.Instance.KeypadSubmit(); phase = 6; return false; }
+                    if (phase == 1)
+                    {
+                        if (GameUI.Instance != null && !GameUI.Instance.PuzzleOpen) { phase = 0; return false; }
+                        for (int slot = 0; slot < 4; slot++)
+                        {
+                            int c = PuzzleState.ColorAt(slot);
+                            if (PuzzleState.NotesRead.Contains(c)) continue;
+                            string h = k.Hint();
+                            Log.AppendLine($"    t={Now:0.0} 힌트 버튼(+20초 · 소음): {PuzzleState.ColorNames[c]} 칸 → {h}");
+                            next = Now + 1f;
+                            return false; // 한 번에 하나씩
+                        }
+                        var sb = new StringBuilder();
+                        for (int slot = 0; slot < 4; slot++) sb.Append(PuzzleState.DigitOf(PuzzleState.ColorAt(slot)));
+                        code = sb.ToString();
+                        if (Human && tries == 0 && Chance(0.2f))
+                        {
+                            int at = rng.Next(4);
+                            char wrong = (char)('0' + ((code[at] - '0' + 1 + rng.Next(8)) % 10));
+                            code = code.Substring(0, at) + wrong + code.Substring(at + 1);
+                            Mistake($"키패드 오타({at + 1}번째 칸)");
+                        }
+                        typed = 0; phase = 2; return false;
+                    }
+                    if (phase == 2)
+                    {
+                        if (typed < 4) { GameUI.Instance.KeypadDigit(code[typed] - '0'); typed++; return false; }
+                        GameUI.Instance.KeypadSubmit(); tries++; phase = 3; return false;
+                    }
+                    if (phase == 3)
+                    {
+                        if (k.Solved) { phase = 6; return false; }
+                        Log.AppendLine($"    t={Now:0.0} 키패드 오답({tries}번째) — 다시 입력");
+                        next = Now + (Human ? R(1f, 2f) : 0.5f);
+                        phase = 1;
+                        return false;
+                    }
                     var door = k.doors[0];
                     return door.IsOpen;
                 }
             };
+        }
+
+        /// <summary>
+        /// 쪽지 읽기(2026-12-12 "키패드 암호도 얻는 구간"): 쪽지 앞에 서서 E — 플레이어처럼 손 닿는 거리 안에서 가장 가까운 물건을 조작한다.
+        /// 사람 대역은 10% 확률로 쪽지를 못 보고 지나친다(그 칸은 키패드에서 힌트로 연다).
+        /// </summary>
+        public static Step ReadNote(int color)
+        {
+            CodeNote n = null; float until = 0f; bool skip = false;
+            return new Step
+            {
+                name = "note " + PuzzleState.ColorNames[color],
+                enter = () =>
+                {
+                    n = null;
+                    foreach (var c in UnityEngine.Object.FindObjectsByType<CodeNote>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) if (c.color == color) n = c;
+                    until = Now + (Human ? R(0.6f, 1.4f) : 0.6f);
+                    skip = Human && Chance(0.1f);
+                    if (skip && n != null && !n.IsRead) Mistake($"{n.place}를 못 보고 지나침");
+                },
+                tick = () =>
+                {
+                    Hold(false);
+                    if (n == null) { Log.AppendLine($"    쪽지 없음: {PuzzleState.ColorNames[color]}"); return true; }
+                    if (n.IsRead || skip) return true;
+                    if (Now < until) return false;
+                    var pi = PuzzleInteractable.Nearest(player.transform.position);
+                    if (pi == n) { n.Interact(tools); Log.AppendLine($"    t={Now:0.0} 쪽지 읽음: {n.place}"); return true; }
+                    Log.AppendLine($"    t={Now:0.0} 쪽지에 손이 안 닿음: {n.place} (가장 가까운 것 {(pi != null ? pi.name : "없음")})");
+                    return true;
+                }
+            };
+        }
+
+        /// <summary>쪽지 앞에 설 자리(글씨가 보이는 쪽 1.1m — 0.85m는 경비실 CCTV 책상에 막혀 끼였다. 손 닿는 거리 1.4m)</summary>
+        public static Vector3 NoteStand(int color)
+        {
+            foreach (var c in UnityEngine.Object.FindObjectsByType<CodeNote>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                if (c.color == color) { Vector3 p = c.transform.position + c.transform.forward * 1.1f; p.y = 0f; return p; }
+            return Vector3.zero;
         }
 
         /// <summary>배전반: UI를 열고 정답 스위치를 차례로 누른다</summary>
@@ -525,10 +872,12 @@ namespace ShadowProtocol.EditorTools
                 Vector3 from = core + n * (inward ? mids[j] : mids[4 - j]);
                 Vector3 to = core + n * (inward ? mids[j + 1] : mids[3 - j]);
                 bool going = false;
+                float goAt = -1f;
                 steps.Add(new Step
                 {
                     name = $"laser beam {beam + 1} " + (inward ? "in" : "out"),
-                    enter = () => { going = false; grid = UnityEngine.Object.FindAnyObjectByType<LaserGrid>(); },
+                    target = from,
+                    enter = () => { going = false; goAt = -1f; grid = UnityEngine.Object.FindAnyObjectByType<LaserGrid>(); },
                     tick = () =>
                     {
                         var p = player.transform.position;
@@ -536,7 +885,12 @@ namespace ShadowProtocol.EditorTools
                         {
                             if (Vector3.Distance(new Vector3(p.x, 0, p.z), new Vector3(from.x, 0, from.z)) > 0.15f) { Drive(from, false, false); return false; }
                             Hold(false);
-                            if (grid.OffBeam == beam && grid.TimeToNextStep > 0.55f) going = true;
+                            if (goAt >= 0f) { if (Now < goAt) return false; going = true; } // 사람: 빔이 꺼진 걸 보고 반응하기까지
+                            else if (grid.OffBeam == beam && grid.TimeToNextStep > 0.55f)
+                            {
+                                if (Human) { goAt = Now + R(0.15f, 0.5f); return false; }
+                                going = true;
+                            }
                             else { waitAccum += Time.deltaTime; return false; }
                         }
                         Vector3 d = to - p; d.y = 0f;

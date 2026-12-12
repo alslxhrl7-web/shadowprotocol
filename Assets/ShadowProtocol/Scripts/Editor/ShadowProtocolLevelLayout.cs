@@ -148,6 +148,7 @@ namespace ShadowProtocol.EditorTools
             Box(cover, "Crate_W1", new Vector3(-12f, 0.6f, 1f), new Vector3(1.5f, 1.2f, 1.5f), M.lowCrate);
             Box(cover, "Crate_W2", new Vector3(-11f, 0.6f, -4.5f), new Vector3(1.5f, 1.2f, 1.5f), M.lowCrate);
             Box(cover, "Crate_W3", new Vector3(-11.5f, 0.75f, 8.5f), new Vector3(1.5f, 1.5f, 1.5f), M.crate);
+            Box(cover, "Crate_W4", new Vector3(-7.6f, 0.6f, 7.6f), new Vector3(1.5f, 1.2f, 1.5f), M.lowCrate); // 2026-12-12 사무동 문 앞에서 숨어 기다릴 자리
             Box(cover, "Shelf_Start", new Vector3(-10f, 1.1f, -6.75f), new Vector3(1f, 2.2f, 4.5f), M.shelf);
             Box(cover, "Crate_E1", new Vector3(5f, 0.75f, -7f), new Vector3(1.5f, 1.5f, 1.5f), M.crate);
             Box(cover, "Crate_E2", new Vector3(5f, 0.75f, 6f), new Vector3(2f, 1.5f, 2f), M.crate);
@@ -361,7 +362,8 @@ namespace ShadowProtocol.EditorTools
 
             BuildGuard(ctx, "Guard_West", new[]
             {
-                new Vector3(-6.5f, 0f, 7.5f), new Vector3(-6.5f, 0f, -6.5f), new Vector3(-1.5f, 0f, -6.5f), new Vector3(-1.5f, 0f, 7.5f)
+                // 2026-12-12: 북쪽 끝 7.5 → 4.5(사무동 문 앞이 순찰 회전점이라 쪽지 구간을 지날 틈이 없었다)
+                new Vector3(-6.5f, 0f, 4.5f), new Vector3(-6.5f, 0f, -6.5f), new Vector3(-1.5f, 0f, -6.5f), new Vector3(-1.5f, 0f, 4.5f)
             }, null);
             BuildGuard(ctx, "Guard_Center", new[]
             {

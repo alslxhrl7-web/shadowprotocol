@@ -963,7 +963,7 @@ namespace ShadowProtocol
             }
             MakeButton(k, "지우기", top, new Vector2(-120f, -530f), new Vector2(104f, 68f), () => { entry = ""; });
             MakeButton(k, "입력", top, new Vector2(120f, -530f), new Vector2(104f, 68f), KeypadSubmit);
-            MakeButton(k, "힌트 +20초", top, new Vector2(-110f, -610f), new Vector2(220f, 56f), () =>
+            MakeButton(k, "힌트 +20초·소음", top, new Vector2(-110f, -610f), new Vector2(220f, 56f), () =>
             {
                 if (curKeypad == null) return;
                 string h = curKeypad.Hint();

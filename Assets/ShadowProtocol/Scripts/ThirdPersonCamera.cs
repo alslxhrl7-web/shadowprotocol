@@ -64,7 +64,16 @@ namespace ShadowProtocol
         public float CurrentDistance => currentDist;
         public float CurrentRaise => raise;
         /// <summary>진단용(PlayTour가 카메라가 붙을 때 기록): 이번 프레임 뒤 허용 거리·위 공간·대체 자세·옆 이동·피벗 둘레 겹침</summary>
-        public string DebugState => $"뒤허용 {dbgAllowed:0.00} 최종 {dbgFinal:0.00} 들기 {raise:0.00}/{dbgWantRaise:0.00} 옆 {sideShift:0.00}/{dbgWantSide:0.00} 대체 {(dbgFallback ? 1 : 0)} 피벗겹침 {(player != null && Physics.CheckSphere(smoothPivot, collisionRadius, collisionMask, QueryTriggerInteraction.Ignore) ? 1 : 0)} 어깨-피벗 {dbgShoulder:0.00} pitch {pitch:0}";
+        public string DebugState => $"뒤허용 {dbgAllowed:0.00} 최종 {dbgFinal:0.00} 들기 {raise:0.00}/{dbgWantRaise:0.00} 옆 {sideShift:0.00}/{dbgWantSide:0.00} 대체 {(dbgFallback ? 1 : 0)} 피벗겹침 {PivotOverlapCount()} 막은것 {dbgBlocker} 어깨-피벗 {dbgShoulder:0.00} pitch {pitch:0}";
+        string dbgBlocker = "-";
+        readonly Collider[] overlapBuf = new Collider[16];
+        int PivotOverlapCount()
+        {
+            if (player == null) return 0;
+            int n = Physics.OverlapSphereNonAlloc(smoothPivot, collisionRadius, overlapBuf, collisionMask, QueryTriggerInteraction.Ignore), k = 0;
+            for (int i = 0; i < n; i++) if (!IsIgnored(overlapBuf[i])) k++;
+            return k;
+        }
         float dbgAllowed, dbgFinal, dbgWantRaise, dbgWantSide, dbgShoulder;
         bool dbgFallback;
 
@@ -220,6 +229,7 @@ namespace ShadowProtocol
             float stanceMul = Mathf.Lerp(1f, crouchDistanceScale, crouchBlend) * Mathf.Lerp(1f, runDistanceScale, runBlend);
             float want = aiming ? Mathf.Min(aimDistance, targetDist) : Mathf.Max(minDistance, targetDist * stanceMul);
             float allowed = CastDistance(shoulder, back, want);
+            dbgBlocker = allowed < want - 0.01f && lastHit != null ? lastHit.name : "-";
             float wantRaise = 0f, wantSide = 0f;
             bool fallback = false, sided = false;
             if (allowed < minCameraDistance && want > minCameraDistance)
@@ -273,10 +283,14 @@ namespace ShadowProtocol
             }
             float baseSide = Vector3.Dot(side, right);
             float wantShift = sided ? wantSide - baseSide : 0f;
-            sideShift = Mathf.Lerp(sideShift, wantShift, 1f - Mathf.Exp(-8f * dt));
+            // 2026-12-12: 뒤가 막혀 거리는 즉시 당겨지는데(벽 뚫지 않게) 들기·비키기는 천천히 따라가 그 사이 몇 프레임 동안
+            // 화면이 헬멧에 붙거나 주인공이 사라졌다(잠입 시험 22~32회 · 플레이 시험 18~25회, 모두 모퉁이 · 문틀에서 잠깐).
+            // 뒤 허용이 최소 거리보다 짧은 동안은 빠져나갈 자리로 빨리 옮긴다.
+            bool blocked = allowed < minCameraDistance && want > minCameraDistance;
+            sideShift = Mathf.Lerp(sideShift, wantShift, 1f - Mathf.Exp(-(blocked ? 22f : 8f) * dt));
             if (Mathf.Abs(sideShift) > 0.01f) shoulder = ClipOffset(smoothPivot, side + right * sideShift);
 
-            raise = Mathf.Lerp(raise, wantRaise, 1f - Mathf.Exp(-(wantRaise > raise ? 12f : 4f) * dt));
+            raise = Mathf.Lerp(raise, wantRaise, 1f - Mathf.Exp(-(wantRaise > raise ? (blocked ? 30f : 12f) : 4f) * dt));
             // 실제 어깨 지점에서 위 공간을 다시 재서 들어 올린 높이가 상인방을 넘지 않게
             float usedRaise = raise > 0.01f ? Mathf.Min(raise, CastDistance(shoulder, Vector3.up, raise)) : 0f;
             Vector3 raisedShoulder = shoulder + Vector3.up * usedRaise;
@@ -513,17 +527,19 @@ namespace ShadowProtocol
             return best;
         }
 
+        Collider lastHit;
         float CastDistance(Vector3 origin, Vector3 dir, float maxDist)
         {
             int n = Physics.SphereCastNonAlloc(origin, collisionRadius, dir, hits, maxDist, collisionMask, QueryTriggerInteraction.Ignore);
             float best = maxDist;
+            lastHit = null;
             for (int i = 0; i < n; i++)
             {
                 var c = hits[i].collider;
                 if (IsIgnored(c)) continue;
                 // 시작부터 겹친 경우(distance 0)도 당겨온다
                 float dd = Mathf.Max(0f, hits[i].distance - 0.05f);
-                if (dd < best) best = dd;
+                if (dd < best) { best = dd; lastHit = c; }
             }
             return best;
         }

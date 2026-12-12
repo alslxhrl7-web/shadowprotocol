@@ -115,7 +115,7 @@ namespace ShadowProtocol.EditorTools
             MakeNote(0, "경비실 CCTV 모니터 메모", new Vector3(-11f, 1.25f, 18.75f), 180f, false);
             MakeNote(1, "사무실 사물함 안 쪽지", new Vector3(-0.42f, 1.15f, 17.2f), 270f, false);
             MakeNote(2, "사무실 화이트보드", new Vector3(-4.8f, 1.6f, 14.52f), 0f, true);
-            MakeNote(3, "창고 상자 위 메모", new Vector3(2.4f, 1.05f, 18.25f), 180f, false);
+            MakeNote(3, ShadowProtocolLevelPatch1212.YellowNotePlace, ShadowProtocolLevelPatch1212.YellowNotePos, 180f, false); // 2026-12-12 창고 안쪽(감독관 막다른 방) → 홀 서쪽 상자
 
             // ---------- 배전반 + 덕트 환풍기 ----------
             var fanT = new GameObject("DuctFan").transform;

@@ -22,6 +22,25 @@ namespace ShadowProtocol.EditorTools
         // 홀: 남쪽(캣워크 아래) → 동쪽 벽 → 서버실 정문 앞(정문 경비 등 뒤)
         static readonly Vector3[] HallToVaultDoor = { V(-12.2f, -10.4f), V(-3f, -10.4f), V(4.5f, -10.4f), V(10.4f, -10.2f), V(10.4f, -2.4f), V(13.4f, -1.2f), V(13.4f, 5.2f), V(13.3f, 9.6f) };
 
+        /// <summary>숨을 곳(2026-12-12): 사무동 방 안쪽 · 홀 그늘 모퉁이 · 야드. 위험해지면 봇이 가까운 곳으로 숨는다(사람처럼)</summary>
+        static void SetHidePoints()
+        {
+            var h = ShadowProtocolBot.HidePoints;
+            h.Clear();
+            h.Add(("경비실 안", V(-12.6f, 16.4f)));
+            h.Add(("사무실 안쪽", V(-1.5f, 18f)));
+            h.Add(("사무실 문 옆", V(-4.8f, 16.2f)));
+            h.Add(("창고 안", V(2.7f, 16.6f)));
+            h.Add(("복도 서쪽 문 밖", V(-15.5f, 13f)));
+            h.Add(("홀 입구 그늘", V(-13.6f, -0.6f)));
+            h.Add(("홀 서쪽 상자 옆", V(-10.4f, 7.0f)));
+            h.Add(("사무동 문 앞 상자 뒤", V(-8.4f, 8.9f)));
+            h.Add(("홀 남서 모퉁이", V(-12.2f, -10.4f)));
+            h.Add(("A 구역 선반 옆", V(-8.6f, -4.5f)));
+            h.Add(("홀 남쪽 벽", V(-3f, -10.4f)));
+            h.Add(("홀 동남 모퉁이", V(10.4f, -10.2f)));
+        }
+
         static void AddMoves(List<Step> s, IEnumerable<Vector3> pts, bool crouch = true)
         {
             foreach (var p in pts) s.Add(Move(p, crouch));
@@ -53,8 +72,30 @@ namespace ShadowProtocol.EditorTools
         public static List<Step> HallQuiet()
         {
             var s = new List<Step>();
+            SetHidePoints();
             AddMoves(s, YardToFront);
-            AddMoves(s, HallToVaultDoor);
+            // 2026-12-12: 암호를 얻는 구간. 쪽지 없이 정문 키패드에서 힌트를 누르면 소음에 정문 경비가 돌아선다(빌드 40에서 두 번 발각)
+            // 2026-12-12 레벨 손질 뒤: 선반 A 서쪽 샛길 → 노랑 쪽지 → 상자 W4 뒤 → 사무동 문
+            s.Add(Move(V(-10.4f, 2.5f), label: "west lane"));
+            YellowNoteHall(s);
+            s.Add(Move(V(-5.3f, 9.5f), label: "office door (hall side)"));
+            s.Add(Move(V(-5.3f, 12.7f), label: "office corridor"));
+            s.Add(Move(V(-11.3f, 13.2f)));
+            NotesTour(s);
+            s.Add(Move(V(-5.3f, 12.7f), label: "back to office door"));
+            s.Add(Move(V(-5.3f, 9.5f)));
+            s.Add(Move(V(-8.4f, 8.9f)));
+            s.Add(Move(V(-10.4f, 2.5f), label: "west lane (back)"));
+            // 2026-12-12 빌드 46: 홀 남쪽 벽은 홀 감독관(Guard_Center) 순찰로, (10.4, -10.2)는 그 회전점이라 쪽지 구간 뒤 시간대에 늘 마주쳤다.
+            // 사람처럼 캣워크(어둡고 경비 머리 위)로 홀을 건넌다 — 탈출 때 쓰는 길과 같은 길
+            s.Add(Move(V(-13f, -1.6f), label: "ramp W foot"));
+            s.Add(Move(V(-13f, -9.8f, 3.2f), crouch: true, nav: false, label: "ramp W up"));
+            s.Add(Move(V(0f, -10.1f, 3.2f), crouch: true, nav: false, label: "catwalk mid (in)"));
+            s.Add(Move(V(14f, -9.7f, 3.2f), crouch: true, nav: false, label: "catwalk east end"));
+            s.Add(Move(V(14f, -2.0f), crouch: true, nav: false, label: "ramp E down"));
+            s.Add(Move(V(14f, -1.6f)));
+            s.Add(Move(V(13.4f, 5.2f)));
+            s.Add(Move(V(13.3f, 9.6f)));
             s.Add(Move(V(11.5f, 10.25f), crouch: true, nav: false, hold: 5f, label: "front keypad", standAfter: true)); // 키패드는 서서 조작
             s.Add(Keypad("Keypad_Front"));
             VaultAndBack(s, V(10f, 12.7f), V(10f, 14.2f));
@@ -82,6 +123,7 @@ namespace ShadowProtocol.EditorTools
         public static List<Step> OfficeTools()
         {
             var s = new List<Step>();
+            SetHidePoints();
             AddMoves(s, YardToOffice);
             s.Add(Move(V(-11.3f, 13.2f)));
             s.Add(Move(V(-3.3f, 16.2f), label: "hide in office"));
@@ -103,6 +145,76 @@ namespace ShadowProtocol.EditorTools
             // 무전 확인하러 온 홀 동쪽 경비(Guard_Vault)가 순찰로 돌아갈 때까지 서버실 안에서 기다린다(웅크림 1.25 m/s에서 복도에서 마주침)
             VaultAndBack(s, V(7.2f, 13.2f), V(8.8f, 13.6f), () => { var g = G("Guard_Vault"); return g == null || g.IsKnockedOut || g.State == GuardState.Patrol; }, "east guard back on patrol");
             // 서버실 문 앞으로 나가기 전에 안전 확인(무전 확인하러 온 홀 동쪽 경비가 복도에 있으면 서버실 안에서 기다린다. 웅크림 1.25 m/s에서 마주쳤음)
+            s.Add(Move(V(6.9f, 12.9f), crouch: true, nav: false, hold: 1.5f));
+            s.Add(Move(V(4.2f, 12.9f), crouch: true, nav: false, hold: 2f));
+            s.Add(Move(V(-3.3f, 13.1f)));
+            s.Add(Move(V(-11.3f, 13.2f)));
+            AddMoves(s, Rev(YardToOffice));
+            s.Add(Move(Start, label: "extraction"));
+            s.Add(WaitSeconds(2f));
+            return s;
+        }
+
+        /// <summary>
+        /// 경로 3(암호 얻기, 2026-12-12 사용자 "키패드 암호도 얻는 구간도 만들고"): 야드 → 사무동 서쪽 문 →
+        /// 경비실 CCTV 메모(빨강) → 사무실 화이트보드(초록) · 사물함 쪽지(파랑) → 홀 서쪽 상자 메모(노랑, 2026-12-12 이동) → 읽은 숫자로 옆문 키패드 →
+        /// 서버실 레이저 → 코어 → 사무동으로 탈출. 도구(제압 · 끌기)는 쓰지 않는다 — 감독관이 사무동을 도는 사이를 피해 다녀야 한다.
+        /// </summary>
+        /// <summary>사무동 복도에서 쪽지 세 장(경비실 → 사무실 화이트보드 · 사물함)을 읽고 사무실 앞 복도(-3.3, 13.1)에서 끝난다</summary>
+        static void NotesTour(List<Step> s)
+        {
+            // 경비실
+            s.Add(Move(V(-11.3f, 15.6f), label: "guard room"));
+            s.Add(Move(NoteStand(0), label: "red note (CCTV)", standAfter: true));
+            s.Add(ReadNote(0));
+            s.Add(Move(V(-11.3f, 13.2f), label: "guard room out"));
+            // 사무실(화이트보드 → 사물함)
+            s.Add(Move(V(-3.3f, 13.1f)));
+            s.Add(Move(V(-3.3f, 15.8f), label: "office"));
+            s.Add(Move(NoteStand(2), label: "green note (whiteboard)", standAfter: true));
+            s.Add(ReadNote(2));
+            s.Add(Move(NoteStand(1), label: "blue note (locker)", standAfter: true));
+            s.Add(ReadNote(1));
+            s.Add(Move(V(-3.3f, 13.1f), label: "office out"));
+            // 노랑 쪽지는 2026-12-12부터 홀 서쪽 상자(YellowNoteHall)
+        }
+
+        /// <summary>홀 서쪽 상자의 노랑 쪽지(2026-12-12 레벨 손질). 사무동 문(홀 쪽) 앞 Crate_W4 뒤에서 시작 · 끝</summary>
+        static void YellowNoteHall(List<Step> s)
+        {
+            s.Add(Move(V(-10.4f, 7.0f), label: "west lane north"));
+            s.Add(Move(NoteStand(3), label: "yellow note (hall crate)", standAfter: true));
+            s.Add(ReadNote(3));
+            s.Add(Move(V(-8.4f, 8.9f), label: "behind crate W4"));
+        }
+
+        public static List<Step> CodeRoute()
+        {
+            var s = new List<Step>();
+            SetHidePoints();
+            AddMoves(s, YardToOffice);
+            s.Add(Move(V(-11.3f, 13.2f), label: "office corridor west"));
+            NotesTour(s);
+            // 노랑 쪽지(홀 서쪽 상자)를 읽고 사무동으로 돌아온다
+            s.Add(Move(V(-5.3f, 12.7f), label: "office door (corridor side)"));
+            s.Add(Move(V(-5.3f, 9.5f), label: "office door (hall side)"));
+            s.Add(Move(V(-8.4f, 8.9f)));
+            YellowNoteHall(s);
+            s.Add(Move(V(-5.3f, 9.5f)));
+            s.Add(Move(V(-5.3f, 12.7f)));
+            // 사무실에 숨어 있다가 감독관이 창고 안으로 들어가 북쪽을 보는 사이 옆문으로(레벨이 의도한 틈). (-1, 13.1)은 감독관 순찰 지점이라 서 있으면 안 된다(빌드 46)
+            s.Add(Move(V(-3.3f, 13.1f)));
+            s.Add(Move(V(-3.3f, 16.2f), label: "hide in office"));
+            s.Add(WaitUntil("supervisor inside storage", () =>
+            {
+                var g = G("Guard_Office");
+                return g == null || g.IsKnockedOut || (g.State == GuardState.Patrol && g.transform.position.z > 15.3f);
+            }));
+            s.Add(Move(V(-3.3f, 13.1f), check: false, label: "office out"));
+            // 옆문 키패드(읽은 숫자로, 모르는 칸은 힌트)
+            s.Add(Move(V(4.4f, 12.75f), hold: 5f, label: "side keypad", standAfter: true));
+            s.Add(Keypad("Keypad_Side"));
+            VaultAndBack(s, V(7.2f, 13.2f), V(8.8f, 13.6f), () => { var g = G("Guard_Vault"); return g == null || g.IsKnockedOut || g.State == GuardState.Patrol; }, "east guard back on patrol");
             s.Add(Move(V(6.9f, 12.9f), crouch: true, nav: false, hold: 1.5f));
             s.Add(Move(V(4.2f, 12.9f), crouch: true, nav: false, hold: 2f));
             s.Add(Move(V(-3.3f, 13.1f)));
