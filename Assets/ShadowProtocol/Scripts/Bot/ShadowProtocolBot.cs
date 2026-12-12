@@ -544,7 +544,10 @@ namespace ShadowProtocol.EditorTools
             Vector3 tgt = p + Vector3.up * (crouch ? 0.6f : 1.0f);
             Vector3 flat = tgt - eye; flat.y = 0f;
             float dist = flat.magnitude;
-            if (dist < 2.3f) return true;
+            float up = tgt.y - eye.y;
+            // GuardAI.EvaluateSight와 같은 위아래 제한(2026-12-12): 머리 위 높은 곳은 올려다보는 각이 한계를 넘으면 안 보인다
+            if (up > 1.2f && Mathf.Atan2(up, Mathf.Max(dist, 0.01f)) * Mathf.Rad2Deg > (hostile ? 60f : g.lookUpLimit) - 3f) return false;
+            if (dist < 2.3f && Mathf.Abs(up) < 1.5f) return true;
             float light = Mathf.Lerp(g.darkRangeFactor, g.brightRangeFactor, Mathf.Clamp01(LightZone.BrightnessAt(tgt)));
             float range = g.viewDistance * (hostile ? 1.3f : 1f) * (crouch ? 0.6f : 1f) * light + 1.5f;
             if (dist > range) return false;
@@ -885,10 +888,20 @@ namespace ShadowProtocol.EditorTools
                         {
                             if (Vector3.Distance(new Vector3(p.x, 0, p.z), new Vector3(from.x, 0, from.z)) > 0.15f) { Drive(from, false, false); return false; }
                             Hold(false);
-                            if (goAt >= 0f) { if (Now < goAt) return false; going = true; } // 사람: 빔이 꺼진 걸 보고 반응하기까지
+                            if (goAt >= 0f)
+                            {
+                                if (Now < goAt) return false; // 사람: 빔이 꺼진 걸 보고 반응하기까지
+                                // 사람은 늦었다 싶으면 한 바퀴 더 기다린다(가끔은 그냥 들어가는 실수). 2026-12-12 빌드 49: 남은 시간을 안 보고 들어가 거의 매번 닿았다
+                                if (grid.OffBeam != beam || grid.TimeToNextStep < 0.7f)
+                                {
+                                    if (!Chance(0.2f)) { goAt = -1f; Log.AppendLine($"    t={Now:0.0} 레이저 {beam + 1}번: 늦어서 다음 차례 기다림"); return false; }
+                                    Mistake($"레이저 {beam + 1}번에 늦게 들어감(남은 {grid.TimeToNextStep:0.00}초)");
+                                }
+                                going = true;
+                            }
                             else if (grid.OffBeam == beam && grid.TimeToNextStep > 0.55f)
                             {
-                                if (Human) { goAt = Now + R(0.15f, 0.5f); return false; }
+                                if (Human) { goAt = Now + R(0.1f, 0.35f); return false; } // 박자음을 세며 준비하므로 반응이 짧다
                                 going = true;
                             }
                             else { waitAccum += Time.deltaTime; return false; }

@@ -436,6 +436,37 @@ namespace ShadowProtocol
         /// 주인공 시선 확인(2026-12-12): 홀에 세우고 정면 가까이에서 두 장 — 볼 대상 없음 / 앞쪽 왼편 4.5m에 경비.
         /// 정면 사진(08)은 경비 AI를 꺼 두어 고개를 돌릴 대상이 없어 시선이 한 번도 찍히지 않았다.
         /// </summary>
+        /// <summary>2026-12-12 레벨 손질 확인: 홀 서쪽 상자의 노랑 쪽지 · 사무동 문 앞 새 상자(Crate_W4). 주인공을 쪽지 앞에 세우고 3인칭 눈높이 뒤에서 찍는다</summary>
+        IEnumerator LevelShots(PlayerController player, ThirdPersonCamera tpc, string dir, StringBuilder line)
+        {
+            var cc = player.GetComponent<CharacterController>();
+            var shots = new[]
+            {
+                (name: "29_yellow_note", stand: new Vector3(-11.5f, 0.05f, 6.5f), yaw: 0f, cam: new Vector3(-10.6f, 1.75f, 4.4f), look: new Vector3(-11.5f, 1.0f, 7.8f)),
+                (name: "30_crate_w4", stand: new Vector3(-8.4f, 0.05f, 8.9f), yaw: 90f, cam: new Vector3(-9.6f, 1.9f, 3.2f), look: new Vector3(-7.4f, 0.6f, 8.4f)),
+            };
+            if (tpc != null) tpc.enabled = false;
+            foreach (var s in shots)
+            {
+                if (cc != null) cc.enabled = false;
+                player.transform.SetPositionAndRotation(s.stand, Quaternion.Euler(0f, s.yaw, 0f));
+                Physics.SyncTransforms();
+                if (cc != null) cc.enabled = true;
+                float t = 0f;
+                while (t < 1.5f)
+                {
+                    if (Camera.main != null) Camera.main.transform.SetPositionAndRotation(s.cam, Quaternion.LookRotation(s.look - s.cam));
+                    yield return null;
+                    t += Time.unscaledDeltaTime;
+                }
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, "hdrp_" + s.name + ".png"), 1);
+                yield return null; yield return null;
+                yield return new WaitForEndOfFrame();
+                line.Append($" {s.name}");
+            }
+            if (tpc != null) tpc.enabled = true;
+        }
+
         IEnumerator LookShots(PlayerController player, ThirdPersonCamera tpc, string dir, StringBuilder line)
         {
             var pose = player.GetComponentInChildren<CharacterProceduralPose>();
@@ -551,6 +582,7 @@ namespace ShadowProtocol
             foreach (var c in canvases) if (c != null) c.enabled = true;
             if (HasArg("-autotest-story")) yield return StoryShots(player, dir);
             yield return LookShots(player, tpc, dir, line);
+            yield return LevelShots(player, tpc, dir, line);
             Debug.Log($"[AutoTest] 시점별 GPU 시간({Screen.width}×{Screen.height}):{line} → 캡처 {dir}");
         }
     }

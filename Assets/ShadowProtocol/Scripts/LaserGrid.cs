@@ -20,6 +20,9 @@ namespace ShadowProtocol
         public float stepSeconds = 1.1f;
         public float hitRadius = 0.32f;
         public float alarmRadius = 30f;
+        [Tooltip("판마다 첫 접촉 몇 번은 경고만(2026-12-12: 1.1초 틈에 사람 반응 0.2~0.5초 — 한 번 스치면 경비 전원이 막다른 금고로 와 그 판이 끝났다)")]
+        public int warnings = 1;
+        public int Warnings { get; private set; }
         public PlayerController player;
         public int[] order = { 0, 2, 1, 3 };
 
@@ -99,6 +102,16 @@ namespace ShadowProtocol
 
         void Trip(int beam, Vector3 p)
         {
+            if (Warnings < warnings)
+            {
+                Warnings++;
+                cooldown = 1.5f;
+                var a0 = AudioManager.Instance;
+                if (a0 != null) a0.PlayAt(a0.uiClick, p + Vector3.up, 1f, 1f, 12f, 1.9f);
+                if (GameUI.Instance != null) GameUI.Instance.ShowTutorial("<b>센서 경고</b> — 빔을 스쳤다. <color=#FF6060>한 번 더 닿으면 경보</color>가 울린다. 꺼진 줄만 지나라", 4f);
+                Debug.Log($"[ShadowProtocol] 레이저 {beam + 1}번 스침 → 경고만({Warnings}/{warnings})");
+                return;
+            }
             cooldown = 4f;
             Trips++;
             var am = AudioManager.Instance;

@@ -41,6 +41,9 @@ namespace ShadowProtocol
         public float scanAngle = 55f;
         public float scanSpeed = 0.6f;
 
+        [Tooltip("올려다보는 시야 한계(도). 캣워크 바로 아래에서는 못 본다")]
+        public float lookUpLimit = 35f;
+
         [Header("Light")]
         [Tooltip("플레이어 위치 밝기 0→1일 때 시야 거리 배율")]
         public float darkRangeFactor = 0.6f;
@@ -446,7 +449,10 @@ namespace ShadowProtocol
             float halfAngle = viewAngle * 0.5f;
             float angle = dist > 0.001f ? Vector3.Angle(transform.forward, flat) : 0f;
             bool inCone = angle <= halfAngle;
-            bool felt = dist <= proximityRadius * (player.IsCrouching ? 0.6f : 1f);
+            // 2026-12-12: 위아래 시야 제한이 없어 캣워크(높은 길) 바로 아래 경비가 3.2m 머리 위를 정면처럼 봤다.
+            // 사람은 걸으며 거의 올려다보지 않는다: 눈보다 1.2m 넘게 위면 올려다보는 각이 lookUpLimit(경보 중 60°)을 넘을 때 못 본다
+            if (toPlayer.y > 1.2f && Mathf.Atan2(toPlayer.y, Mathf.Max(dist, 0.01f)) * Mathf.Rad2Deg > (State == GuardState.Alert ? 60f : lookUpLimit)) inCone = false;
+            bool felt = Mathf.Abs(toPlayer.y) < 1.5f && dist <= proximityRadius * (player.IsCrouching ? 0.6f : 1f);
             if (!inCone && !felt) return 0f;
 
             if (!HasLineOfSight(eye, player.HeadPoint) && !HasLineOfSight(eye, player.CenterPoint))

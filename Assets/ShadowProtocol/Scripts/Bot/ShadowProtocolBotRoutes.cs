@@ -69,6 +69,10 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>경로 1(도구 없음): 정면 하역문 → 홀 남쪽·동쪽 벽 → 정문 경비 등 뒤의 키패드(UI 흐름) → 레이저 격자 → 코어 → 같은 길로 탈출</summary>
+        /// <summary>홀을 건너는 길: false = 캣워크(기본), true = 남쪽 바닥. 다시 하기에서 직전 실패가 건너는 구간이면 바꾼다
+        /// (사람처럼. 적응형 지휘가 잡힌 자리로 순찰을 옮겨 같은 길은 같은 자리에서 또 잡혔다, 빌드 49)</summary>
+        public static bool HallFloor;
+
         public static List<Step> HallQuiet()
         {
             var s = new List<Step>();
@@ -88,14 +92,18 @@ namespace ShadowProtocol.EditorTools
             s.Add(Move(V(-10.4f, 2.5f), label: "west lane (back)"));
             // 2026-12-12 빌드 46: 홀 남쪽 벽은 홀 감독관(Guard_Center) 순찰로, (10.4, -10.2)는 그 회전점이라 쪽지 구간 뒤 시간대에 늘 마주쳤다.
             // 사람처럼 캣워크(어둡고 경비 머리 위)로 홀을 건넌다 — 탈출 때 쓰는 길과 같은 길
-            s.Add(Move(V(-13f, -1.6f), label: "ramp W foot"));
-            s.Add(Move(V(-13f, -9.8f, 3.2f), crouch: true, nav: false, label: "ramp W up"));
-            s.Add(Move(V(0f, -10.1f, 3.2f), crouch: true, nav: false, label: "catwalk mid (in)"));
-            s.Add(Move(V(14f, -9.7f, 3.2f), crouch: true, nav: false, label: "catwalk east end"));
-            s.Add(Move(V(14f, -2.0f), crouch: true, nav: false, label: "ramp E down"));
-            s.Add(Move(V(14f, -1.6f)));
-            s.Add(Move(V(13.4f, 5.2f)));
-            s.Add(Move(V(13.3f, 9.6f)));
+            if (HallFloor) AddMoves(s, HallToVaultDoor);
+            else
+            {
+                s.Add(Move(V(-13f, -1.6f), label: "ramp W foot"));
+                s.Add(Move(V(-13f, -9.8f, 3.2f), crouch: true, nav: false, label: "ramp W up"));
+                s.Add(Move(V(0f, -10.1f, 3.2f), crouch: true, nav: false, label: "catwalk mid (in)"));
+                s.Add(Move(V(14f, -9.7f, 3.2f), crouch: true, nav: false, label: "catwalk east end"));
+                s.Add(Move(V(14f, -2.0f), crouch: true, nav: false, label: "ramp E down"));
+                s.Add(Move(V(14f, -1.6f)));
+                s.Add(Move(V(13.4f, 5.2f)));
+                s.Add(Move(V(13.3f, 9.6f)));
+            }
             s.Add(Move(V(11.5f, 10.25f), crouch: true, nav: false, hold: 5f, label: "front keypad", standAfter: true)); // 키패드는 서서 조작
             s.Add(Keypad("Keypad_Front"));
             VaultAndBack(s, V(10f, 12.7f), V(10f, 14.2f));

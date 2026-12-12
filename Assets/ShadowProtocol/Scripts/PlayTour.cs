@@ -270,6 +270,8 @@ namespace ShadowProtocol
             yield return new WaitForSeconds(2.5f);
             Shot("fail", $"실패_{attempt}");
             int failIdx = ShadowProtocol.EditorTools.ShadowProtocolBot.StepIndex;
+            Vector3 failPos = player != null ? player.transform.position : Vector3.zero;
+            string failName = failIdx < steps.Count ? steps[failIdx].name : "";
             var oldGm = GameManager.Instance;
             if (oldGm != null) oldGm.Restart();
             float wait = 0f;
@@ -285,6 +287,16 @@ namespace ShadowProtocol
             camYaw = tpc != null ? tpc.Yaw : player.transform.eulerAngles.y;
             lastDet = gm != null ? gm.Detections : 0;
             attempt++;
+            // 사람처럼 길 바꾸기: 홀을 건너다(캣워크 · 남쪽 바닥) 잡혔으면 다음엔 다른 길(적응형 지휘가 그 자리로 순찰을 옮긴다)
+            if (route != "office" && route != "code"
+                && (failName.Contains("catwalk") || failName.Contains("ramp") || (failPos.z < -7f && failPos.x > -12.5f && failPos.x < 14f)))
+            {
+                ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallFloor = !ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallFloor;
+                steps = ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallQuiet();
+                ShadowProtocol.EditorTools.ShadowProtocolBot.Steps = steps;
+                // 건너기 앞 단계들은 두 길이 같으므로 failIdx는 그대로 쓴다
+                attempts.Add($"  → 길 바꿈: 홀을 {(ShadowProtocol.EditorTools.ShadowProtocolBotRoutes.HallFloor ? "남쪽 바닥" : "캣워크")}으로");
+            }
             int resume = ShadowProtocol.EditorTools.ShadowProtocolBot.NearestStep(player.transform.position, failIdx);
             Debug.Log($"[PlayTour] {attempt}회차: 체크포인트({player.transform.position:F1})에서 다시, 단계 {resume}부터");
             ShadowProtocol.EditorTools.ShadowProtocolBot.ResumeAt(resume);
