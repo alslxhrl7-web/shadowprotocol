@@ -822,14 +822,60 @@ namespace ShadowProtocol
             upper.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(fr.normalized, to), Mathf.Clamp01(w)) * upper.rotation;
         }
 
+        // 2026-12-12 웅크린 다리 모양(사용자 "골반·다리 움직임이 사람 같지 않다", "복장에 맞춰서 움직이게"): 측정(Playtest "웅크려")해 보니
+        // 웅크려 걸을 때 뒤에서 미는 다리의 무릎 관절이 바닥 위 0.17m까지 내려가(무릎 보호대가 바닥을 끌 높이) 무릎으로 기는 모양이었고,
+        // 골반이 진행 방향에서 16°까지 돌아갔다. 계산(골반 관절 높이·발 뒤 거리 → 무릎 높이)이 측정과 맞아, 원인은 낮은 골반(서 있을 때의 70%).
+        // → 걷는 동안 골반을 0.08m 더 올리고(crouchWalkExtraRaise, 0.71 → 약 0.79m = 서 있을 때의 78%), 골반 돌림·기울기는 사람 범위 밖만 되돌리며(상체 그대로),
+        //   두 발 간격이 고관절 간격의 crouchMaxWidth배를 넘으면 안쪽으로 당긴다. 무릎 방향을 돌리는 보정은 측정값이 그대로여서 뺐다.
+        [Header("웅크린 다리 모양(2026-12-12)")]
+        [Tooltip("두 발 좌우 간격 상한(고관절 간격의 배수)")]
+        public float crouchMaxWidth = 1.5f;
+        [Tooltip("걷는 동안 골반을 crouchStrideHipRaise에 더해 올림(m). 씬에 저장된 값과 따로 두려고 새 항목으로 뺐다")]
+        public float crouchWalkExtraRaise = 0.08f;
+
+        [Tooltip("웅크린 골반이 진행 방향에서 수평으로 돌아가도 되는 각(도). 넘는 만큼 되돌림(상체는 그대로)")]
+        public float crouchPelvisYawMax = 10f;
+        [Tooltip("웅크린 골반이 옆으로 기울어도 되는 각(도)")]
+        public float crouchPelvisRollMax = 8f;
+        /// <summary>시험용: 다리 모양 보정을 끈다(보정 전후 비교)</summary>
+        public static bool LegShapeOff;
+
+        // 골반이 진행 방향 기준으로 넘게 돌거나 기운 만큼만 되돌린다. 척추의 세계 회전은 지켜 상체는 그대로.
+        void CrouchPelvis(float w)
+        {
+            if (hips == null || spine == null || lUpperLeg == null || rUpperLeg == null) return;
+            Vector3 hR = rUpperLeg.position - lUpperLeg.position; if (hR.sqrMagnitude < 1e-4f) return;
+            Vector3 flat = hR; flat.y = 0f;
+            float yaw = Vector3.SignedAngle(mover.right, flat, Vector3.up);
+            float roll = Mathf.Asin(Mathf.Clamp(hR.normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
+            float yx = Mathf.Sign(yaw) * Mathf.Max(0f, Mathf.Abs(yaw) - crouchPelvisYawMax);
+            float rx = Mathf.Sign(roll) * Mathf.Max(0f, Mathf.Abs(roll) - crouchPelvisRollMax);
+            if (yx == 0f && rx == 0f) return;
+            Quaternion keep = spine.rotation;
+            Vector3 fwd = mover.forward; fwd.y = 0f; fwd.Normalize();
+            // roll > 0: 오른쪽 고관절이 높음 → 진행 방향 축으로 오른쪽을 내린다
+            Quaternion q = Quaternion.AngleAxis(-yx * w, Vector3.up) * Quaternion.AngleAxis(rx * w, fwd);
+            hips.rotation = q * hips.rotation;
+            spine.rotation = keep;
+        }
+
+        void CrouchNarrowFeet(ref Vector3 lp, ref Vector3 rp, Vector3 lr2, float w)
+        {
+            float hipW = Vector3.Dot(rUpperLeg.position - lUpperLeg.position, lr2);
+            if (hipW < 0.05f) return;
+            float gap = Vector3.Dot(rp - lp, lr2), max = hipW * crouchMaxWidth;
+            if (gap > max) { float d = (gap - max) * 0.5f * w; lp += lr2 * d; rp -= lr2 * d; }
+        }
+
         void ApplyStealthCrouch(Vector3 right, float w)
         {
             // 1) 클립이 딛은 발 위치·방향 기억 → 2) 골반 올림 → 3) 다리 IK로 발을 원래 자리에(미끄러짐 없음, 무릎이 덜 굽음)
             float mv = player != null ? player.PlanarVelocity.magnitude : 0f;
             crouchMoveW = Mathf.MoveTowards(crouchMoveW, mv > 0.25f ? 1f : 0f, Time.deltaTime * 4f);
             float stride = Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * w);
-            float raise = stealthHipRaise + crouchStrideHipRaise * crouchMoveW;
-            if (hips != null && (raise > 0f || stride < 0.999f) && lUpperLeg != null && lLowerLeg != null && lFoot != null && rUpperLeg != null && rLowerLeg != null && rFoot != null)
+            float raise = stealthHipRaise + (crouchStrideHipRaise + (LegShapeOff ? 0f : crouchWalkExtraRaise)) * crouchMoveW;
+            bool shape = !LegShapeOff && player != null && popBones != null;
+            if (hips != null && (raise > 0f || stride < 0.999f || shape) && lUpperLeg != null && lLowerLeg != null && lFoot != null && rUpperLeg != null && rLowerLeg != null && rFoot != null)
             {
                 Vector3 lp = lFoot.position, rp = rFoot.position;
                 Quaternion lr = lFoot.rotation, rr = rFoot.rotation;
@@ -845,7 +891,9 @@ namespace ShadowProtocol
                     lr2.Normalize();
                     float gap = Vector3.Dot(rp - lp, lr2);
                     if (gap < crouchMinFootGap) { float d = (crouchMinFootGap - gap) * 0.5f * w; lp -= lr2 * d; rp += lr2 * d; }
+                    if (shape) CrouchNarrowFeet(ref lp, ref rp, lr2, w);
                 }
+                if (shape) CrouchPelvis(w * crouchMoveW); // 꿇은 대기(한쪽 무릎)는 골반이 기우는 게 맞다 → 걷는 동안만
                 hips.position += Vector3.up * (raise * w);
                 if (player != null && popBones != null)
                 {

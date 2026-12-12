@@ -143,6 +143,11 @@ namespace ShadowProtocol.EditorTools
         static int crouchChanges;
         static double crouchMoveSpeed, crouchMoveHips, standMoveHips; static int crouchMoveN, standMoveN;
         static float crouchSpeedMin = 99f;
+        // 2026-12-12 다리 모양(사용자 "골반·다리 움직임이 사람 같지 않다"): 골반 기준 허벅지 굽힘·벌림, 무릎이 발보다 바깥으로 나간 거리, 두 발 간격/고관절 간격
+        class LegStat { public double flex, abd, kneeOut, width, hipH, yaw, roll; public float abdMax, kneeOutMax, widthMax, yawMax, rollMax, kneeLow = 9f, toeLow = 9f; public int n; public string lowWhy = ""; }
+        static readonly Dictionary<string, LegStat> legStats = new Dictionary<string, LegStat>();
+        static readonly HashSet<string> legShots = new HashSet<string>();
+        public static string LegShotPrefix = "leg";
 
         public static List<Act> CrouchWalk()
         {
@@ -259,6 +264,79 @@ namespace ShadowProtocol.EditorTools
                 if (c && crouchSince > 0.6f) { crouchMoveSpeed += speed; crouchMoveHips += hips; crouchMoveN++; crouchSpeedMin = Mathf.Min(crouchSpeedMin, speed); }
                 else if (!c && standSince > 0.6f && !a.run) { standMoveHips += hips; standMoveN++; }
             }
+            LegShape(a, mv, c);
+        }
+
+        static void LegShape(Act a, Vector2 mv, bool c)
+        {
+            if (anim == null || Time.time - actStart < 0.5f) return;
+            Transform H = anim.GetBoneTransform(HumanBodyBones.Hips);
+            Transform[] up = { anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg), anim.GetBoneTransform(HumanBodyBones.RightUpperLeg) };
+            Transform[] lo = { anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg), anim.GetBoneTransform(HumanBodyBones.RightLowerLeg) };
+            Transform[] ft = { anim.GetBoneTransform(HumanBodyBones.LeftFoot), anim.GetBoneTransform(HumanBodyBones.RightFoot) };
+            if (H == null || up[0] == null || up[1] == null || lo[0] == null || lo[1] == null || ft[0] == null || ft[1] == null) return;
+            // 골반 틀: 오른쪽 = 두 고관절을 잇는 방향(수평), 위 = 세계 위, 앞 = 몸 앞
+            Vector3 hR = up[1].position - up[0].position; hR.y = 0f; float hipW = hR.magnitude; if (hipW < 1e-3f) return; hR /= hipW;
+            Vector3 hU = Vector3.up, hF = Vector3.Cross(hR, hU);
+            if (Vector3.Dot(hF, player.transform.forward) < 0f) hF = -hF;
+            string key = !c ? (mv.sqrMagnitude > 0.1f ? (a.run ? "서서 달리기" : "서서 걷기") : "서서 대기")
+                            : (mv.sqrMagnitude > 0.1f ? (a.turnRate != 0f ? "웅크려 돌기" : "웅크려 걷기") : "웅크려 대기");
+            if (!legStats.TryGetValue(key, out var st)) legStats[key] = st = new LegStat();
+            float flexS = 0f, abdS = 0f, koS = 0f;
+            for (int s2 = 0; s2 < 2; s2++)
+            {
+                Vector3 outDir = s2 == 0 ? -hR : hR;
+                Vector3 d = (lo[s2].position - up[s2].position).normalized;
+                float flex = Mathf.Atan2(Vector3.Dot(d, hF), -Vector3.Dot(d, hU)) * Mathf.Rad2Deg;
+                float abd = Mathf.Asin(Mathf.Clamp(Vector3.Dot(d, outDir), -1f, 1f)) * Mathf.Rad2Deg;
+                float kneeOut = Vector3.Dot(lo[s2].position - ft[s2].position, outDir); // + 무릎이 발목보다 바깥
+                flexS += flex; abdS += abd; koS += kneeOut;
+                st.abdMax = Mathf.Max(st.abdMax, abd); st.kneeOutMax = Mathf.Max(st.kneeOutMax, kneeOut);
+            }
+            float width = Vector3.Dot(ft[1].position - ft[0].position, hR) / hipW;
+            st.flex += flexS * 0.5f; st.abd += abdS * 0.5f; st.kneeOut += koS * 0.5f; st.width += width; st.widthMax = Mathf.Max(st.widthMax, width);
+            st.hipH += H.position.y - player.transform.position.y; st.n++;
+            Vector3 hr3 = up[1].position - up[0].position;
+            float pyaw = Mathf.Abs(Vector3.SignedAngle(player.transform.right, hR, Vector3.up));
+            float proll = Mathf.Abs(Mathf.Asin(Mathf.Clamp(hr3.normalized.y, -1f, 1f)) * Mathf.Rad2Deg);
+            st.yaw += pyaw; st.roll += proll; st.yawMax = Mathf.Max(st.yawMax, pyaw); st.rollMax = Mathf.Max(st.rollMax, proll);
+            for (int s4 = 0; s4 < 2; s4++)
+            {
+                Transform tb = anim.GetBoneTransform(s4 == 0 ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
+                if (tb != null) st.toeLow = Mathf.Min(st.toeLow, tb.position.y - player.transform.position.y);
+            }
+            for (int s3 = 0; s3 < 2; s3++)
+            {
+                float g0 = player.transform.position.y, kh = lo[s3].position.y - g0;
+                if (kh < st.kneeLow)
+                {
+                    st.kneeLow = kh;
+                    Vector3 th = lo[s3].position - up[s3].position, sh = ft[s3].position - lo[s3].position;
+                    Transform toe = anim.GetBoneTransform(s3 == 0 ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
+                    float phi = Mathf.Atan2(Vector3.Dot(th, player.transform.forward), -th.y) * Mathf.Rad2Deg;
+                    st.lowWhy = $"F{Frame} {(s3 == 0 ? "왼" : "오른")} 무릎 {kh:0.00} 발목 {ft[s3].position.y - g0:0.00} 발끝 {(toe != null ? toe.position.y - g0 : -1f):0.00} 반대 발목 {ft[1 - s3].position.y - g0:0.00} 허벅지 앞 {phi:0}° 무릎 굽힘 {Vector3.Angle(th, sh):0}° 발목 앞뒤 {Vector3.Dot(ft[s3].position - up[s3].position, player.transform.forward):0.00} [{a.name}]";
+                }
+            }
+            // 자세 사진(앞·옆·뒤): 단계마다 한 번, 0.9초쯤
+            if (!legShots.Contains(a.name) && Time.time - actStart > 0.9f && (a.name == "서서 걷기" || a.name == "걷다 웅크려 걷기" || a.name == "웅크려 동쪽" || a.name == "웅크려 원 그리기"))
+            {
+                legShots.Add(a.name);
+                string tag = a.name == "서서 걷기" ? "stand_walk" : a.name == "걷다 웅크려 걷기" ? "crouch_walk" : a.name == "웅크려 동쪽" ? "crouch_walk_e" : "crouch_turn";
+                log.AppendLine($"t={Time.time:0.00} 자세 사진 {LegShotPrefix}_{tag}: " + ShadowProtocolPoseShot.Take($"{LegShotPrefix}_{tag}", 2.6f, 640, c ? 0.5f : 0.9f).Replace("\n", " "));
+            }
+        }
+
+        static string LegSummary()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("[다리 모양] 골반 기준 허벅지 굽힘·벌림(°), 무릎이 발목보다 바깥(cm), 두 발 간격 ÷ 고관절 간격, 골반 높이(m)");
+            foreach (var kv in legStats)
+            {
+                var t = kv.Value; if (t.n == 0) continue;
+                sb.AppendLine($"  {kv.Key}: 굽힘 {t.flex / t.n:0} · 벌림 평균 {t.abd / t.n:0.0} 최대 {t.abdMax:0.0} · 무릎 바깥 평균 {t.kneeOut / t.n * 100:0.0} 최대 {t.kneeOutMax * 100:0.0} · 발 간격 평균 {t.width / t.n:0.00} 최대 {t.widthMax:0.00} · 골반 {t.hipH / t.n:0.00} · 골반 돌림 평균 {t.yaw / t.n:0.0} 최대 {t.yawMax:0.0} · 기울기 평균 {t.roll / t.n:0.0} 최대 {t.rollMax:0.0} · 무릎 최저 {t.kneeLow:0.00}m · 발끝 뼈 최저 {t.toeLow:0.00}m ({t.n}프레임)");
+                if (t.lowWhy != "") sb.AppendLine("      무릎 최저 순간: " + t.lowWhy);
+            }
+            return sb.ToString();
         }
 
         static string AutoSummary()
@@ -279,6 +357,7 @@ namespace ShadowProtocol.EditorTools
             Issues.Clear(); counts.Clear(); worst.Clear(); Trace.Clear();
             autoMode = false; pinned = null; pinDir = 0; gCur = 0f; lastChangeT = -10f; nearT = farT = crouchSince = standSince = 0f; lastCrouch = false; crouchChanges = 0;
             crouchMoveSpeed = crouchMoveHips = standMoveHips = 0; crouchMoveN = standMoveN = 0; crouchSpeedMin = 99f;
+            legStats.Clear(); legShots.Clear();
             log = new StringBuilder();
             player = null; anim = null; handSmr = null; vertClass = null; bodyTris = null;
             Running = true;
@@ -296,6 +375,7 @@ namespace ShadowProtocol.EditorTools
             if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; player.VirtualCrouch = false; player.VirtualAutoStealth = false; }
             var sb = new StringBuilder();
             sb.AppendLine($"[사람처럼 시험] 프레임 {Frame}, 단계 {idx}/{acts.Count}");
+            if (legStats.Count > 0) sb.Append(LegSummary());
             if (autoMode && player != null) { sb.Append(AutoSummary()); GuardAI.IgnorePlayer = false; autoMode = false; TraceFrom = TraceTo = -1; TraceActs = ""; }
             if (counts.Count == 0) sb.AppendLine("이상 없음");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}프레임 (최악 {worst[kv.Key]:0.00})");
@@ -329,8 +409,12 @@ namespace ShadowProtocol.EditorTools
             if (Issues.Count < 400) Issues.Add($"F{Frame} t={Time.time:0.00} [{acts[Mathf.Min(idx, acts.Count - 1)].name}] {kind} {value:0.00} {detail}");
         }
 
+        /// <summary>프레임마다 진행 전에 부른다(영상 녹화용)</summary>
+        public static System.Action BeforeStep;
+
         static void Step()
         {
+            BeforeStep?.Invoke();
             var gm = GameManager.Instance;
             if (gm == null) return;
             if (player == null) { player = Object.FindAnyObjectByType<PlayerController>(); if (player != null) { tools = player.GetComponent<PlayerTools>(); anim = player.GetComponentInChildren<Animator>(); } }

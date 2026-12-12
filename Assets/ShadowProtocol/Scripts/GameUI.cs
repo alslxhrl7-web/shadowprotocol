@@ -62,7 +62,10 @@ namespace ShadowProtocol
         readonly Queue<KeyValuePair<string, float>> radioQueue = new Queue<KeyValuePair<string, float>>();
         float radioTimer, tutorialTimer;
 
-        Text resultTitle, resultStats, resultGrade, resultLog, resultChallenges, resultBest;
+        Text resultTitle, resultStats, resultGrade, resultGradeTitle, resultLog, resultChallenges, resultBest;
+        // 화면 겹침 정리(2026-12-12): 경비 방향 표시가 피해 갈 HUD 칸, 글 길이에 맞춰 늘어나는 목표 칸
+        RectTransform objectiveFrame, gaugeFrameRt, minimapFrameRt, legendRt, statusFrameRt, radioRt, tutorialRt, bannerRt;
+        const float ObjectiveMinHeight = 78f;
         Button resultCheckpoint, resultRestart, pauseCheckpoint;
         Slider sSens, sMusic, sSfx, sFov;
         Toggle tInvert, tBlood;
@@ -197,7 +200,14 @@ namespace ShadowProtocol
                     frag += $" <color=#{PuzzleState.ColorHex[c]}>{PuzzleState.Icons[c]}{(PuzzleState.NotesRead.Contains(c) ? PuzzleState.DigitOf(c).ToString() : "?")}</color>";
                 frag += "</size>";
             }
-            objectiveText.text = "<size=18><color=#8FB8C8>현재 목표</color></size>\n" + gm.CurrentObjective + frag;
+            string obj = "<size=18><color=#8FB8C8>현재 목표</color></size>\n" + gm.CurrentObjective + frag;
+            if (objectiveText.text != obj)
+            {
+                objectiveText.text = obj;
+                float need = Mathf.Ceil(objectiveText.preferredHeight) + 14f;
+                objectiveText.rectTransform.sizeDelta = new Vector2(objectiveText.rectTransform.sizeDelta.x, need);
+                objectiveFrame.sizeDelta = new Vector2(objectiveFrame.sizeDelta.x, Mathf.Max(ObjectiveMinHeight, need));
+            }
 
             if (player != null)
             {
@@ -223,7 +233,7 @@ namespace ShadowProtocol
             }
 
             var pc = PlayerCombat.Instance;
-            SetActive(hpFrame, pc != null && (pc.InCombat || pc.Health01 < 0.999f));
+            SetActive(hpFrame, TestShowHealth || (pc != null && (pc.InCombat || pc.Health01 < 0.999f)));
             if (pc != null)
             {
                 hpFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * pc.Health01, hpFill.rectTransform.sizeDelta.y);
@@ -326,6 +336,7 @@ namespace ShadowProtocol
             if (cam != null)
             {
                 Vector2 half = root.rect.size * 0.5f;
+                var rects = HudRects();
                 foreach (var g in GuardAI.All)
                 {
                     if (g == null || g.IsKnockedOut) continue;
@@ -337,9 +348,8 @@ namespace ShadowProtocol
                     if (!behind && Mathf.Abs(local.x) < half.x && Mathf.Abs(local.y) < half.y) continue;
                     if (behind) local = -local;
                     if (local.sqrMagnitude < 1f) local = Vector2.down;
-                    const float margin = 40f;
-                    float k = Mathf.Min((half.x - margin) / Mathf.Max(Mathf.Abs(local.x), 0.001f), (half.y - margin) / Mathf.Max(Mathf.Abs(local.y), 0.001f));
-                    Vector2 p = local * k;
+                    Vector2 p = EdgePoint(local, half);
+                    p = AvoidHud(p, half, rects);
                     if (used >= indicators.Count) MakeIndicator();
                     var rt = indicators[used];
                     rt.gameObject.SetActive(true);
@@ -357,6 +367,144 @@ namespace ShadowProtocol
             for (int i = used; i < indicators.Count; i++) indicators[i].gameObject.SetActive(false);
         }
 
+        // ---------------- 경비 방향 표시가 HUD를 피해 가기(2026-12-12) ----------------
+        // 빌드 54 사진: 왼쪽 아래 '? 15m'가 상태 칸의 '휘파람' 글자 위에, 전투 칸 위에 겹쳤다.
+        // 화면 가장자리 점을 구한 뒤, HUD 칸과 겹치면 가장 적게 움직이는 쪽(위·아래·옆)으로 밀어낸다.
+        // 표시 크기: 가운데 기준 좌우 35, 위 24, 아래 46(거리 글자) + 여유 4
+        const float IndSide = 39f, IndUp = 28f, IndDown = 50f;
+        readonly List<Rect> hudRects = new List<Rect>();
+        readonly List<string> hudRectNames = new List<string>();
+        static readonly Vector3[] rectCorners = new Vector3[4];
+
+        static Vector2 EdgePoint(Vector2 local, Vector2 half)
+        {
+            const float margin = 40f;
+            float k = Mathf.Min((half.x - margin) / Mathf.Max(Mathf.Abs(local.x), 0.001f), (half.y - margin) / Mathf.Max(Mathf.Abs(local.y), 0.001f));
+            return local * k;
+        }
+
+        List<Rect> HudRects()
+        {
+            hudRects.Clear();
+            hudRectNames.Clear();
+            AddHudRect(gaugeFrameRt, "탐지 게이지");
+            AddHudRect(minimapFrameRt, "지도");
+            AddHudRect(legendRt, "지도 범례");
+            AddHudRect(objectiveFrame, "목표 칸");
+            AddHudRect(statusFrameRt, "상태 칸");
+            if (hpFrame != null && hpFrame.activeSelf) AddHudRect((RectTransform)hpFrame.transform, "체력 칸");
+            if (radioGroup != null && radioGroup.alpha > 0.05f) AddHudRect(radioRt, "무전 자막");
+            if (tutorialGroup != null && tutorialGroup.alpha > 0.05f) AddHudRect(tutorialRt, "도움말");
+            if (bannerGroup != null && bannerGroup.alpha > 0.05f) AddHudRect(bannerRt, "배너");
+            return hudRects;
+        }
+
+        void AddHudRect(RectTransform rt, string name)
+        {
+            if (rt == null || !rt.gameObject.activeInHierarchy) return;
+            rt.GetWorldCorners(rectCorners);
+            Vector2 a = root.InverseTransformPoint(rectCorners[0]), b = root.InverseTransformPoint(rectCorners[2]);
+            hudRects.Add(Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y)));
+            hudRectNames.Add(name);
+        }
+
+        static bool IndicatorHits(Vector2 p, Rect r) =>
+            p.x > r.xMin - IndSide && p.x < r.xMax + IndSide && p.y > r.yMin - IndUp && p.y < r.yMax + IndDown;
+
+        // HUD 칸과 겹치면 화면 가장자리 띠를 따라 양쪽으로 8px씩 미끄러지며 가장 가까운 빈자리를 찾는다.
+        // (예전 방식인 칸 하나씩 밀어내기는 지도 · 목표 칸, 상태 · 체력 칸 사이를 오가다 자리를 못 찾았다 — 72방향 중 8곳)
+        static Vector2 AvoidHud(Vector2 p, Vector2 half, List<Rect> rects)
+        {
+            if (!HitsAny(p, rects)) return p;
+            const float margin = 40f;
+            float hx = half.x - margin, hy = half.y - margin;
+            float per = 4f * (hx + hy);
+            float t0 = RingParam(p, hx, hy);
+            for (float s = 8f; s <= per * 0.5f; s += 8f)
+            {
+                var a = RingPoint(t0 + s, hx, hy, per);
+                if (!HitsAny(a, rects)) return a;
+                var b = RingPoint(t0 - s, hx, hy, per);
+                if (!HitsAny(b, rects)) return b;
+            }
+            return p;
+        }
+
+        static bool HitsAny(Vector2 p, List<Rect> rects)
+        {
+            foreach (var r in rects) if (IndicatorHits(p, r)) return true;
+            return false;
+        }
+
+        // 가장자리 띠 위치 t: 오른쪽 아래 모서리에서 시작해 반시계(오른쪽 변 위로 → 위 변 왼쪽으로 → 왼쪽 변 아래로 → 아래 변 오른쪽으로)
+        static float RingParam(Vector2 p, float hx, float hy)
+        {
+            float x = Mathf.Clamp(p.x, -hx, hx), y = Mathf.Clamp(p.y, -hy, hy);
+            float dr = hx - x, dt = hy - y, dl = x + hx, db = y + hy;
+            float m = Mathf.Min(Mathf.Min(dr, dt), Mathf.Min(dl, db));
+            if (m == dr) return y + hy;
+            if (m == dt) return 2f * hy + (hx - x);
+            if (m == dl) return 2f * hy + 2f * hx + (hy - y);
+            return 4f * hy + 2f * hx + (x + hx);
+        }
+
+        static Vector2 RingPoint(float t, float hx, float hy, float per)
+        {
+            t = Mathf.Repeat(t, per);
+            if (t < 2f * hy) return new Vector2(hx, -hy + t);
+            t -= 2f * hy;
+            if (t < 2f * hx) return new Vector2(hx - t, hy);
+            t -= 2f * hx;
+            if (t < 2f * hy) return new Vector2(-hx, hy - t);
+            t -= 2f * hy;
+            return new Vector2(-hx + t, -hy);
+        }
+
+        /// <summary>시험용: 화면 가장자리 72방향에 경비 표시를 놓아 HUD 칸과 겹치는 수(0이어야 함)</summary>
+        public int IndicatorOverlapSweep(out int total)
+        {
+            Vector2 half = root.rect.size * 0.5f;
+            var rects = HudRects();
+            int bad = 0; total = 0;
+            for (int a = 0; a < 360; a += 5)
+            {
+                var dir = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
+                var p = AvoidHud(EdgePoint(dir * 1000f, half), half, rects);
+                total++;
+                for (int i = 0; i < rects.Count; i++)
+                    if (IndicatorHits(p, rects[i])) { bad++; Debug.Log($"[AutoTest] 경비 표시 겹침: {a}° → ({p.x:0},{p.y:0}) {hudRectNames[i]}"); break; }
+            }
+            return bad;
+        }
+
+        /// <summary>시험용: 지금 보이는 HUD 칸끼리 겹치는 쌍(지도 칸 안의 범례는 설계상 포함이라 뺀다)</summary>
+        public string HudOverlapReport()
+        {
+            var rects = HudRects();
+            var names = new List<string>(hudRectNames);
+            var sb = new System.Text.StringBuilder();
+            int n = 0;
+            for (int i = 0; i < rects.Count; i++)
+                for (int j = i + 1; j < rects.Count; j++)
+                {
+                    if ((names[i] == "지도" && names[j] == "지도 범례") || (names[i] == "지도 범례" && names[j] == "지도")) continue;
+                    if (!rects[i].Overlaps(rects[j])) continue;
+                    var o = Rect.MinMaxRect(Mathf.Max(rects[i].xMin, rects[j].xMin), Mathf.Max(rects[i].yMin, rects[j].yMin), Mathf.Min(rects[i].xMax, rects[j].xMax), Mathf.Min(rects[i].yMax, rects[j].yMax));
+                    sb.Append($" [{names[i]}×{names[j]} {o.width:0}×{o.height:0}]");
+                    n++;
+                }
+            // 목표 칸 글이 칸 밖으로 넘치는지
+            float over = objectiveText.preferredHeight + 14f - objectiveFrame.rect.height;
+            if (over > 1f) { sb.Append($" [목표 글 넘침 {over:0}]"); n++; }
+            return $"겹침 {n}건(칸 {rects.Count}개, 캔버스 {root.rect.width:0}×{root.rect.height:0}){sb}";
+        }
+
+        /// <summary>시험용: 설정 창 열기</summary>
+        public void OpenSettings() { settingsOpen = true; RefreshSettingsControls(); }
+        public void CloseSettings() { settingsOpen = false; }
+        /// <summary>시험용: 체력 칸을 늘 보이게(겹침 사진)</summary>
+        internal static bool TestShowHealth;
+
         void UpdateResult(GameManager gm)
         {
             bool won = gm.CurrentResult == GameManager.Result.Won;
@@ -364,6 +512,9 @@ namespace ShadowProtocol
             resultStory.text = won && gm.Ending > 0 ? StoryDirector.EndingText(gm.Ending) : "";
             resultTitle.color = won ? new Color(0.4f, 1f, 0.6f) : new Color(1f, 0.35f, 0.3f);
             string g = gm.Grade;
+            // 2026-12-12: 실패면 등급("-")을 200 크기로 그려 흰 막대만 떴다 → 등급 칸을 통째로 숨긴다
+            resultGrade.gameObject.SetActive(won);
+            resultGradeTitle.gameObject.SetActive(won);
             resultGrade.text = g;
             resultGrade.color = g == "S" ? new Color(1f, 0.85f, 0.3f) : g == "A" ? new Color(0.4f, 1f, 0.6f) : g == "B" ? Accent : new Color(0.8f, 0.8f, 0.85f);
             string undetected = gm.Detections == 0 ? "<color=#7CFFB0>예 (한 번도 들키지 않음)</color>" : "아니오";
@@ -646,7 +797,7 @@ namespace ShadowProtocol
             Vector2 top = new Vector2(0.5f, 1f), mid = new Vector2(0.5f, 0.5f);
 
             // 탐지 게이지(위 가운데)
-            Panel("GaugeFrame", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(460f, 58f), PanelColor);
+            gaugeFrameRt = Panel("GaugeFrame", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(460f, 58f), PanelColor).rectTransform;
             Panel("GaugeBack", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(440f, 14f), new Color(1f, 1f, 1f, 0.12f));
             gaugeFill = Panel("GaugeFill", h, top, new Vector2(0f, 1f), new Vector2(-220f, -24f), new Vector2(0f, 14f), GuardAI.ColorFor(GuardState.Patrol));
             gaugeFillRect = gaugeFill.rectTransform;
@@ -654,13 +805,14 @@ namespace ShadowProtocol
 
             // 배너(토스트)
             var bannerBg = Panel("Banner", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(900f, 48f), PanelColor);
+            bannerRt = bannerBg.rectTransform;
             bannerGroup = bannerBg.gameObject.AddComponent<CanvasGroup>();
             bannerGroup.alpha = 0f;
             bannerText = Label(bannerBg.transform, "", 24, new Color(0.55f, 1f, 0.75f), TextAnchor.MiddleCenter, mid, mid, Vector2.zero, new Vector2(880f, 44f));
 
             // 미니맵(오른쪽 위) + 현재 목표
             float mmW = 330f, mmH = mmW * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
-            Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 40f), PanelColor); // 범례 줄까지 바탕을 깐다(뒤 간판 글자와 섞이던 문제, 2026-12-11)
+            minimapFrameRt = Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 40f), PanelColor).rectTransform; // 범례 줄까지 바탕을 깐다(뒤 간판 글자와 섞이던 문제, 2026-12-11)
             var mmRt = NewRect("Minimap", h, Vector2.one, Vector2.one, new Vector2(-22f, -22f), new Vector2(mmW, mmH));
             minimap = mmRt.gameObject.AddComponent<RawImage>();
             minimap.raycastTarget = false;
@@ -668,12 +820,16 @@ namespace ShadowProtocol
             mmGoal = Label(mmRt, "◆", 22, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmExtract = Label(mmRt, "◎", 24, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmPlayer = Label(mmRt, "▲", 20, Accent, TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(26f, 26f), FontStyle.Bold).rectTransform;
-            Label(h, "지도  ·  ◆ 목표  ▲ 나  ◇ 본 적 있는 경비", 15, new Color(0.7f, 0.8f, 0.85f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 32f), new Vector2(mmW, 22f));
-            var objBg = Panel("ObjectiveFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -mmH - 60f), new Vector2(mmW + 12f, 78f), PanelColor);
-            objectiveText = Label(objBg.transform, "", 21, Color.white, TextAnchor.MiddleLeft, mid, mid, Vector2.zero, new Vector2(mmW - 10f, 74f));
+            legendRt = Label(h, "지도  ·  ◆ 목표  ▲ 나  ◇ 본 적 있는 경비", 15, new Color(0.7f, 0.8f, 0.85f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 32f), new Vector2(mmW, 22f)).rectTransform;
+            // 2026-12-12: 목표 칸은 위에 붙이고 글 길이만큼 아래로 늘린다. 예전엔 높이 78 고정 + 가운데 정렬이라
+            // "코드 조각" 줄이 붙어 네 줄이 되면 글이 위로 넘쳐 '현재 목표'가 지도 범례 밑에 깔렸다
+            var objBg = Panel("ObjectiveFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -mmH - 60f), new Vector2(mmW + 12f, ObjectiveMinHeight), PanelColor);
+            objectiveFrame = objBg.rectTransform;
+            objectiveText = Label(objBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(mmW - 10f, 70f));
 
             // 상태·던질 물건(왼쪽 아래)
             var stBg = Panel("StatusFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 16f), new Vector2(760f, 80f), PanelColor);
+            statusFrameRt = stBg.rectTransform;
             statusText = Label(stBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -8f), new Vector2(740f, 30f));
             throwText = Label(stBg.transform, "", 20, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -42f), new Vector2(740f, 30f));
 
@@ -685,8 +841,10 @@ namespace ShadowProtocol
             hpLabel = Label(hpBg.transform, "", 20, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 40f), FontStyle.Bold);
 
             // 안내 문구·무전 자막(아래 가운데)
-            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 248f), new Vector2(900f, 44f), FontStyle.Bold); // 무전 자막(위끝 176)과 띄움
-            var radioBg = Panel("Radio", h, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(1240f, 88f), new Color(0.02f, 0.04f, 0.03f, 0.85f)); // 2026-12-11 이야기 대사·기록 조각이 두 줄까지(1100×64 → 1240×88)
+            // 2026-12-12: 무전 자막 아래끝 132 → 158. 전투 체력 칸(16~436, 104~148)과 자막 상자 왼쪽 아래가 겹쳤다. 안내 문구도 그만큼 올린다
+            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 262f), new Vector2(900f, 44f), FontStyle.Bold); // 무전 자막(위끝 246)과 띄움
+            var radioBg = Panel("Radio", h, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 158f), new Vector2(1240f, 88f), new Color(0.02f, 0.04f, 0.03f, 0.85f)); // 2026-12-11 이야기 대사·기록 조각이 두 줄까지(1100×64 → 1240×88)
+            radioRt = radioBg.rectTransform;
             radioGroup = radioBg.gameObject.AddComponent<CanvasGroup>();
             radioGroup.alpha = 0f;
             var rIcon = Panel("RadioIcon", radioBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0f), new Vector2(6f, 88f), new Color(0.4f, 1f, 0.5f));
@@ -722,6 +880,7 @@ namespace ShadowProtocol
 
             // 도움말(왼쪽 가운데)
             var tutBg = Panel("Tutorial", h, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(16f, 40f), new Vector2(600f, 130f), new Color(0.03f, 0.07f, 0.1f, 0.9f));
+            tutorialRt = tutBg.rectTransform;
             tutorialGroup = tutBg.gameObject.AddComponent<CanvasGroup>();
             tutorialGroup.alpha = 0f;
             Panel("TutAccent", tutBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 130f), new Color(1f, 0.85f, 0.3f));
@@ -842,21 +1001,71 @@ namespace ShadowProtocol
 
         // ---------------- 설정 ----------------
 
+        // 2026-12-12: 두 칸 — 왼쪽 조작 · 소리(예전 그대로), 오른쪽 그래픽(해상도 · 화면 모드 · 품질 · 수직 동기화 · 프레임 제한)
+        Text vRes, vMode, vTier, vTierNote, vFps, vDisplayNote;
+        Toggle tVsync;
+        Button bApplyDisplay;
+        List<Vector2Int> gfxRes = new List<Vector2Int>();
+        int gfxResIdx, gfxModeIdx;
+        static readonly string[] TierNotes =
+        {
+            "HDRP 물 · 볼류메트릭 안개 · 화면 반사 · 앰비언트 오클루전 · 접촉 그림자 · 모션 블러 끔, 텍스처 절반, 그림자 낮춤",
+            "볼류메트릭 안개 · 화면 반사 · 접촉 그림자 · 모션 블러 · 피사계 심도 끔, 그림자 낮춤",
+            "화면 공간 GI · 투명 반사 · 접촉 그림자 끔",
+            "모든 효과 켬(기본)",
+        };
+
         void BuildSettings()
         {
             settingsScreen = Screen("SettingsScreen", new Color(0f, 0f, 0f, 0.6f));
             var c = new Vector2(0.5f, 0.5f);
-            var f = Panel("SettingsFrame", settingsScreen.transform, c, c, Vector2.zero, new Vector2(760f, 640f), PanelColor).transform;
+            var f = Panel("SettingsFrame", settingsScreen.transform, c, c, Vector2.zero, new Vector2(1540f, 760f), new Color(0.03f, 0.05f, 0.08f, 0.97f)).transform; // 뒤 HUD · 이야기 카드 글자가 비치지 않게 거의 불투명
             Vector2 top = new Vector2(0.5f, 1f);
             Label(f, "설정", 46, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -50f), new Vector2(700f, 70f), FontStyle.Bold);
-            sSens = MakeSlider(f, "마우스 감도", 0.5f, 6f, -140f, out vSens, v => GameSettings.MouseSensitivity = v);
-            sMusic = MakeSlider(f, "음악 볼륨", 0f, 1f, -210f, out vMusic, v => GameSettings.MusicVolume = v);
-            sSfx = MakeSlider(f, "효과음 볼륨", 0f, 1f, -280f, out vSfx, v => GameSettings.SfxVolume = v);
-            sFov = MakeSlider(f, "시야각(FOV)", 50f, 85f, -350f, out vFov, v => GameSettings.Fov = Mathf.Round(v));
-            tInvert = MakeToggle(f, "마우스 Y축 반전", -410f, v => GameSettings.InvertY = v);
-            tBlood = MakeToggle(f, "피 표현", -462f, v => GameSettings.Blood = v);
-            Label(f, "끄면 피 없이 기절 연출만", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(60f, -462f), new Vector2(300f, 30f));
-            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 70f), new Vector2(320f, 64f), () => settingsOpen = false);
+            var left = NewRect("LeftCol", f, top, top, new Vector2(-370f, 0f), Vector2.zero);
+            var right = NewRect("RightCol", f, top, top, new Vector2(370f, 0f), Vector2.zero);
+            Color head = new Color(0.65f, 0.8f, 0.88f);
+            Label(left, "조작 · 소리", 24, head, TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, -150f), new Vector2(400f, 36f), FontStyle.Bold);
+            Label(right, "그래픽", 24, head, TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, -150f), new Vector2(400f, 36f), FontStyle.Bold);
+            Panel("ColDivider", f, top, top, new Vector2(0f, -150f), new Vector2(2f, 480f), new Color(1f, 1f, 1f, 0.08f)).rectTransform.pivot = new Vector2(0.5f, 1f);
+
+            sSens = MakeSlider(left, "마우스 감도", 0.5f, 6f, -210f, out vSens, v => GameSettings.MouseSensitivity = v);
+            sMusic = MakeSlider(left, "음악 볼륨", 0f, 1f, -276f, out vMusic, v => GameSettings.MusicVolume = v);
+            sSfx = MakeSlider(left, "효과음 볼륨", 0f, 1f, -342f, out vSfx, v => GameSettings.SfxVolume = v);
+            sFov = MakeSlider(left, "시야각(FOV)", 50f, 85f, -408f, out vFov, v => GameSettings.Fov = Mathf.Round(v));
+            tInvert = MakeToggle(left, "마우스 Y축 반전", -474f, v => GameSettings.InvertY = v);
+            tBlood = MakeToggle(left, "피 표현", -540f, v => GameSettings.Blood = v);
+            Label(left, "끄면 피 없이 기절 연출만", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(60f, -540f), new Vector2(300f, 30f));
+
+            vRes = MakeCycler(right, "해상도", -210f, d => { if (gfxRes.Count > 0) gfxResIdx = (gfxResIdx + d + gfxRes.Count) % gfxRes.Count; });
+            vMode = MakeCycler(right, "화면 모드", -276f, d => gfxModeIdx = (gfxModeIdx + d + GraphicsOptions.ModeNames.Length) % GraphicsOptions.ModeNames.Length);
+            bApplyDisplay = MakeButton(right, "화면 적용", top, new Vector2(150f, -336f), new Vector2(276f, 46f), () =>
+            {
+                if (gfxRes.Count > 0) GraphicsOptions.ApplyDisplay(gfxRes[gfxResIdx], gfxModeIdx);
+            });
+            vDisplayNote = Label(right, "", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, -336f), new Vector2(290f, 40f));
+            vTier = MakeCycler(right, "그래픽 품질", -408f, d => GraphicsOptions.SetTier(Mathf.Clamp(GraphicsOptions.Tier + d, 0, GraphicsOptions.High)));
+            vTierNote = Label(right, "", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.UpperLeft, top, new Vector2(0f, 1f), new Vector2(-300f, -434f), new Vector2(690f, 48f));
+            tVsync = MakeToggle(right, "수직 동기화", -506f, v => GraphicsOptions.SetVSync(v));
+            vFps = MakeCycler(right, "프레임 제한", -572f, d =>
+            {
+                // 수직 동기화가 켜져 있으면 제한값이 먹지 않으므로, 제한을 고르면 수직 동기화를 끈다
+                if (GraphicsOptions.VSync) { GraphicsOptions.SetVSync(false); tVsync.SetIsOnWithoutNotify(false); }
+                int i = System.Array.IndexOf(GraphicsOptions.FpsCaps, GraphicsOptions.FpsCap);
+                i = (i + d + GraphicsOptions.FpsCaps.Length) % GraphicsOptions.FpsCaps.Length;
+                GraphicsOptions.SetFpsCap(GraphicsOptions.FpsCaps[i]);
+            });
+            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 60f), new Vector2(320f, 64f), () => settingsOpen = false);
+        }
+
+        /// <summary>◀ 값 ▶ 고르기(드롭다운 대신: 마우스 한 번에 한 칸)</summary>
+        Text MakeCycler(Transform col, string label, float y, System.Action<int> step)
+        {
+            Vector2 top = new Vector2(0.5f, 1f);
+            Label(col, label, 26, Color.white, TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(-300f, y), new Vector2(260f, 40f));
+            MakeButton(col, "◀", top, new Vector2(10f, y), new Vector2(48f, 44f), () => { step(-1); UpdateSettingsLabels(); });
+            MakeButton(col, "▶", top, new Vector2(290f, y), new Vector2(48f, 44f), () => { step(1); UpdateSettingsLabels(); });
+            return Label(col, "", 24, Accent, TextAnchor.MiddleCenter, top, new Vector2(0.5f, 0.5f), new Vector2(150f, y), new Vector2(220f, 40f));
         }
 
         Toggle MakeToggle(Transform f, string label, float y, UnityEngine.Events.UnityAction<bool> onChange)
@@ -891,6 +1100,10 @@ namespace ShadowProtocol
             sFov.SetValueWithoutNotify(GameSettings.Fov);
             tInvert.SetIsOnWithoutNotify(GameSettings.InvertY);
             tBlood.SetIsOnWithoutNotify(GameSettings.Blood);
+            gfxRes = GraphicsOptions.Resolutions();
+            gfxResIdx = Mathf.Max(0, gfxRes.IndexOf(new Vector2Int(UnityEngine.Screen.width, UnityEngine.Screen.height)));
+            gfxModeIdx = GraphicsOptions.CurrentModeIndex();
+            tVsync.SetIsOnWithoutNotify(GraphicsOptions.VSync);
             UpdateSettingsLabels();
         }
 
@@ -900,6 +1113,18 @@ namespace ShadowProtocol
             vMusic.text = Mathf.RoundToInt(GameSettings.MusicVolume * 100f) + "%";
             vSfx.text = Mathf.RoundToInt(GameSettings.SfxVolume * 100f) + "%";
             vFov.text = Mathf.RoundToInt(GameSettings.Fov) + "°";
+            if (vRes == null) return;
+            var res = gfxRes.Count > 0 ? gfxRes[Mathf.Clamp(gfxResIdx, 0, gfxRes.Count - 1)] : new Vector2Int(UnityEngine.Screen.width, UnityEngine.Screen.height);
+            vRes.text = $"{res.x}×{res.y}";
+            vMode.text = GraphicsOptions.ModeNames[gfxModeIdx];
+            bool pending = res.x != UnityEngine.Screen.width || res.y != UnityEngine.Screen.height || gfxModeIdx != GraphicsOptions.CurrentModeIndex();
+            bApplyDisplay.interactable = pending;
+            vDisplayNote.text = pending ? "<color=#FFD24D>바뀐 값 적용 전</color>" : "지금 화면";
+            int t = GraphicsOptions.Tier;
+            vTier.text = GraphicsOptions.TierNames[t];
+            vTierNote.text = TierNotes[t];
+            int cap = GraphicsOptions.FpsCap;
+            vFps.text = GraphicsOptions.VSync ? "모니터에 맞춤" : cap == 0 ? "무제한" : cap + " fps";
         }
 
         // ---------------- 결과 ----------------
@@ -911,7 +1136,7 @@ namespace ShadowProtocol
             var f = Panel("ResultFrame", resultScreen.transform, c, c, Vector2.zero, new Vector2(1180f, 920f), PanelColor).transform;
             Vector2 tl = new Vector2(0f, 1f), tr = new Vector2(1f, 1f);
             resultTitle = Label(f, "임무 성공", 64, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(60f, -40f), new Vector2(800f, 90f), FontStyle.Bold);
-            Label(f, "등급", 26, new Color(0.7f, 0.8f, 0.85f), TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -50f), new Vector2(260f, 40f));
+            resultGradeTitle = Label(f, "등급", 26, new Color(0.7f, 0.8f, 0.85f), TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -50f), new Vector2(260f, 40f));
             resultGrade = Label(f, "S", 200, Color.white, TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -80f), new Vector2(260f, 240f), FontStyle.Bold);
             // 2026-12-11: 결말 문구 칸(위) 추가 → 기록·AI 기록을 아래로, 창 780 → 920
             resultStory = Label(f, "", 21, new Color(0.9f, 0.92f, 0.95f), TextAnchor.UpperLeft, tl, tl, new Vector2(64f, -128f), new Vector2(780f, 130f));

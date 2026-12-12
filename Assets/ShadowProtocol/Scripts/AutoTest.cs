@@ -90,6 +90,21 @@ namespace ShadowProtocol
                 Application.Quit();
                 yield break;
             }
+            // 2026-12-12 화면 겹침 · 그래픽 설정 확인
+            if (HasArg("-autotest-ui") && gm != null && gm.player != null)
+            {
+                yield return UiShots(gm, ArgValue("-autotest-shots"), ArgValue("-autotest-ui") ?? "fail");
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
+            if (HasArg("-autotest-gfx") && gm != null && gm.player != null)
+            {
+                yield return GfxTiers(gm.player);
+                yield return new WaitForSeconds(1f);
+                Application.Quit();
+                yield break;
+            }
             if (HasArg("-autotest-play") && gm != null && gm.player != null)
             {
                 yield return PlayTour.Run(gm.player, ArgValue("-autotest-shots"));
@@ -234,6 +249,156 @@ namespace ShadowProtocol
                 hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = isOff;
                 hd.renderingPathCustomFrameSettings.SetEnabled(f, !isOff);
             }
+        }
+
+        static IEnumerator WaitReal(float sec) { for (float t = 0f; t < sec; t += Time.unscaledDeltaTime) yield return null; }
+
+        static IEnumerator Snap(string dir, string name)
+        {
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, name + ".png"), 1);
+            yield return null; yield return null;
+            yield return new WaitForEndOfFrame();
+        }
+
+        void PlaceAt(PlayerController player, int view)
+        {
+            var v = Views[view];
+            var cc = player.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            player.transform.SetPositionAndRotation(new Vector3(v[0], v[1], v[2]), Quaternion.Euler(0f, v[3], 0f));
+            Physics.SyncTransforms();
+            if (cc != null) cc.enabled = true;
+            var tpc = FindAnyObjectByType<ThirdPersonCamera>();
+            if (tpc != null) { tpc.SetAngles(v[4], v[5]); tpc.SnapBehindPlayer(); }
+        }
+
+        /// <summary>
+        /// -autotest-ui fail|win (2026-12-12): HUD를 가득 채운 화면(목표 + 코드 조각 줄 · 무전 · 도움말 · 체력 칸 · 화면 밖 경비 표시)과
+        /// 설정 창 · 실패 결과(fail) 또는 결말 선택 · 성공 결과(win)를 찍고, HUD 칸끼리 겹침 · 경비 표시 72방향 겹침을 숫자로 남긴다.
+        /// 해상도는 실행 옵션(-screen-width/-screen-height)으로 바꿔 돌린다.
+        /// </summary>
+        IEnumerator UiShots(GameManager gm, string dir, string mode)
+        {
+            if (string.IsNullOrEmpty(dir)) yield break;
+            System.IO.Directory.CreateDirectory(dir);
+            var player = gm.player;
+            var ui = GameUI.Instance;
+            string res = $"{Screen.width}x{Screen.height}";
+            yield return WaitReal(2f);
+            PlaceAt(player, 1);
+            // 경비는 제자리에서 의심만(다가와 붙잡지 않게)
+            var guards = new List<GuardAI>(GuardAI.All);
+            foreach (var g in guards) if (g != null) { var a = g.GetComponent<NavMeshAgent>(); if (a != null && a.isOnNavMesh) a.isStopped = true; }
+            for (int i = 0; i < guards.Count && i < 4; i++) if (guards[i] != null) guards[i].Investigate(guards[i].transform.position);
+            PuzzleState.NotesRead.Add(0); PuzzleState.NotesRead.Add(1); PuzzleState.NotesRead.Add(2);
+            GameUI.TestShowHealth = true;
+            if (ui != null) ui.ShowStoryCard("", "", 0f); // 시작 이야기 카드가 떠 있으면 도움말이 미뤄진다
+            if (ui != null) ui.ShowTutorial("<b>고스트 비전</b> — Q를 누르고 있으면 벽 너머 경비 · 목표 · 쪽지가 보인다.\n경비가 9m 안에 오면 저절로 몸을 낮춘다.", 30f);
+            GuardDirector.Say("<color=#FFD24D>사무동 감독관</color>  부두 앞 분식집, 새벽에도 불 켜져 있더라. 형 자리 아직 비워 둔대.", 30f);
+            yield return WaitReal(1.6f);
+            string rep = ui != null ? ui.HudOverlapReport() : "UI 없음";
+            int sweepBad = -1;
+            if (ui != null) sweepBad = ui.IndicatorOverlapSweep(out _);
+            int shown = 0;
+            foreach (var t in FindObjectsByType<RectTransform>(FindObjectsSortMode.None)) if (t.name == "Indicator" && t.gameObject.activeInHierarchy) shown++;
+            Debug.Log($"[AutoTest] UI {res} HUD: {rep} / 경비 표시 72방향 중 HUD와 겹침 {sweepBad} / 지금 뜬 경비 표시 {shown}개");
+            yield return Snap(dir, $"ui_{res}_01_hud");
+
+            gm.Pause();
+            if (ui != null) ui.OpenSettings();
+            yield return WaitReal(0.6f);
+            yield return Snap(dir, $"ui_{res}_02_settings");
+            GraphicsOptions.SetTier(0, false);
+            if (ui != null) ui.OpenSettings();
+            yield return WaitReal(0.4f);
+            yield return Snap(dir, $"ui_{res}_03_settings_low");
+            GraphicsOptions.SetTier(GraphicsOptions.High, false);
+            if (ui != null) ui.CloseSettings();
+            gm.Resume();
+            GameUI.TestShowHealth = false;
+            yield return WaitReal(0.5f);
+
+            if (mode == "win")
+            {
+                gm.PlayerReachedGoal();
+                PlaceAt(player, System.Array.IndexOf(ViewNames, "22_pier_start"));
+                yield return WaitReal(2.5f);
+                gm.OpenChoiceForCapture();
+                GuardDirector.Say(StoryDirector.Mother + "기록은 무사하지? 이제 이걸 어디로 보낼래?", 10f);
+                yield return WaitReal(1.5f);
+                yield return Snap(dir, $"ui_{res}_05_choice");
+                gm.ChooseEnding(2);
+                yield return WaitReal(gm.resultDelay + 1.5f);
+                yield return Snap(dir, $"ui_{res}_06_win");
+                Debug.Log($"[AutoTest] UI {res} 성공 화면: 결과 {gm.CurrentResult}, 등급 {gm.Grade}");
+            }
+            else
+            {
+                GuardAI by = null;
+                foreach (var g in GuardAI.All) if (g != null) { by = g; break; }
+                gm.PlayerCaught(by);
+                yield return WaitReal(gm.resultDelay + 1.5f);
+                yield return Snap(dir, $"ui_{res}_04_fail");
+                Debug.Log($"[AutoTest] UI {res} 실패 화면: 결과 {gm.CurrentResult}, 등급 문자 \"{gm.Grade}\"(실패면 등급 칸 숨김)");
+            }
+        }
+
+        /// <summary>
+        /// -autotest-gfx (2026-12-12): 그래픽 품질 4단계(높음 → 최저)마다 시점 7곳(홀 · 사무동 · 서버실 · 부두 바다 포함)의
+        /// GPU · 프레임 시간을 잰다(수직 동기화 끔, 1.6초 기다린 뒤 1.2초 평균). 무거운 효과가 실제로 꺼졌는지도 카메라 설정 · 물 상태로 남긴다.
+        /// </summary>
+        IEnumerator GfxTiers(PlayerController player)
+        {
+            foreach (var g in new List<GuardAI>(GuardAI.All)) if (g != null) { g.enabled = false; var a = g.GetComponent<NavMeshAgent>(); if (a != null && a.isOnNavMesh) a.isStopped = true; }
+            var canvases = new List<Canvas>();
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (c.enabled && c.isRootCanvas) canvases.Add(c);
+            foreach (var c in canvases) c.enabled = false;
+            string[] views = { "01_loading_yard", "02_main_hall", "04_office_corridor", "05_server_room_laser", "16_server_racks", "22_pier_start", "24_pier_water" };
+            var timings = new FrameTiming[1];
+            var sb = new StringBuilder();
+            var sumGpu = new float[GraphicsOptions.High + 1]; var sumFr = new float[GraphicsOptions.High + 1];
+            for (int tier = GraphicsOptions.High; tier >= 0; tier--)
+            {
+                GraphicsOptions.SetTier(tier, false);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+                var hd = Camera.main != null ? Camera.main.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>() : null;
+                string fs = "";
+                if (hd != null)
+                {
+                    var probe = new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSR, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSAO, UnityEngine.Rendering.HighDefinition.FrameSettingsField.Water };
+                    foreach (var f in probe)
+                    {
+                        bool on = !hd.customRenderingSettings || !hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] || hd.renderingPathCustomFrameSettings.IsEnabled(f);
+                        fs += $" {f}={(on ? "켬" : "끔")}";
+                    }
+                }
+                int waterOn = 0, waterAll = 0;
+                foreach (var w in FindObjectsByType<UnityEngine.Rendering.HighDefinition.WaterSurface>(FindObjectsInactive.Include, FindObjectsSortMode.None)) { waterAll++; if (w.enabled) waterOn++; }
+                var fb = GameObject.Find("WaterFallback(저사양)");
+                sb.Append(System.Environment.NewLine + $"[AutoTest] 품질 {GraphicsOptions.TierNames[tier]}: QualitySettings {QualitySettings.names[QualitySettings.GetQualityLevel()]}, 텍스처 제한 {QualitySettings.globalTextureMipmapLimit}, 카메라{fs}, HDRP 물 {waterOn}/{waterAll}, 대체 평면 {(fb != null && fb.activeInHierarchy ? "있음" : "없음")} →");
+                foreach (var vn in views)
+                {
+                    int vi = System.Array.IndexOf(ViewNames, vn);
+                    if (vi < 0) continue;
+                    PlaceAt(player, vi);
+                    var gpu = new List<float>(); var fr = new List<float>();
+                    float t = 0f;
+                    while (t < 2.8f)
+                    {
+                        yield return null;
+                        t += Time.unscaledDeltaTime;
+                        FrameTimingManager.CaptureFrameTimings();
+                        if (t > 1.6f) { fr.Add(Time.unscaledDeltaTime * 1000f); if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) gpu.Add((float)timings[0].gpuFrameTime); }
+                    }
+                    sb.Append($" {vn}={Avg(gpu):0.0}/{Avg(fr):0.0}");
+                    sumGpu[tier] += Avg(gpu); sumFr[tier] += Avg(fr);
+                }
+                sb.Append($"  평균 GPU {sumGpu[tier] / views.Length:0.0}ms, 프레임 {sumFr[tier] / views.Length:0.0}ms = {1000f * views.Length / Mathf.Max(0.01f, sumFr[tier]):0} fps");
+            }
+            GraphicsOptions.SetTier(GraphicsOptions.High, false);
+            foreach (var c in canvases) if (c != null) c.enabled = true;
+            Debug.Log($"[AutoTest] 그래픽 품질별 시간({Screen.width}×{Screen.height}, {SystemInfo.graphicsDeviceName}, 시점별 GPU ms/프레임 ms){sb}");
         }
 
         /// <summary>-autotest-perf: 6시점 × 효과 끄기 조합마다 GPU 시간(1.4초 기다린 뒤 0.8초 평균)</summary>

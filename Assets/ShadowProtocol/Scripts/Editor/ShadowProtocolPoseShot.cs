@@ -9,12 +9,12 @@ namespace ShadowProtocol.EditorTools
     /// </summary>
     public static class ShadowProtocolPoseShot
     {
-        public static string Take(string name, float dist = 2.6f, int size = 512)
+        public static string Take(string name, float dist = 2.6f, int size = 512, float aimH = 0.95f)
         {
             var player = Object.FindAnyObjectByType<PlayerController>();
             if (player == null) return "플레이어 없음";
             Transform t = player.transform;
-            Vector3 aim = t.position + Vector3.up * 0.95f;
+            Vector3 aim = t.position + Vector3.up * aimH;
             var go = new GameObject("PoseShotCam");
             var cam = go.AddComponent<Camera>();
             cam.fieldOfView = 40f;

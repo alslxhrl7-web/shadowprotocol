@@ -508,6 +508,8 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>16×16칸 창(한 칸 3.2m×3.2m, 층마다 가로로 긴 창). 28%만 켜져 있고 색온도·밝기가 제각각. 발광 맵과 바탕(어두운 유리) 맵</summary>
+        internal static readonly Color FacadeGlow = new Color(0.17f, 0.18f, 0.21f), UnlitGlass = new Color(0.08f, 0.09f, 0.11f);
+
         static Texture2D WindowTexture(out Texture2D baseMap)
         {
             string path = TexFolder + "/FarWindows_Emissive.png", bpath = TexFolder + "/FarWindows_Base.png";
@@ -533,7 +535,9 @@ namespace ShadowProtocol.EditorTools
                 {
                     int i = x / C, j = y / C, lx = x % C, ly = y % C;
                     bool glass = lx > C * 0.2f && lx < C * 0.8f && ly > C * 0.3f && ly < C * 0.72f;
-                    e.SetPixel(x, y, glass ? lit[i, j] : Color.black);
+                    // 2026-12-12: 창틀 · 꺼진 창도 아주 약하게 빛나게(FacadeGlow · UnlitGlass). 건물 몸이 하늘보다 어두워
+                    // 불 켜진 창만 허공에 뜬 네모로 보였다(결말 화면). 창 면 전체가 희미한 건물 벽으로 읽힌다
+                    e.SetPixel(x, y, glass ? (lit[i, j].maxColorComponent > 0f ? lit[i, j] : UnlitGlass) : FacadeGlow);
                     float bb = glass ? 0.05f : 0.09f;
                     b.SetPixel(x, y, new Color(bb, bb, bb * 1.1f, 1f));
                 }
