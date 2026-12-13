@@ -37,7 +37,7 @@ namespace ShadowProtocol
         AudioSource src;
         AudioClip whistleClip;
         float nextWhistle, rescan, weight;
-        bool autoTipShown, visionTipShown;
+        bool visionTipShown;
 
         void Awake() { Instance = this; }
         void OnDestroy() { if (Instance == this) { Instance = null; VisionActive = false; } }
@@ -108,12 +108,6 @@ namespace ShadowProtocol
 
             if (CanAct && Input.GetKeyDown(KeyCode.Z)) Whistle();
 
-            // 자동 잠행 자세 첫 안내
-            if (!autoTipShown && player != null && player.AutoCrouching && GameManager.GameplayActive && GameUI.Instance != null)
-            {
-                autoTipShown = true;
-                GameUI.Instance.ShowTutorial("<b>경비 근접</b> — 슈트 센서가 알려 저절로 몸을 낮췄다(자동 잠행).\n멀어지면 다시 선다. Ctrl/C 웅크림 고정 · <color=#FFD24D>Q 고스트 비전</color>으로 위치 확인", 7f);
-            }
         }
 
         // ---------------- 휘파람 ----------------

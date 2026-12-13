@@ -16,7 +16,13 @@ import animproc
 animproc.SRC = SRC + "/agent_rig"  # load_all은 f"{SRC}/ghost7@{srcname}.fbx"를 연다
 
 NEW = [("forward_vault04", "Vault"), ("obstacle_vault06", "VaultHand"), ("forward_vault05", "Vault2"),
-       ("forward_throw", "Throw"), ("kneeling_left_turn", "KneeSlide")]
+       ("forward_throw", "Throw"), ("kneeling_left_turn", "KneeSlide"),
+       # 2026-12-13: 출발·멈춤·회전(언리얼식 거리 맞추기용, 몸 이동 포함으로 뽑음)
+       ("left_foot_stop", "WalkStopL"), ("right_foot_stop", "WalkStopR"), ("run_stop_idle", "RunStop"),
+       ("left_turn_idle", "TurnL"), ("right_turn_idle", "TurnR"), ("walk_left_90_turn", "WalkTurnL"),
+       ("walk_right_90_turn", "WalkTurnR"), ("walk33", "WalkStart"),
+       ("running_stop", "RunStopA"), ("forward_run_stop", "RunStopB"), ("sprint_forward_run", "RunStopC"),
+       ("standing_turn03", "Turn90A"), ("standing_turn06", "Turn90R"), ("turn12", "Turn180L"), ("turn13", "Turn180R"), ("right_turn07", "Turn180R2")]
 _args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if _args:  # 일부만: -- Vault,Throw
     want = set(_args[0].split(","))
@@ -71,6 +77,40 @@ for _, clip in NEW:
         for i in range(4): comps[i].update()
         n += 1
     print("## CORRECTED", clip, n, "bones")
+
+# 2.5) 2026-12-13: 출발·멈춤·회전 클립은 VARCO 결과에서 몸 전체가 조금씩 떠올라(멈춘 뒤 발끝 8~10cm, 골반 1.07→1.22m)
+#      → 두 발 중 낮은 발끝 높이의 아래 포락선(±12프레임 최저값, 가우시안 σ8)을 첫 구간 값에 맞추도록 골반 위치를 내린다
+FLOORFIX = {"WalkStopL", "WalkStopR", "RunStop", "TurnL", "TurnR", "WalkTurnL", "WalkTurnR", "WalkStart",
+            "RunStopA", "RunStopB", "RunStopC", "Turn90A", "Turn90R", "Turn180L", "Turn180R", "Turn180R2"}
+from mathutils import Vector
+sc0 = bpy.context.scene
+for _, clip in NEW:
+    if clip not in FLOORFIX: continue
+    act = bpy.data.actions[clip]
+    arm.animation_data.action = act; arm.animation_data.action_slot = act.slots[0]
+    f0, f1 = int(act.frame_range[0]), int(act.frame_range[1])
+    lo = []
+    for f in range(f0, f1 + 1):
+        sc0.frame_set(f)
+        z = [(arm.matrix_world @ arm.pose.bones[n].head).z for n in ("LeftToeBase", "RightToeBase")]
+        lo.append(min(z))
+    lo = np.array(lo); n = len(lo)
+    env = np.array([lo[max(0, i - 12):i + 13].min() for i in range(n)])
+    k = np.exp(-0.5 * (np.arange(-24, 25) / 8.0) ** 2); k /= k.sum()
+    envs = np.convolve(np.pad(env, 24, mode="edge"), k, "valid")
+    base = float(np.median(envs[:min(n, 20)]))
+    off = envs - base
+    hb = arm.pose.bones["Hips"]
+    m = (arm.matrix_world @ hb.bone.matrix_local).to_3x3().inverted()
+    fcs = {fc.array_index: fc for fc in fcurves_of(act, act.slots[0]) if fc.data_path == 'pose.bones["Hips"].location'}
+    vals = {i: [fcs[i].evaluate(f) for f in range(f0, f1 + 1)] for i in range(3)}
+    for j, f in enumerate(range(f0, f1 + 1)):
+        dl = m @ Vector((0.0, 0.0, -float(off[j])))
+        for i in range(3):
+            fcs[i].keyframe_points.insert(f, vals[i][j] + dl[i], options={'REPLACE', 'FAST'})
+    for i in range(3): fcs[i].update()
+    print("## FLOORFIX", clip, "base", round(base, 3), "max off", round(float(off.max()), 3), "min off", round(float(off.min()), 3))
+arm.animation_data.action = None
 
 # 3) 내보내기(add_clips.py와 같은 설정)
 sc = bpy.context.scene

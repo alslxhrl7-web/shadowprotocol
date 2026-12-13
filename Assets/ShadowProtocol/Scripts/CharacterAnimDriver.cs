@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace ShadowProtocol
 {
@@ -14,6 +14,14 @@ namespace ShadowProtocol
         public PlayerController player;
         public GuardAI guard;
         CharacterProceduralPose pose;
+
+        // 서서 걷기·뛰기 보폭 늘이기(2026-12-13, 언리얼 Stride Warping): 속도 비율 중 보폭 몫을 자세 보정에 넘기고, 지금 실제 보폭으로 재생 속도를 나눈다
+        float StandStride(float v, float natural)
+        {
+            if (pose == null || !pose.standStrideWarp || natural <= 0f) { if (pose != null) pose.standStrideTarget = 1f; return 1f; }
+            pose.standStrideTarget = Mathf.Clamp(Mathf.Pow(Mathf.Max(0.01f, v / natural), pose.strideWarpShare), pose.strideWarpMin, pose.strideWarpMax);
+            return pose.StandStrideNow;
+        }
 
         [Header("클립 고유 속도(m/s)")]
         public float runNatural = 3.2f;
@@ -55,6 +63,262 @@ namespace ShadowProtocol
         bool dragBack; // 끄는 중 마지막 이동이 뒷걸음이었음(멈춰도 걷기 클립 거꾸로 재생 유지)
         bool hasCrouch, hasThrow, hasSearch, hasDown;
 
+        // ---- 출발·멈춤 동작(2026-12-13, 언리얼 Distance Matching): VARCO 멈춤 클립(왼발·오른발)·출발 클립의 재생 위치를
+        // "남은 감속 거리 v²/2a"·"출발 뒤 간 거리"로 고른다. 몸이 0.1초 만에 서도 클립 속 발과 실제 몸 이동이 같은 거리라 디딘 발이 미끄러지지 않는다.
+        static readonly int HLocoT = Animator.StringToHash("LocoT"), HStLoco = Animator.StringToHash("Locomotion"),
+            HStStopL = Animator.StringToHash("StopL"), HStStopR = Animator.StringToHash("StopR"), HStStart = Animator.StringToHash("StartWalk");
+        // 2026-12-13 뛰다 멈춤 · 제자리 돌기 · 걸으며 꺾기(사용자 지시). 회전은 클립의 몸 회전 곡선(Ghost7LocoTables.*Yaw)대로 캐릭터 자체를 돌린다
+        // (언리얼 Turn In Place의 루트 회전 방식): 디딘 발이 몸 회전과 같이 돌아 제자리에서 비벼지지 않는다.
+        static readonly int HStRunStop = Animator.StringToHash("RunStop"), HStT90R = Animator.StringToHash("Turn90R"), HStT90L = Animator.StringToHash("Turn90L"),
+            HStT180L = Animator.StringToHash("Turn180L"), HStT180R = Animator.StringToHash("Turn180R"),
+            HStWTL = Animator.StringToHash("WalkTurnL"), HStWTR = Animator.StringToHash("WalkTurnR");
+        // 2026-12-13 Fable 검수: 회전 상태가 멈춤·출발과 같은 LocoT를 쓰면, 멈춤 끝(0.85)에서 돌기로 갈 때 LocoT = 0이 섞여 나가는 멈춤 클립까지
+        // 0(걷는 자세)으로 되감아 0.12초 동안 골반 −5cm·발목 9.8 m/s 튐(v17 F487~494) → 회전 상태는 TurnT로 따로
+        static readonly int HTurnT = Animator.StringToHash("TurnT");
+        [Tooltip("제자리 돌기: 서 있거나 이보다 느릴 때(m/s) 입력이 이 각도(도) 넘게 옆·뒤면")]
+        public float pivotMaxSpeed = 0.35f, pivotMinAngle = 60f;
+        [Tooltip("제자리 돌기 재생 배율(클립은 90°에 약 1.1초, 180°에 1.3초)")]
+        public float pivotPlayRate = 2f;
+        [Tooltip("다 돌기 전 이 비율만큼 돌았고 입력이 있으면 걷기로 넘어간다")]
+        public float pivotExitFrac = 0.85f;
+        [Tooltip("걸으며 꺾기: 걷는 중 입력이 이 범위(도)만큼 옆으로 바뀌면")]
+        public float walkTurnMin = 55f, walkTurnMax = 125f;
+        public float walkTurnPlayRate = 1.6f;
+        [Tooltip("걸으며 꺾기를 이만큼 돌면 끝내고 남은 각도는 평소 회전에 맡긴다(표 끝 0.5초는 14°를 천천히 돌아 그동안 입력이 무시됐다)")]
+        public float walkTurnExitFrac = 0.88f;
+        [Tooltip("걸으며 꺾기 중 입력이 처음 목표에서 이 각도(도) 넘게 벗어나면 취소")]
+        public float walkTurnCancelAngle = 45f;
+        [Tooltip("회전 클립 각도를 늘리고 줄이는 허용 폭(0 = 클립 회전 그대로 — 디딘 발이 가장 정확)")]
+        public float turnScaleDev = 0f;
+        [Tooltip("회전 부호 확인용(1 = 클립 회전 곡선 그대로)")]
+        public float turnYawSign = 1f;
+        bool hasTurn, hasRunStop;
+        float[] turnTab, turnPX, turnPZ; float turnYaw0, turnScale, turnSign, turnTarget, turnGoalYaw, appliedT; Vector3 turnLocPrev; CharacterController turnCC;
+        bool hasTurnT; int locoParam = HLocoT;
+        float prevYaw; int prevYawFrame = -10; // 지난 LateUpdate 끝의 몸 방향(돌기 시작 각도 기준)
+        [Header("출발·멈춤 동작(거리 맞추기)")]
+        public bool locoClips = true;
+        public float locoBlendIn = 0.12f;
+        public float locoBlendOut = 0.25f;
+        [Tooltip("이 시간(초) 이상 서 있다가 출발할 때만 출발 동작")]
+        public float startAfterIdle = 0.2f;
+        int locoMode, locoState; // 0 없음, 1 멈춤, 2 출발
+        float[] locoTab;
+        float locoT, locoLen, locoDist, idleTime;
+        bool hasLoco;
+        Transform lFootB, rFootB;
+        public int LocoMode => locoMode;
+
+        static float TimeAtRem(float[] rem, float d)
+        {
+            if (d >= rem[0]) return 0f;
+            for (int k = 1; k < rem.Length; k++)
+                if (rem[k] <= d)
+                {
+                    float a = rem[k - 1] - rem[k];
+                    return (k - 1 + (a > 1e-5f ? (rem[k - 1] - d) / a : 1f)) / Ghost7LocoTables.Fps;
+                }
+            return (rem.Length - 1) / Ghost7LocoTables.Fps;
+        }
+        static float TimeAtDist(float[] tr, float x)
+        {
+            if (x <= tr[0]) return 0f;
+            for (int k = 1; k < tr.Length; k++)
+                if (tr[k] >= x)
+                {
+                    float a = tr[k] - tr[k - 1];
+                    return (k - 1 + (a > 1e-5f ? (x - tr[k - 1]) / a : 1f)) / Ghost7LocoTables.Fps;
+                }
+            return (tr.Length - 1) / Ghost7LocoTables.Fps;
+        }
+        static int Idx(float t, int n) => Mathf.Clamp(Mathf.RoundToInt(t * Ghost7LocoTables.Fps), 0, n - 1);
+
+        void LocoBegin(int mode, int state, float[] tab, float t, float blend = -1f)
+        {
+            locoMode = mode; locoState = state; locoTab = tab; locoT = t;
+            locoLen = (tab.Length - 1) / Ghost7LocoTables.Fps;
+            locoParam = mode >= 4 ? HTurnT : HLocoT;
+            anim.SetFloat(locoParam, Mathf.Clamp01(locoT / locoLen));
+            anim.CrossFadeInFixedTime(state, blend >= 0f ? blend : locoBlendIn, 0);
+        }
+        // 다른 동작(암살·뛰어넘기·끌기)이 애니메이터를 가져갈 때: 걷기로 되돌리는 크로스페이드 없이 손만 뗀다
+        // (Fable 검수: 같은 프레임 LocoEnd가 Locomotion으로 다시 섞어 찌르기·넘기 클립을 끊을 수 있었다)
+        void LocoRelease()
+        {
+            locoMode = 0;
+            if (player != null) player.ExternalTurn = 0;
+            if (pose != null) pose.clipDrivesFeet = false;
+        }
+        void LocoEnd(float blend)
+        {
+            locoMode = 0;
+            if (player != null) player.ExternalTurn = 0;
+            if (pose != null) pose.clipDrivesFeet = false;
+            anim.CrossFadeInFixedTime(HStLoco, blend, 0);
+        }
+
+        float StopDist(float v)
+        {
+            float a = Mathf.Max(0.1f, player.brakeDecel), ar = Mathf.Max(0.1f, player.runBrakeDecel), vb = player.walkSpeed * 1.1f;
+            return v <= vb ? v * v / (2f * a) : (v * v - vb * vb) / (2f * ar) + vb * vb / (2f * a);
+        }
+        static float TabAt(float[] tab, float t)
+        {
+            float x = Mathf.Clamp(t * Ghost7LocoTables.Fps, 0f, tab.Length - 1);
+            int i = Mathf.Min((int)x, tab.Length - 2);
+            return Mathf.Lerp(tab[i], tab[i + 1], x - i);
+        }
+        void TurnBegin(int mode, int state, float[] tab, float sign, float angle, float yawRef, float[] px = null, float[] pz = null)
+        {
+            // 시작 각도는 지난 프레임 몸 방향 기준: 이번 프레임 PlayerController가 이미 560°/s로 11° 돌려 두어 목표각이 줄고 몸이 한 번 꺾였다(Fable 검수 v17 F486→487)
+            mover.rotation = Quaternion.Euler(0f, yawRef, 0f);
+            turnTab = tab; turnSign = sign; turnYaw0 = yawRef; turnGoalYaw = yawRef + angle;
+            turnPX = px; turnPZ = pz;
+            turnLocPrev = px != null ? new Vector3(sign * TabAt(px, 0f), 0f, TabAt(pz, 0f)) : Vector3.zero;
+            float end = Mathf.Abs(tab[tab.Length - 1]);
+            // 클립 회전을 많이 늘리면 늘린 만큼 디딘 발이 몸과 같이 돌아 쓸린다(v12: 135°를 90° 클립 1.43배로 → 디딘 발 초속 0.3~0.8 m)
+            // → turnScaleDev(기본 0 = 클립 그대로, v13: 0.85배여도 디딘 발 초속 0.15~0.2 m). 목표 각도에 거의 닿으면 걷기로 넘기고, 남은 각도는 걸음을 떼며 돈다
+            turnScale = Mathf.Clamp(Mathf.Abs(angle) / Mathf.Max(1f, end), 1f - turnScaleDev, 1f + turnScaleDev);
+            turnTarget = Mathf.Abs(angle);
+            appliedT = 0f;
+            LocoBegin(mode, state, tab, 0f);
+            player.ExternalTurn = mode == 4 ? 1 : 2;
+        }
+        float TurnProgress(float t) => turnScale * Mathf.Abs(TabAt(turnTab, t)) / Mathf.Max(1f, turnTarget);
+
+        /// <summary>회전 동작 들어가기(제자리 돌기 · 걸으며 꺾기). 들어가면 true</summary>
+        bool TryTurn(float v)
+        {
+            Vector3 md = player.MoveDir; md.y = 0f;
+            float yawRef = prevYawFrame == Time.frameCount - 1 ? prevYaw : mover.eulerAngles.y;
+            float ang = md.sqrMagnitude > 0.01f ? Vector3.SignedAngle(Quaternion.Euler(0f, yawRef, 0f) * Vector3.forward, md, Vector3.up) : 0f;
+            // 암살 접근(가상 입력, SilentMove) 중엔 돌지 않는다: 서서 돌기(이동 0)가 먼저 걸려 0.7초 안에 다가가지 못했다(Fable 검수)
+            bool free = hasTurnT && player.HasMoveInput && md.sqrMagnitude > 0.01f && !player.FaceDirection.HasValue && !player.SilentMove;
+            if (hasTurn && free && v < pivotMaxSpeed && Mathf.Abs(ang) > pivotMinAngle)
+            {
+                // 제자리 돌기: 120°까지는 90° 클립(왼쪽은 오른쪽 클립 거울), 그 넘게는 180° 클립. 각도 차이는 회전 배율로 맞춘다
+                if (Mathf.Abs(ang) <= 120f)
+                { if (ang > 0f) TurnBegin(4, HStT90R, Ghost7LocoTables.Turn90RYaw, 1f, ang, yawRef, Ghost7LocoTables.Turn90RPX, Ghost7LocoTables.Turn90RPZ); else TurnBegin(4, HStT90L, Ghost7LocoTables.Turn90RYaw, -1f, ang, yawRef, Ghost7LocoTables.Turn90RPX, Ghost7LocoTables.Turn90RPZ); }
+                else if (ang > 0f) TurnBegin(4, HStT180R, Ghost7LocoTables.Turn180RYaw, 1f, ang, yawRef, Ghost7LocoTables.Turn180RPX, Ghost7LocoTables.Turn180RPZ);
+                else TurnBegin(4, HStT180L, Ghost7LocoTables.Turn180LYaw, 1f, ang, yawRef, Ghost7LocoTables.Turn180LPX, Ghost7LocoTables.Turn180LPZ);
+                return true;
+            }
+            if (hasTurn && free && !player.IsRunning && v > 1.0f && Mathf.Abs(ang) >= walkTurnMin && Mathf.Abs(ang) <= walkTurnMax)
+            {
+                if (ang > 0f) TurnBegin(5, HStWTR, Ghost7LocoTables.WalkTurnRYaw, 1f, ang, yawRef);
+                else TurnBegin(5, HStWTL, Ghost7LocoTables.WalkTurnLYaw, 1f, ang, yawRef);
+                return true;
+            }
+            return false;
+        }
+
+        void UpdateLoco(float v, float dt)
+        {
+            if (!hasLoco || !locoClips) { if (player.ExternalTurn != 0 && locoMode == 0) player.ExternalTurn = 0; if (!locoClips && locoMode != 0) LocoEnd(0.15f); return; }
+            var cur = anim.GetCurrentAnimatorStateInfo(0);
+            bool trans = anim.IsInTransition(0);
+            // 섞는 동안(앞 자세 → 돌기 클립)은 발 고정이 디딘 발을 붙들고, 다 섞인 뒤 클립 발에 맡긴다
+            // (v15: 멈춤 클립의 벌린 자세에서 선 자세로 0.12초에 섞이며 두 발이 바닥에서 초속 1.6~4 m로 미끄러졌다)
+            if (pose != null) pose.clipDrivesFeet = locoMode == 4 && !anim.IsInTransition(0);
+            bool hardBlock = player.MotionLocked || Time.time < HoldCrouchUntil || (dragTools != null && dragTools.Dragging != null);
+            bool block = hardBlock || crouch > 0.05f || player.IsCrouching;
+            // 암살·파쿠르 등 다른 상태로 넘어갔으면 손을 뗀다
+            if (locoMode != 0 && !trans && cur.shortNameHash != locoState) { locoMode = 0; player.ExternalTurn = 0; }
+            if (v < 0.05f && !player.HasMoveInput) idleTime += dt; else if (v > 0.3f) idleTime = 0f;
+            if (locoMode == 0)
+            {
+                if (block) return;
+                bool toLoco = trans ? anim.GetNextAnimatorStateInfo(0).shortNameHash == HStLoco : cur.shortNameHash == HStLoco;
+                if (toLoco && TryTurn(v)) return;
+                if (trans || cur.shortNameHash != HStLoco) return;
+                if (hasRunStop && !player.HasMoveInput && v >= player.walkSpeed * 1.25f)
+                {
+                    // 뛰다 멈춤 클립은 왼발·오른발 판이 하나뿐이라 들린 발이 다를 수 있다(v17 F447 발끝 20 m/s 한 프레임) → 0.2초에 걸쳐 섞는다
+                    LocoBegin(1, HStRunStop, Ghost7LocoTables.RunStopRem, TimeAtRem(Ghost7LocoTables.RunStopRem, StopDist(v)), 0.2f);
+                    return;
+                }
+                if (!player.HasMoveInput && !player.IsRunning && v > 0.8f && v < player.walkSpeed * 1.25f)
+                {
+                    float d = StopDist(v);
+                    float tL = TimeAtRem(Ghost7LocoTables.StopLRem, d), tR = TimeAtRem(Ghost7LocoTables.StopRRem, d);
+                    bool useL = true;
+                    if (lFootB != null && rFootB != null)
+                    {
+                        // 지금 들려 있는 발이 같은 쪽인 클립을 고른다(언리얼의 왼발·오른발 멈춤 고르기)
+                        bool leftHigh = lFootB.position.y > rFootB.position.y;
+                        bool mL = Ghost7LocoTables.StopLLeftHigh[Idx(tL, Ghost7LocoTables.StopLRem.Length)] == leftHigh;
+                        bool mR = Ghost7LocoTables.StopRLeftHigh[Idx(tR, Ghost7LocoTables.StopRRem.Length)] == leftHigh;
+                        useL = mL || !mR;
+                    }
+                    if (useL) LocoBegin(1, HStStopL, Ghost7LocoTables.StopLRem, tL);
+                    else LocoBegin(1, HStStopR, Ghost7LocoTables.StopRRem, tR);
+                }
+                else if (player.HasMoveInput && idleTime > startAfterIdle && v < 0.4f && !player.IsRunning)
+                {
+                    locoDist = 0f;
+                    LocoBegin(2, HStStart, Ghost7LocoTables.StartDist, 0f);
+                }
+                return;
+            }
+            if (pose != null) pose.standStrideTarget = 1f;
+            if (locoMode >= 4)
+            {
+                // 회전: 애니메이터가 방금 그린 재생 위치(appliedT)의 클립 몸 회전만큼 캐릭터를 돌린다
+                if (hardBlock) { LocoRelease(); return; }
+                if (block || player.FaceDirection.HasValue) { LocoEnd(0.15f); return; }
+                mover.rotation = Quaternion.Euler(0f, turnYaw0 + turnYawSign * turnScale * turnSign * TabAt(turnTab, appliedT), 0f);
+                if (locoMode == 4 && turnPX != null)
+                {
+                    // 몸 무게 옮기기(클립 몸 이동)도 그대로 — 버리면 그만큼 디딘 발이 쓸렸다(v14: 디딘 발 초속 0.12~0.3 m = 클립 몸 이동 속도)
+                    // 프레임 사이 차이만 더한다(절대 위치로 맞추면 돌기 중 밀려남·자리 옮김이 있을 때 원래 자리로 끌려갔다)
+                    var loc = new Vector3(turnSign * TabAt(turnPX, appliedT), 0f, TabAt(turnPZ, appliedT));
+                    Vector3 d = Quaternion.Euler(0f, turnYaw0, 0f) * (loc - turnLocPrev); d.y = 0f;
+                    turnLocPrev = loc;
+                    if (turnCC == null) turnCC = player.GetComponent<CharacterController>();
+                    if (turnCC != null && turnCC.enabled) turnCC.Move(d); else mover.position += d;
+                }
+                if (locoMode == 4)
+                {
+                    if (player.HasMoveInput && TurnProgress(appliedT) >= pivotExitFrac) { LocoEnd(0.2f); return; }
+                    // 입력을 짧게 눌렀다 떼면 목표 각도에서 멈춘다(클립 끝까지 가면 61° 요청에 95°, 121° 요청에 184°까지 과회전)
+                    if (!player.HasMoveInput && TurnProgress(appliedT) >= 1f) { LocoEnd(locoBlendOut); return; }
+                    locoT += dt * pivotPlayRate;
+                }
+                else
+                {
+                    if (!player.HasMoveInput || player.IsRunning) { LocoEnd(0.15f); return; }
+                    Vector3 md5 = player.MoveDir; md5.y = 0f;
+                    if (md5.sqrMagnitude > 0.01f && Mathf.Abs(Mathf.DeltaAngle(turnGoalYaw, Mathf.Atan2(md5.x, md5.z) * Mathf.Rad2Deg)) > walkTurnCancelAngle) { LocoEnd(0.15f); return; }
+                    if (TurnProgress(appliedT) >= walkTurnExitFrac) { LocoEnd(0.2f); return; }
+                    locoT += dt * walkTurnPlayRate;
+                }
+                if (appliedT >= locoLen - 0.02f) { LocoEnd(locoMode == 4 ? locoBlendOut : 0.2f); return; }
+                locoT = Mathf.Min(locoT, locoLen);
+                appliedT = locoT;
+                anim.SetFloat(locoParam, Mathf.Clamp01(locoT / locoLen));
+                return;
+            }
+            if (locoMode == 1)
+            {
+                if (!block && player.HasMoveInput && TryTurn(v)) return;
+                if (hardBlock) { LocoRelease(); return; }
+                if (block || player.HasMoveInput) { LocoEnd(0.15f); return; }
+                if (v > 0.02f) locoT = Mathf.Max(locoT, TimeAtRem(locoTab, StopDist(v)));
+                else locoT += dt; // 선 뒤에는 클립의 마무리(무게 옮기기)를 제 속도로
+                if (locoT >= locoLen - 0.02f) { LocoEnd(locoBlendOut); return; }
+            }
+            else
+            {
+                if (!block && TryTurn(v)) return;
+                if (hardBlock) { LocoRelease(); return; }
+                if (block || !player.HasMoveInput || player.IsRunning) { LocoEnd(0.15f); return; }
+                locoDist += v * dt;
+                locoT = Mathf.Max(locoT, TimeAtDist(locoTab, locoDist));
+                if (locoT >= locoLen - 0.05f) { LocoEnd(locoBlendOut); return; }
+            }
+            anim.SetFloat(HLocoT, Mathf.Clamp01(locoT / locoLen));
+        }
+
         public Animator Animator => anim;
         public float Speed => speed;
 
@@ -82,7 +346,14 @@ namespace ShadowProtocol
                     else if (p.nameHash == HThrow) hasThrow = true;
                     else if (p.nameHash == HSearching) hasSearch = true;
                     else if (p.nameHash == HDown) hasDown = true;
+                    else if (p.nameHash == HLocoT) hasLoco = true;
+                    else if (p.nameHash == HTurnT) hasTurnT = true;
                 }
+                hasLoco &= anim.HasState(0, HStStopL) && anim.HasState(0, HStStopR) && anim.HasState(0, HStStart) && anim.HasState(0, HStLoco);
+                hasRunStop = hasLoco && anim.HasState(0, HStRunStop) && Ghost7LocoTables.RunStopRem != null;
+                hasTurn = hasLoco && player != null && anim.HasState(0, HStT90R) && anim.HasState(0, HStT90L) && anim.HasState(0, HStT180L) && anim.HasState(0, HStT180R)
+                    && anim.HasState(0, HStWTL) && anim.HasState(0, HStWTR);
+                if (anim.isHuman) { lFootB = anim.GetBoneTransform(HumanBodyBones.LeftFoot); rFootB = anim.GetBoneTransform(HumanBodyBones.RightFoot); }
             }
         }
 
@@ -120,13 +391,15 @@ namespace ShadowProtocol
                     // 2026-12-11 웅크려 걷기 시험: 경비 옆에 멈춰 웅크린 자세(무릎 꿇은 대기, 골반 0.42 m)에서 바로 달리면 꿇기에서 빠지는 것과
                     // 웅크림 풀기가 겹쳐 0.24초 만에 골반이 0.57 m 솟았다(최대 프레임당 11 cm = 초속 5.5 m). 꿇은 대기에서 일어날 때만 0.26초로 천천히.
                     // 걷다가 일어나기(골반 0.71 → 1.0 m)는 그대로 0.15초.
-                    if (player.IsCrouching) kneelRise = false;
+                    // 2026-12-13 사용자 지시 "웅크림 지우고 걷기 · 뛰기 · 앉기 · 앉아서 걷기": Crouch 값 0 = 서기(대기 · 걷기 · 뛰기),
+                    // 1 = 앉기(멈추면 VARCO 무릎 꿇기, 움직이면 VARCO 앉아 걷기).
+                    float cTarget = player.IsCrouching ? 1f : 0f;
+                    if (cTarget > crouch - 0.05f) kneelRise = false;
                     else if (!kneelRise && crouch > 0.95f && anim.GetFloat(HSpeed) < 0.3f) kneelRise = true;
-                    if (crouch < 0.05f) kneelRise = false;
-                    crouch = Mathf.SmoothDamp(crouch, player.IsCrouching ? 1f : 0f, ref crouchVel, kneelRise ? 0.26f : 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
+                    crouch = Mathf.SmoothDamp(crouch, cTarget, ref crouchVel, kneelRise ? 0.26f : 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
                 }
                 anim.SetFloat(HCrouch, crouch);
-                top = Mathf.Lerp(runNatural, crouchWalkNatural, crouch);
+                top = Mathf.Lerp(runNatural, crouchWalkNatural, Mathf.Clamp01(crouch));
             }
             float animSpeed = speed;
             float scale = speed > top ? Mathf.Min(speed / top, maxMoveScale) : 1f;
@@ -150,12 +423,14 @@ namespace ShadowProtocol
                 {
                     // 보폭을 줄인 만큼(CharacterProceduralPose.CrouchStrideNow) 걸음을 빠르게 — 발이 미끄러지지 않게(2026-12-08)
                     float stride = pose != null ? pose.CrouchStrideNow : 1f;
+                    if (pose != null) pose.standStrideTarget = 1f; // 앉아 걷기는 따로(CrouchStrideNow)
                     if (v > crouchWalkNatural * 0.35f) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / (crouchWalkNatural * stride), 0.55f, maxMoveScale); }
                 }
                 else if (player.IsRunning)
-                { animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale); }
+                { animSpeed = runNatural; scale = Mathf.Clamp(v / (runNatural * StandStride(v, runNatural)), 0.55f, maxMoveScale); }
                 else if (walkNatural > 0f && v > walkNatural * 0.35f)
-                { animSpeed = walkNatural; scale = Mathf.Clamp(v / walkNatural, 0.55f, maxMoveScale); }
+                { animSpeed = walkNatural; scale = Mathf.Clamp(v / (walkNatural * StandStride(v, walkNatural)), 0.55f, maxMoveScale); }
+                else if (pose != null) pose.standStrideTarget = 1f;
                 // 기절체 끌기(2026-12-08): 몸 쪽을 보고 뒷걸음 — 걷기 클립을 거꾸로 재생(MoveScale 음수)해 발이 몸 이동과 같은 쪽으로 딛게
                 if (dragTools == null) dragTools = player.GetComponent<PlayerTools>();
                 // 멈출 때도 방향을 유지한다: 속도가 줄어 걷기 분기에서 빠지면 scale이 +1로 돌아가 걷기 동작이 섞여 있는 동안
@@ -182,6 +457,8 @@ namespace ShadowProtocol
                     anim.SetFloat(HSpeed, animSpeed, dmp, dt);
                     anim.SetFloat(HMoveScale, scale, dmp, dt);
                 }
+                UpdateLoco(vNow, dt);
+                prevYaw = mover.eulerAngles.y; prevYawFrame = Time.frameCount;
             }
             else
             {

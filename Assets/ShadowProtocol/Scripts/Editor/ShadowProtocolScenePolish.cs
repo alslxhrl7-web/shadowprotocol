@@ -72,7 +72,7 @@ namespace ShadowProtocol.EditorTools
             BuildHallCeiling(root, steel);
             BuildAnnexCeiling(root);
             ShadowProtocolSceneBuilder.PierPrepare(); // 2026-12-11: 바다 자리에 선 먼 건물을 치운다
-            BuildSkyline(root);
+            ShadowProtocolScenePolishHarbor.Build(root); // 2026-12-13: 상자 실루엣(BuildSkyline) → Blender 항구 건물·먼 도시 고층
             ShadowProtocolScenePolishProps.Build(root); // 2026-12-11: 달·데칼·표지·레시피 진열장·그리기 거리
             ShadowProtocolScenePolishInterior.Build(root); // 2026-12-11: 사무동 벽 마감·문·비닐 바닥·실내 소품
             ShadowProtocolScenePolishRamps.Build(root); // 2026-12-11 플레이 점검: 회색 상자 경사로 → 미끄럼 방지 철판

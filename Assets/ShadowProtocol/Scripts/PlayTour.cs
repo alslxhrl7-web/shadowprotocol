@@ -353,7 +353,7 @@ namespace ShadowProtocol
             void Log(string l) { sb.AppendLine("  " + l); Debug.Log("[PlayTour] 기술 시험: " + l); }
             yield return new WaitForSeconds(2.5f);
             where = "야드 시작";
-            Log($"시작 자세: 웅크림={player.IsCrouching} 자동={player.AutoCrouching}");
+            Log($"시작 자세: 앉음={player.IsCrouching}");
             StealthSkills.ForceVision = true; yield return new WaitForSeconds(1.2f);
             Shot("skills", "고스트비전_야드"); yield return null;
             StealthSkills.ForceVision = false; yield return new WaitForSeconds(0.8f);
@@ -371,7 +371,7 @@ namespace ShadowProtocol
             if (target == null) { Log("홀 순찰 경비 없음 — 시험 중단"); Finish(sb); yield break; }
             Log($"대상 경비: {target.callSign} ({target.transform.position.x:0.0}, {target.transform.position.z:0.0})");
 
-            // 1) 자동 잠행: 경비 6.5 m 뒤에 두고 입력 없이 기다린다(시야는 잠시 끈다)
+            // 1) 경비 근접: 경비 6.5 m 뒤에 두고 입력 없이 기다린다(시야는 잠시 끈다). 2026-12-13 자동 잠행을 없앴으므로 서 있어야 한다
             GuardAI.IgnorePlayer = true;
             Vector3 back = target.transform.position - target.transform.forward * 6.5f;
             if (UnityEngine.AI.NavMesh.SamplePosition(back, out var hit, 3f, UnityEngine.AI.NavMesh.AllAreas)) back = hit.position;
@@ -382,9 +382,9 @@ namespace ShadowProtocol
             if (tpc != null) tpc.SetAngles(Mathf.Atan2(toG.x, toG.z) * Mathf.Rad2Deg, 12f);
             yield return new WaitForSeconds(1.5f);
             float dG = Vector3.Distance(player.transform.position, target.transform.position);
-            Log($"경비 {dG:0.0}m: 웅크림={player.IsCrouching} 자동={player.AutoCrouching} (기대: 둘 다 True)");
-            if (!player.AutoCrouching) Issue("자동 잠행 안 켜짐", player.transform.position, $"{dG:0.0}m");
-            Shot("skills", "자동잠행_경비근접"); yield return null;
+            Log($"경비 {dG:0.0}m: 앉음={player.IsCrouching} (기대: False — 키를 누르지 않으면 저절로 앉지 않는다)");
+            if (player.IsCrouching) Issue("키 없이 저절로 앉음", player.transform.position, $"{dG:0.0}m");
+            Shot("skills", "경비근접_서있음"); yield return null;
             StealthSkills.ForceVision = true; yield return new WaitForSeconds(1.2f);
             Shot("skills", "고스트비전_홀"); yield return null;
             StealthSkills.ForceVision = false; yield return new WaitForSeconds(0.6f);
@@ -419,7 +419,7 @@ namespace ShadowProtocol
             Warp(player, cc, new Vector3(-37.8f, 0f, -6f));
             where = "야드 혼자";
             yield return new WaitForSeconds(2.6f);
-            Log($"경비 멀리: 웅크림={player.IsCrouching} 자동={player.AutoCrouching} (기대: 둘 다 False)");
+            Log($"경비 멀리: 앉음={player.IsCrouching} (기대: False)");
             if (player.IsCrouching) Issue("멀어져도 서지 않음", player.transform.position, "");
             player.UseVirtualInput = true; player.VirtualMoveIsWorld = true; player.VirtualCrouch = false; player.VirtualMove = new Vector2(0f, 1f);
             if (tpc != null) tpc.SetAngles(-30f, 10f);

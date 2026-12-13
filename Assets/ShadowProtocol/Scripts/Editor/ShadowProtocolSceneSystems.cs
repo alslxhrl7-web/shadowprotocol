@@ -250,6 +250,37 @@ namespace ShadowProtocol.EditorTools
         /// 주인공 모델을 다시 가져와 재질이 바뀐 뒤(예: 머리 재질 추가) 플레이어의 CameraFadeable 재질 목록을 새로 만든다.
         /// 배치: -executeMethod ShadowProtocol.EditorTools.ShadowProtocolSceneBuilder.RefreshPlayerFadeable
         /// </summary>
+        /// <summary>
+        /// 2026-12-13 하회탈 주인공 교체: 열린 장면(다시 열지 않음)에서 주인공 Model의 카메라 반투명 재질 목록을 새 렌더러로 다시 만들고,
+        /// 걷기·달리기·앉아 걷기 자연 속도(새 아바타 크기로 잰 디딘 발 속도)를 넣은 뒤 장면을 저장한다. 명령 파일 "playermodel".
+        /// </summary>
+        public static string RefreshPlayerModelInOpenScene()
+        {
+            var pc = Object.FindAnyObjectByType<PlayerController>();
+            var model = pc != null ? pc.transform.Find("Model") : null;
+            if (model == null) return "플레이어 Model 없음";
+            EnsureFolder(FadeFolder);
+            foreach (var old in model.GetComponents<CameraFadeable>()) Object.DestroyImmediate(old);
+            bool ok = AddFadeable(model.gameObject, false);
+            var f = model.GetComponent<CameraFadeable>();
+            var drv = model.GetComponent<CharacterAnimDriver>();
+            string sp = "";
+            if (drv != null)
+            {
+                drv.runNatural = ShadowProtocolAnimBuilder.RunNatural(ShadowProtocolAnimBuilder.Player);
+                drv.crouchWalkNatural = ShadowProtocolAnimBuilder.PlayerCrouchSpeedNatural;
+                drv.walkNatural = ShadowProtocolAnimBuilder.PlayerWalkSpeedNatural;
+                EditorUtility.SetDirty(drv);
+                sp = $"자연 속도 걷기 {drv.walkNatural:0.000} 달리기 {drv.runNatural:0.000} 앉아 걷기 {drv.crouchWalkNatural:0.000}";
+            }
+            var anim = model.GetComponent<Animator>();
+            var rs = model.GetComponentsInChildren<Renderer>(true);
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(model.gameObject.scene);
+            UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+            return $"반투명 {ok} 슬롯 {(f != null ? f.slots.Length : 0)}, 렌더러 [{string.Join(", ", System.Array.ConvertAll(rs, r => r.name))}], " +
+                   $"아바타 {(anim != null && anim.avatar != null ? anim.avatar.name + " human=" + anim.avatar.isHuman + " valid=" + anim.avatar.isValid : "없음")}, {sp}, 장면 저장";
+        }
+
         public static void RefreshPlayerFadeable()
         {
             var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenScene(ScenePath);

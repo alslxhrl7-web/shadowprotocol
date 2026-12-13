@@ -304,6 +304,12 @@ namespace ShadowProtocol
             Debug.Log($"[AutoTest] UI {res} HUD: {rep} / 경비 표시 72방향 중 HUD와 겹침 {sweepBad} / 지금 뜬 경비 표시 {shown}개");
             yield return Snap(dir, $"ui_{res}_01_hud");
 
+            gm.BriefingForCapture(true); // 2026-12-13: 줄인 작전 브리핑 확인
+            yield return WaitReal(0.6f);
+            yield return Snap(dir, $"ui_{res}_00_briefing");
+            gm.BriefingForCapture(false);
+            yield return WaitReal(0.3f);
+
             gm.Pause();
             if (ui != null) ui.OpenSettings();
             yield return WaitReal(0.6f);

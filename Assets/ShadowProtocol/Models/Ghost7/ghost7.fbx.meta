@@ -7,6 +7,11 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: ghost7
+    second: {fileID: 2100000, guid: 5870befed4aed9745a2e5441d9059483, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: ghost7_head
     second: {fileID: 2100000, guid: d183624d6f986e34eaf6f5edaa124614, type: 2}
   - first:

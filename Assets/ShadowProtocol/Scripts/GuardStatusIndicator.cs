@@ -16,6 +16,7 @@ namespace ShadowProtocol
 
         Transform hips;
         Camera cam;
+        static PlayerTools tools;
         Material orbMat;
         Material barMat;
         Vector3 labelBaseScale = Vector3.one;
@@ -82,10 +83,14 @@ namespace ShadowProtocol
                 bool windup = fight && guard.Combat.WindingUp;
                 var cs = CombatSettings.Current;
                 if (windup) { text = "!!"; c = Color.Lerp(c, Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); }
+                // 2026-12-13 사용자 지시: 등 뒤에 들어서면 바로 머리 위에 암살 키를 띄운다(화면 아래 안내와 함께)
+                if (tools == null) tools = FindAnyObjectByType<PlayerTools>();
+                bool mark = !fight && tools != null && (tools.TakedownTarget == guard || (tools.TakedownTarget == null && tools.AirTarget == guard));
+                if (mark) { text = "[E]"; c = new Color(1f, 0.92f, 0.5f); }
                 label.text = text;
                 label.color = c;
-                float pulse = windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
-                float grow = fight ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
+                float pulse = mark ? 1.15f + 0.1f * Mathf.Sin(Time.time * 9f) : windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
+                float grow = fight || mark ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
                 label.transform.localScale = labelBaseScale * grow * pulse;
                 if (cam != null) label.transform.rotation = cam.transform.rotation;
             }

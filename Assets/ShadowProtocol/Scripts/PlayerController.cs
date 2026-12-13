@@ -3,7 +3,7 @@ using UnityEngine;
 namespace ShadowProtocol
 {
     /// <summary>
-    /// 탑다운 잠입 플레이어. WASD 이동, Shift 달리기, Ctrl/C 웅크리기.
+    /// 탑다운 잠입 플레이어. WASD 이동, Shift 달리기, Ctrl/C 웅크리기(낮춰 이동), X 앉기(그 자리에 무릎 꿇고 숨기).
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class PlayerController : MonoBehaviour
@@ -52,6 +52,8 @@ namespace ShadowProtocol
         [System.NonSerialized] public bool ForceCrouch;
         /// <summary>켜면 이동은 다른 컴포넌트(ParkourController)가 한다. 자세·소음·밝기 갱신만 한다.</summary>
         [System.NonSerialized] public bool MotionLocked;
+        /// <summary>암살하러 달려 붙는 동안: 발소리를 내지 않는다</summary>
+        [System.NonSerialized] public bool SilentMove;
 
         /// <summary>값이 있으면 이동 방향 대신 이 방향을 바라본다(조준·던지기)</summary>
         [System.NonSerialized] public Vector3? FaceDirection;
@@ -63,51 +65,28 @@ namespace ShadowProtocol
         [System.NonSerialized] public Vector2 VirtualMove;
         [System.NonSerialized] public bool VirtualRun;
         [System.NonSerialized] public bool VirtualCrouch;
+        /// <summary>앉기 가상 입력(예전 이름). 2026-12-13 웅크림을 없애 앉기 하나로 합쳤으므로 VirtualCrouch와 같다</summary>
+        [System.NonSerialized] public bool VirtualSit;
         /// <summary>켜면 VirtualMove를 카메라가 아닌 월드 XZ 방향으로 해석(봇용)</summary>
         [System.NonSerialized] public bool VirtualMoveIsWorld;
-        /// <summary>켜면 가상 입력에서도 자동 잠행 자세를 쓴다(사람 입력과 같은 규칙, 웅크려 걷기 시험용)</summary>
-        [System.NonSerialized] public bool VirtualAutoStealth;
-        bool crouchToggle; // 2026-12-04 사용자 지시: 웅크리기는 누르고 있기가 아니라 한 번 눌러 켜고 끄기. 달리기를 누르면 풀린다
-
-        // 자동 잠행 자세(2026-12-11 사용자 지적 "걸을 때 왜 항상 웅크리고 움직이나"):
-        // 웅크림이 언제나 유리해서(소리 0, 보이는 거리 0.6배) 늘 웅크린 채 다니게 되던 문제. 이제 주변에 깨어 있는 경비가
-        // 없으면 똑바로 걷고, 경비가 autoStealthEnter 안에 들어오면 슈트 근접 센서가 알려 저절로 몸을 낮춘다(autoStealthExit 밖으로 멀어지면 다시 선다).
-        // 웅크리기 키(Ctrl/C)는 "계속 낮춤 고정", 달리기(Shift)는 자동 낮춤을 무시한다. 이미 맞붙어 싸우는 경비(경보 상태)는 세지 않는다.
-        [Header("자동 잠행 자세")]
-        public bool autoStealth = true;
-        public float autoStealthEnter = 9f;
-        public float autoStealthExit = 12f;
-        /// <summary>경비가 가까워 저절로 낮춘 상태(HUD 표시용)</summary>
-        public bool AutoCrouching { get; private set; }
-        float autoStandDelay;
-
-        bool GuardWithin(float r)
-        {
-            Vector3 p = transform.position;
-            foreach (var g in GuardAI.All)
-            {
-                if (g == null || g.IsKnockedOut || g.State == GuardState.Alert) continue;
-                Vector3 d = g.transform.position - p;
-                if (Mathf.Abs(d.y) > 2.5f) continue; // 캣워크 위·아래는 따로 본다
-                d.y = 0f;
-                if (d.sqrMagnitude < r * r) return true;
-            }
-            return false;
-        }
-
-        void UpdateAutoStealth(float dt)
-        {
-            if (!autoStealth) { AutoCrouching = false; return; }
-            if (!AutoCrouching) { if (GuardWithin(autoStealthEnter)) { AutoCrouching = true; autoStandDelay = 1f; } }
-            else if (GuardWithin(autoStealthExit)) autoStandDelay = 1f;
-            else if ((autoStandDelay -= dt) <= 0f) AutoCrouching = false; // 1초 더 낮춘 채 있다가 선다(경계에서 들썩이지 않게)
-        }
+        bool crouchToggle; // 2026-12-04 사용자 지시: 앉기는 누르고 있기가 아니라 한 번 눌러 켜고 끄기. 달리기를 누르면 풀린다
+        // 2026-12-13 사용자 지시 "저절로 몸을 낮추는 건 없애고": 경비가 가까우면 저절로 낮추던 자동 잠행(2026-12-11)을 지웠다. 앉기는 Ctrl/C로만.
 
         /// <summary>현재 위치의 밝기(LightZone). 경비병 시야 거리 보정에 쓴다.</summary>
         public float Brightness { get; private set; } = LightZone.DefaultBrightness;
+        /// <summary>앉은 상태(Ctrl/C). 2026-12-13 사용자 지시 "웅크림 지우고 걷기 · 뛰기 · 앉기 · 앉아서 걷기":
+        /// 웅크림은 없앴고 몸을 낮춘 상태는 앉기 하나다(멈추면 VARCO 무릎 꿇기, 움직이면 VARCO 앉아 걷기). 환기구 통과·발소리·시야 판정은 이것으로 본다</summary>
         public bool IsCrouching { get; private set; }
+        /// <summary>앉음 = IsCrouching(예전 X 앉기와 합침)</summary>
+        public bool IsSitting => IsCrouching;
         public bool IsRunning { get; private set; }
         public bool IsMoving { get; private set; }
+        /// <summary>이번 프레임 이동 입력이 있는지(2026-12-13: 출발·멈춤 동작 거리 맞추기 — CharacterAnimDriver)</summary>
+        public bool HasMoveInput { get; private set; }
+        /// <summary>이번 프레임 입력 방향(월드, 길이 ≤ 1)</summary>
+        public Vector3 MoveDir { get; private set; }
+        /// <summary>2026-12-13 회전 동작(CharacterAnimDriver): 0 없음, 1 제자리 돌기(이동 멈춤, 몸 방향은 드라이버가 돌림), 2 걸으며 꺾기(이동 방향 = 몸 방향)</summary>
+        [System.NonSerialized] public int ExternalTurn;
         public float CurrentNoiseRadius { get; private set; }
 
         /// <summary>경비병 시야 거리 배율 (웅크리면 덜 보인다)</summary>
@@ -164,18 +143,18 @@ namespace ShadowProtocol
             if (InputEnabled && UseVirtualInput)
             {
                 input = Vector2.ClampMagnitude(VirtualMove, 1f);
-                wantRun = VirtualRun && !VirtualCrouch;
-                if (VirtualAutoStealth) UpdateAutoStealth(dt);
-                wantCrouch = VirtualCrouch || (VirtualAutoStealth && AutoCrouching && !wantRun);
+                bool vSit = VirtualCrouch || VirtualSit;
+                wantRun = VirtualRun && !vSit;
+                wantCrouch = vSit;
             }
             else if (InputEnabled)
             {
                 input = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
-                if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl) || Input.GetKeyDown(KeyCode.C)) crouchToggle = !crouchToggle;
+                if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl) || Input.GetKeyDown(KeyCode.C))
+                    crouchToggle = !crouchToggle; // 앉기 켜고 끄기
                 wantRun = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                 if (wantRun) crouchToggle = false;
-                UpdateAutoStealth(dt);
-                wantCrouch = crouchToggle || (AutoCrouching && !wantRun);
+                wantCrouch = crouchToggle;
             }
 
             if (ForceStand) wantCrouch = false;
@@ -215,11 +194,16 @@ namespace ShadowProtocol
             if ((transform.position - lastPos).sqrMagnitude > 4f) planarVel = Vector3.zero;
 
             bool hasInput = dir.sqrMagnitude > 0.01f;
+            HasMoveInput = hasInput;
+            MoveDir = dir;
             bool runIntent = wantRun && hasInput && !BlockRun;
             float speed = (IsCrouching ? crouchSpeed : (runIntent ? runSpeed : walkSpeed)) * SpeedMultiplier;
 
             // 관성: 목표 속도로 가속·감속. 반대 방향으로 꺾거나 멈출 때는 제동 감속(발을 디뎌 멈추는 시간).
             Vector3 targetVel = dir * speed;
+            // 회전 동작 중: 제자리 돌기는 서서 돌고, 걸으며 꺾기는 몸이 도는 대로 나아간다(몸 방향은 드라이버가 클립 회전 곡선대로 돌린다)
+            if (ExternalTurn == 1) targetVel = Vector3.zero;
+            else if (ExternalTurn == 2) { targetVel = hasInput ? transform.forward * speed : Vector3.zero; planarVel = transform.forward * planarVel.magnitude; }
             float accel;
             if (!hasInput || Vector3.Dot(targetVel, planarVel) < 0f || targetVel.sqrMagnitude < planarVel.sqrMagnitude * 0.81f)
                 accel = planarVel.magnitude > walkSpeed * 1.1f ? runBrakeDecel : brakeDecel;
@@ -232,7 +216,7 @@ namespace ShadowProtocol
             // 몸 방향: 조준 중이면 그쪽, 아니면 실제 진행 방향(관성 때문에 호를 그리며 돈다)
             Vector3 face = FaceDirection.HasValue ? FaceDirection.Value : (planarVel.sqrMagnitude > 0.04f ? planarVel : dir);
             face.y = 0f;
-            if ((IsMoving || FaceDirection.HasValue) && face.sqrMagnitude > 0.0001f)
+            if (ExternalTurn == 0 && (IsMoving || FaceDirection.HasValue) && face.sqrMagnitude > 0.0001f)
             {
                 float rate = FaceDirection.HasValue ? (FaceTurnSpeedOverride > 0f ? FaceTurnSpeedOverride : turnSpeed)
                     : Mathf.Lerp(turnSpeedWalk, turnSpeedRun, Mathf.InverseLerp(walkSpeed, runSpeed, planarVel.magnitude));
@@ -261,7 +245,7 @@ namespace ShadowProtocol
 
         void UpdateNoise(float dt)
         {
-            if (!IsMoving) CurrentNoiseRadius = 0f;
+            if (!IsMoving || SilentMove) CurrentNoiseRadius = 0f;
             else if (IsCrouching) CurrentNoiseRadius = crouchNoiseRadius;
             else if (IsRunning) CurrentNoiseRadius = runNoiseRadius;
             else CurrentNoiseRadius = walkNoiseRadius;
@@ -274,10 +258,14 @@ namespace ShadowProtocol
             }
         }
 
-        bool CanStand()
+        bool CanStand() => CanRise(standHeight);
+
+        bool CanRise(float to)
         {
-            Vector3 origin = transform.position + Vector3.up * (crouchHeight - 0.05f);
-            float dist = standHeight - crouchHeight + 0.1f;
+            float from = cc.height;
+            if (to <= from) return true;
+            Vector3 origin = transform.position + Vector3.up * (from - 0.05f);
+            float dist = to - from + 0.1f;
             return !Physics.SphereCast(origin, cc.radius * 0.9f, Vector3.up, out _, dist, ~0, QueryTriggerInteraction.Ignore);
         }
 

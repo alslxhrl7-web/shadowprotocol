@@ -1,4 +1,4 @@
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 
@@ -42,8 +42,12 @@ namespace ShadowProtocol.EditorTools
         /// <summary>게임에 쓰는 주인공 모델</summary>
         public static string PlayerGameModelPath => PlayerIsGhost7 ? ShadowProtocolGhost7.ModelPath : ModelPath(Player);
         public static float PlayerGameHeight => PlayerIsGhost7 ? ShadowProtocolGhost7.TargetHeight : 1.705f;
+        // 2026-12-13 사용자 지시 "웅크림 지우고 걷기 · 뛰기 · 앉기 · 앉아서 걷기 … 바르코3d 애니메이션 그대로": 이동 동작은 모두 VARCO 원본
+        // (대기 standing_idle_1 · 걷기 walk_looping · 뛰기 run · 앉기 crouch_kneel_idle · 앉아 걷기 crouch_forward_walk,
+        //  02_blender_work/scripts/raw_varco_clips.py로 크기만 맞춰 옮김). 게임 이름 CrouchIdle = 앉기(무릎 꿇기).
         static readonly string[] Ghost7Clips = { "Run", "CrouchWalk", "Roll", "JumpStab", "StandStab", "Walk", "Idle", "CrouchIdle",
-            "Attack1", "Attack2", "Attack3", "HitReact", "Block" }; // 전투(2026-12-07, VARCO 제작 중): ghost7@<이름>.fbx가 생기면 저절로 쓴다
+            "Attack1", "Attack2", "Attack3", "HitReact", "Block", "StopL", "StopR", "StartWalk",
+            "RunStop", "Turn90R", "Turn180L", "Turn180R", "WalkTurnL", "WalkTurnR" }; // 전투(2026-12-07, VARCO 제작 중): ghost7@<이름>.fbx가 생기면 저절로 쓴다
         /// <summary>게임 클립 이름 → 로봇 클립 이름(웅크린 대기 = VARCO crouch_kneel_idle, 한쪽 무릎 꿇고 경계)</summary>
         static string Ghost7Name(string name) => name == "CrouchIdle" ? "CrouchKneelIdle" : name;
         static AnimationClip Ghost7Clip(string name)
@@ -474,6 +478,28 @@ namespace ShadowProtocol.EditorTools
             // Foot IK: 깊은 웅크림은 Humanoid 근육 범위에 걸려 다리 각도가 잘려 발이 바닥에 약 9cm 묻히고 보폭이 커졌다(플레이 측정).
             // 클립에 저장된 발 IK 목표(원래 발 위치)로 발을 되돌린다.
             state.iKOnFeet = !PlayerGeneric; // Generic에서는 쓰지 않음(뼈 회전 그대로라 필요 없음)
+
+            // 출발·멈춤(2026-12-13, 언리얼 Distance Matching): 재생 위치를 LocoT(정규화 시간)로 CharacterAnimDriver가 직접 정한다.
+            // 전이는 두지 않고 드라이버가 CrossFade로 들어가고 나온다.
+            {
+                var smL = ctrl.layers[0].stateMachine;
+                bool locoAny = false;
+                // 2026-12-13: 뛰다 멈춤 · 제자리 돌기(왼쪽 90°는 오른쪽 클립 거울) · 걸으며 꺾기
+                foreach (var nm in new[] { "StopL", "StopR", "StartWalk", "RunStop", "Turn90R", "Turn90L", "Turn180L", "Turn180R", "WalkTurnL", "WalkTurnR" })
+                {
+                    var c = Clip(Player, nm == "Turn90L" ? "Turn90R" : nm);
+                    if (c == null) continue;
+                    if (!locoAny) { ctrl.AddParameter("LocoT", AnimatorControllerParameterType.Float); ctrl.AddParameter("TurnT", AnimatorControllerParameterType.Float); locoAny = true; }
+                    var st = smL.AddState(nm);
+                    st.motion = c;
+                    st.timeParameterActive = true;
+                    // 회전 상태는 TurnT(멈춤에서 바로 돌 때 섞여 나가는 멈춤 클립이 되감기지 않게, 2026-12-13 Fable 검수)
+                    st.timeParameter = nm.StartsWith("Turn") || nm.StartsWith("WalkTurn") ? "TurnT" : "LocoT";
+                    st.mirror = nm == "Turn90L";
+                    st.iKOnFeet = !PlayerGeneric;
+                    st.writeDefaultValues = state.writeDefaultValues;
+                }
+            }
 
             // 파쿠르(Mixamo "Vault Over Box"·"Running Slide" → ShadowProtocolMixamoBake로 구운 Generic 클립).
             // ParkourController가 트리거를 넣고, ParkourSpeed(재생 배율)·시작 지점(offset)을 이동 시간에 맞춘다.

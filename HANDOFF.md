@@ -850,3 +850,110 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
 - 14개 모두 exit 0 · 예외 0. 정답 봇 홀 경로 탈출(315.7초, 발각 0), 암호 경로 정답 봇은 빌드 55와 같은 자리(173초 사무동 감독관).
 - **사람 대역 시드 3 · 5는 이번엔 둘 다 실패**(빌드 54에서는 둘 다 1회차 탈출). 시드 5는 1회차 143초 사무동 발각 뒤 2~4회차 모두 (−5.6, 13.6) 복도 벽 끼임 → 감독관(위 0번 항목과 같은 자리). 게임 판정이 뼈 · 다리 자세를 쓰지 않고(경비 시야는 `CurrentHeight`, 카메라도 뼈 안 씀) 프레임 시간도 같아 오늘 바꾼 것 탓으로 보지 않지만, **같은 시드를 다시 돌려 확인하지는 않았다**.
 
+- **감독 세션 독립 시험(같은 빌드 56, 2026-12-13, 사용자 "결과 나오면 적고 보고해")**: 홀 경로 사람 대역 시드 11~15 + 시드 5, 6개 모두 exit 0 · 예외 0. **6명 중 5명 탈출.**
+  - 시드 11~15: **5명 중 4명 탈출 — 빌드 54와 같은 수**. h11 1회차 탈출(350.5초, 빌드 54는 2회차), h13 · h14 · h15는 2회차 탈출(약 326~331초, 빌드 54는 1회차). 세 판의 1회차 실패는 모두 **홀 감독관**(211~235초, 38~40단계 — 홀 동쪽 `move 13.4,5.2` (14.0, −1.8) 2번, 앞 키패드 (12.1, 9.4) 1번). h12는 빌드 54처럼 4번 모두 실패(홀 동쪽 경비 2번 · 캣워크 동쪽 끝 막힘 · 홀 서쪽 경비).
+  - **시드 5: 1회차 탈출(354.6초)** — 세션 회귀에서 실패한 같은 시드가 이번엔 성공. 세션이 본 (−5.6, 13.6) 벽 끼임 실패는 판마다 달라지는 차이(1배속 실시간이라 프레임 시간이 매번 조금씩 다름)로 보이며, 빌드 56에서 홀 경로가 나빠졌다는 근거는 없다.
+  - 결과: 감독 세션 임시 폴더 `difftest/out/b56_*`, 기록 `difftest/b56_log.txt`(저장소 밖).
+
+## 26. 2026-12-13 빌드 57 — 브리핑 축약 · 웅크리기/앉기 구별 · 사물함 · 등 뒤 암살 (사용자 "작전브리핑 좀더 축약해서 필요한것만 알려주고 나머지는 직접알아갈수있게해놔", "웅크리기랑 앉기랑 구별해놔", "사진에 보이는거 다듬고"(경비실 사물함 앞에 앉은 사진), "적뒤에 가면 바로 암살 키 떠서 암살할수있게해")
+
+**작전 브리핑(`GameUI.BuildBriefing`)**: 이야기 3줄 · 목표 2줄 · 기본 조작 2줄(WASD · Shift · Ctrl/C 웅크리기 · X 앉기 / E 등 뒤 암살 · Q 고스트 비전 · Esc) · "나머지는 현장에서 직접 알아낼 것"만 남겼다. 지도에서 들어가는 길(환기구 · 하역문 · 사무동 문 · 덕트 · 캣워크) 표시를 뺐다(구역 이름 · 금고 · 시작 지점만). 빠진 설명은 현장 도움말(`TutorialDirector`)로 옮김: 앉기(웅크려 1.5초 멈춰 있고 경비 15m 안), 고스트 비전(25초 뒤), 휘파람(40초 뒤 경비 12m 안), 암살 문구는 "등 뒤로 다가가면 머리 위에 [E]". UI 자동 시험(`-autotest-ui`)이 브리핑 화면도 찍는다(`ui_<해상도>_00_briefing`, `GameManager.BriefingForCapture`).
+
+**웅크리기 ↔ 앉기**: 예전엔 웅크린 채 멈추면 대기 동작이 한쪽 무릎 꿇기(VARCO `crouch_kneel_idle`)라 "앉은" 것처럼 보였다.
+- 웅크리기(Ctrl/C) 멈춤 = 두 발로 낮춘 대기: Mixamo "Crouching Idle"(`female_agent@CrouchIdle.fbx`, Humanoid 리타깃). 고개가 바닥을 향해 처져서 멈춰 있을 때만 가슴 10° · 고개 30°를 든다(`CharacterProceduralPose.crouchIdleChestUp/HeadUp`, 걷기 · 앉기에선 뺌).
+- 앉기(X) = 한쪽 무릎 꿇기(로봇 클립, 애니메이터 이름 `SitIdle`): `PlayerController.IsSitting`(IsCrouching도 참), 충돌체 키 0.95m(웅크림 1.1), 시야 거리 배율 0.45(웅크림 0.6), 의심 상승 0.3(웅크림 0.45). 움직이거나 달리면 저절로 웅크림으로 일어난다. 앉은 채 Ctrl/C = 바로 일어서기. 위가 막히면 일어나지 않는다(`CanRise`). HUD 자세 "앉기".
+- 애니메이터: 루트 블렌드 `Crouch` 0 서기 · 1 웅크림 · **2 앉기**(파라미터 `HasSit`이 있으면 `CharacterAnimDriver`가 2까지 올림). `ShadowProtocolAnimBuilder.BuildControllers`로 다시 만들었다(GUID 유지).
+- 편집기 측정: 웅크려 멈춤 골반 0.62m · 앉기 0.38m. 웅크림 시험(`웅크려 걷기`)에 "앉기", "앉았다 웅크려 출발" 단계와 사진 `leg_crouch_idle_*`, `leg_sit_*`를 더했다. 남은 것: 앉았다 바로 출발할 때 3프레임(0.06초) 대기 동작 가중치가 남는다(무릎 꿇기에서 천천히 일어나는 0.26초 감쇠 때문).
+
+**사물함(경비실 사진)**: 셋째 문 가운데에 VARCO 생성 메시의 주름(최대 2.6cm 튀어나옴, 법선 15~50°)과 같은 자리 노멀 맵 · 색의 찌그러짐 무늬가 있어 어두운 방에서 초승달 같은 그림자 · 반사가 생겼다.
+- 질감: `lockers_normal.png` · `base_color.png`의 셋째 문 자리를 평평하게(자물쇠 빼고). 광택 `_SmoothnessRemapMax` 1 → 0.55(`SP2_lockers.mat`, `SP2_lockers_Fade.mat`).
+- 메시: `ShadowProtocolLockerFix.FixDent`(메뉴 ShadowProtocol/Fix Locker Dent)가 원본 메시를 복사해 그 부분만 문 평면으로 펴고 법선을 정면으로 맞춘 `Models/SP2/SP2_lockers_fixed.asset`을 만들고 씬 사물함 4개 MeshFilter에 끼운다(원본 FBX 그대로). **주의: Unity가 이 FBX를 좌우 뒤집어 가져온다** — 처음엔 "튀어나온 정점"으로 쪽을 골라 옆 문 자물쇠를 폈다. 지금은 평면 위 정점 법선 기울기로 쪽을 고른다. 결과 로그에 앞면 법선 기울기 격자가 남는다(문 안쪽 모두 0°).
+- 확인: 편집기 시험 "사물함 앞 웅크림·앉기"(경비실 (−13.6, 16.6)에서 웅크려 멈춤 → 앉기, 사진 `Captures/locker_crouch_*`, `locker_sit_*`, 진단 사진 `locker_diag_*`(광택 끔 · 노멀 뺌 · 흰 재질)).
+
+**등 뒤 암살**: 판정 1.6m · 뒤쪽 140° → **2.4m · 뒤쪽 160°**(`GuardAI.TakedownRange`, 각도 > 100°), 사이에 벽 · 상자가 있으면 안 된다(`PlayerTools.SegmentClear`, 몸통 높이). 대상이 되면 **경비 머리 위에 노란 [E]**(`GuardStatusIndicator`, 공중 암살 대상도)와 화면 아래 "[E] 암살". 1.5m보다 멀면 찌르기 전에 소리 없이 달려 붙는다(`PlayerTools.ApproachThenStab`, 최대 0.7초, 1.45m 안에 들면 찌르기 시작, `PlayerController.SilentMove`로 소음 0, 경비 쓰러짐은 그만큼 늦춤). 편집기 시험 "지상 암살(2.2m 뒤)": 0.36초 달려 2.18 → 1.41m, 이어 찌르기 · 쓰러짐 정상.
+
+**빌드 57 회귀(1배속, 13개, 모두 exit 0 · 예외 0)**: UI 5개 해상도 HUD 겹침 0건(브리핑 사진 `ui_*_00_briefing` 새로 찍힘), 그래픽 · 시점 정상, 기술 시험 문제 0건, 정답 봇 홀 경로 탈출(345.9초, 등급 결말 2). 암호 경로 정답 봇은 212초 홀 동쪽 경비에게 붙잡힘(빌드 56도 173초 사무동 감독관에게 붙잡힘 — 전부터 있던 판마다 갈리는 실패). 사람 대역 시드 3은 **1회차 탈출**(빌드 56은 실패), 시드 5는 4회 모두 실패(홀 감독관 2 · 홀 동쪽 경비 1 · 캣워크 동쪽 끝 막힘 1, 빌드 56도 실패, 감독 세션 독립 시험에선 성공 — 판마다 갈림). 봇은 E 암살을 쓰지 않으므로(제압 0번) 이번 암살 변경은 이 결과와 무관. 편집기 시험 "지상 암살(2.2m 뒤)"에 [E] 사진(`Captures/takedown_mark_*`)을 더했다 — 경비 머리 위 노란 [E] 확인.
+
+## 27. 2026-12-13 빌드 58 — 웅크림 없앰, 이동 동작은 VARCO 원본 그대로 (사용자 "움크림지우고 걷기뛰기 앉기 앉아서 걷기 로 하고 지금에니메이션 게임에서 빼고 바르코3d 애니메이션 그대로적용해")
+
+**자세 4가지**: 걷기 · 뛰기(Shift) · 앉기(Ctrl/C, 멈춤) · 앉아 걷기(Ctrl/C 켠 채 이동). 26절의 웅크림 ↔ 앉기(X) 구별은 없앴다.
+- `PlayerController`: X 키 · `sitHeight` · `sitToggle` 삭제. `IsSitting`은 `IsCrouching`의 별칭(앉기 하나). 시야 배율 0.6 · 노출 0.45 · 소리 0 · 충돌체 키 1.1m(예전 웅크림 값). 자동 잠행(경비 9m 안)은 그대로 — 이제 저절로 앉아 걷는다. `VirtualSit`은 `VirtualCrouch`와 같은 뜻으로 남겨 둠(시험 도구 호환).
+- 애니메이터: `Crouch` 0 = 서기(Idle · Walk · Run), 1 = 앉기(CrouchIdle → `ghost7@CrouchKneelIdle`, CrouchWalk). `HasSit` · Crouch 2 · Mixamo `female_agent@CrouchIdle` 사용을 없앴다.
+- 화면 문구: 브리핑 "Ctrl/C 앉기(앉은 채 이동 = 앉아 걷기)", 상태줄 앉기 / 앉아 걷기 / 앉아 걷기(경비 근접), 도움말 · 자동 잠행 안내 문구, 제작 표기(Mixamo 웅크림 줄 삭제 → "주인공 이동 동작: VARCO Animate 원본 그대로").
+
+**VARCO 원본 그대로**
+- 클립: `02_blender_work/scripts/raw_varco_clips.py`가 `01_varco_source`의 `walk_looping` · `run` · `standing_idle_1/2_looping` · `crouch_kneel_idle_looping` · `crouch_forward_walk`를 add_clips.py와 같은 방식(배율 1.803, 1프레임 당김)으로만 옮겨 `05_final_export/ghost7@Walk/Run/Idle1/Idle2/CrouchKneelIdle/CrouchWalk.fbx`로 내보냈다(원본 대비 뼈 위치 차 ≤ 0.007mm). 그동안 덧입힌 팔 보정(fix_arm_clips · fix_idle_arms · fix_arm_crouch)과 손가락 키(fingers.py)는 빠졌다. 예전 파일: `05_final_export/_backup_clips_20261213_before_raw/`. Unity `Animations/Ghost7/`에 복사(Idle1 → ghost7@Idle), 가져오기 설정(.meta: 구간 Run 16~35 · CrouchWalk 52~93, 루트 모션 설정)은 그대로.
+- 게임 보정: `CharacterProceduralPose.varcoRaw`(기본 켬). 대기 · 걷기 · 뛰기 · 앉기 · 앉아 걷기 중에는 AssistPose 맨 앞에서 애니메이터 출력(휴머노이드 뼈 전부 + 골반 위치)을 저장해 두었다가 맨 끝에서 그대로 되돌린다 → 숙임 · 잠행 낮춤 · 다리 모양 · 팔 벌림 상한 · 시선 · 발 고정 · 근육 범위 · 관성 블렌드가 보이지 않는다. 뛰어넘기 · 슬라이딩 · 암살 · 제압 · 끌기 · 막기 · 피격 · 구르기는 예전 보정을 쓰고, 오갈 때 0.2초(`varcoRawBlend`) 섞는다. 앉아 걷기 보폭 줄임(`CrouchStrideNow`)도 꺼짐. 오늘 넣었던 웅크려 멈춤 가슴 · 고개 들기는 삭제.
+- **대가(측정)**: 발 고정이 빠져 디딘 발이 미끄러진다 — 편집기 "사람처럼 조작"에서 334프레임(최악 7.26, 출발 가속 중 프레임당 3~5cm, 꺾을 때 13cm), "웅크려 걷기"에서 616프레임(최악 6.50, 정속 걷기에서도 프레임당 약 1cm). 빌드 57까지는 발 고정 IK가 이를 가렸다(1프레임). 대기 팔 벌어짐 · 손 파고듦(예전 팔 보정의 이유)도 원본대로 다시 생길 수 있다. 되돌리려면 `varcoRaw = false`(보정 전부 복귀) 또는 다리만 발 고정을 남기는 방식 검토.
+- 편집기 확인: 앉기 골반 0.38m(무릎 꿇고 한 손 짚기), 앉아 걷기 골반 평균 0.65m · 1.20 m/s, 영상 `Captures/crouch_video/`(묶은 것: 작업 폴더 `varco_raw_sit_walk.mp4`).
+- **빌드 58 회귀(1배속, 13개, 모두 exit 0 · 예외 0)**: UI 5개 해상도 · 그래픽 · 시점 정상, 기술 시험 문제 0건, 정답 봇 홀 경로 탈출(315.4초), 암호 경로 정답 봇 212초 홀 동쪽 경비에게 붙잡힘(빌드 57과 같음). 사람 대역 시드 3은 4회 모두 실패(빌드 57은 1회차 탈출, 빌드 56은 실패), 시드 5도 4회 실패(사무동 감독관 126.8초 — 빌드 56과 같은 자리). 판정 규칙은 26절의 웅크림 값 그대로라 봇 결과 차이는 판마다 갈리는 범위로 본다(사람 대역은 X 앉기를 쓰지 않았다).
+- **자동 잠행 삭제(빌드 58 뒤, 아직 빌드 안 함 — 사용자 "저절로 몸을 낮추는건 없애고")**: `PlayerController`의 `autoStealth` · `AutoCrouching` · `UpdateAutoStealth` · `GuardWithin` · `VirtualAutoStealth`를 지웠다. 앉기는 Ctrl/C로만. 상태줄 "(경비 근접)" 표시와 첫 안내(`StealthSkills`)도 삭제. 시험도 바꿈: 기술 시험(`PlayTour.Skills`)은 경비 6.5m 뒤에서 "저절로 앉지 않음"을 기대(사진 `skills_*_경비근접_서있음`), 사람처럼 조작 웅크려 걷기의 `[자동]` 단계는 `[경비 근접]`으로 이름을 바꾸고 판정을 "키 없이 앉음"으로 바꿨다. 편집기 확인: 자세는 키를 누를 때만 4번 바뀌었고 경비 6~7m에서도 서 있었다. 씬에 남은 `autoStealth` 직렬화 값 3줄은 쓰지 않는다(Unity가 무시).
+- 같은 시험의 원본 그대로 측정: 디딘 발 미끄러짐 766프레임(최악 6.66), **팔 벌어짐 778프레임(정면 위팔 각, 기준 서기 32° · 앉기 40°, 최악 84°)** — 예전 팔 보정(`armSpreadMax`)과 클립 팔 수정이 빠져 VARCO 원본 팔이 그대로 나온다.
+
+### 2026-12-13 실제 사람과 보행 비교(측정만, 코드 동작 변화 없음)
+- `ShadowProtocolHumanProbe`가 프레임별 원자료를 `Captures/gait_<probe|sitwalk>_<raw|fix>.csv`로 남긴다. 명령줄 `-varco-raw-off`를 주면 `CharacterProceduralPose.ForceRawOff`가 켜져 예전 보정 상태로 잰다.
+- 결과 보고서: `C:\Users\나민재\Downloads\사람손_3D작업\GHOST-7_보행_사람비교_2026-12-13.md`
+  - 원본 그대로: 걷기 디딤마다 발끝이 12.5cm(초속 41cm) 밀림, 출발·멈춤 때 최대 1.7m. 걷기 팔 벌림 평균 29°(사람 6.4 ± 3.1°, Kahn 2019).
+  - 원인은 바르코 클립 자체다. 몸이 다리보다 22~29% 빨리 나아가고, 팔 벌림도 클립에서 이미 21~30°다.
+  - 보정을 켜면 발은 거의 0이 되지만 팔 벌림 평균은 24°로 남는다(상한 방식이라 평균은 못 내림).
+
+### 2026-12-13 오후: 사용자 "모두보정해서 동작에서의 어색함이없게 고쳐놔" (진행 중, 빌드 59 전)
+- 게임 보정 다시 켬: `CharacterProceduralPose.varcoRaw` 기본 false(발 고정·팔 상한·걷기 팔 보정 복귀).
+- 클립: 이동 6개를 팔 고친 클립(`_backup_clips_20261213_before_raw`, 다리는 VARCO 원본과 같음)으로 되돌렸다. 원본 그대로 판은 `_backup_clips_20261213_raw_varco/`.
+- 걷기·뛰기 팔 흔들기 추가 다듬기: `02_blender_work/scripts/refine_swing.py`(Arm·ForeArm 키만). 걷기 = 앞뒤 흔들기 0.75배 + 앞으로 4°, 팔꿈치 굽힘 0.55배. 뛰기 = 팔꿈치 90° 중심에서 흔들기에 따라 ±15° 접혔다 펴짐(손-몸 32mm 미만 프레임은 변경을 줄임). 손 파고듦 0, 손-몸 최소 33mm.
+  - 실행: `blender -b --factory-startup --python refine_swing.py -- 05_final_export/_backup_20261204f/ghost7_work_refine5.blend 05_final_export/_backup_clips_20261213_before_raw <out> Walk,Run`
+- 게임 걷기 팔꿈치 추가 굽힘 `walkElbowBase` 14 → 2, `walkElbowSwing` 0.3 → 0.15(주인공만 쓰는 값).
+- 측정(편집기, 걷기 정속): 디딘 발 미끄러짐 거의 0. 팔 앞뒤 −10.5~21.7°(사람 −7.7~16.7), 범위 32°(사람 24.5 ± 8.5), 벌림 평균 20.8°(사람 6.4 — 슈트 허리 장갑 때문에 손-몸 4cm를 지키는 하한), 대기 9.7°, 앉아 걷기 6.8°.
+- **띄워 둔 편집기로 시험**(사용자 지시 "껏다켰다하면서 체크하지말고 띄워놓은창으로 계속 체크해"): `Editor/ShadowProtocolCommandFile.cs`. `Captures/cmd/command.txt`에 `refresh` / `playtest 이름,이름` / `anim` / `build` / `set 형식 필드 값`을 쓰면 열린 편집기가 실행하고 `Captures/cmd/log.txt`·`done.txt`에 남긴다. 씬 파일을 바깥에서 고치면 확인 창이 떠 편집기가 멈추므로 값은 `set`으로 바꾼다.
+- 언리얼식 보폭 늘이기(`CharacterProceduralPose.ApplyStandStride`, `standStrideWarp`·`strideWarpShare` 0.5·`strideMaxDrop` 0.06·`standMinFootGap` 0.09, `CharacterAnimDriver.StandStride`): 속도 비율의 제곱근만큼 보폭을 늘리고 나머지만 재생 속도로. 걷기 보폭 1.17배 · 재생 1.15배(예전 1.37배). 출발·멈춤 디딘 발 밀림 최대 17 → 5cm.
+- 팔 벌림 상한 `ClampArm`: 정면 투영 비율 0.25에서 끊던 것을 0.15~0.35에서 서서히(뛰기 한 프레임 13° 튐 → 없어짐).
+- 빌드 59는 보폭 늘이기 전에 만든 것(사용자 지시로 실행 파일 회귀 시험은 중단, UI 4개만 통과). 시험은 편집기 `playtest`로만 한다.
+- 영상: `C:\Users\나민재\Downloads\사람손_3D작업\ghost7_보정후_걷기뛰기.mp4`
+- 2026-12-13 저녁 출발·멈춤(바르코 새로 뽑음, 80포인트): 흐름 394d7222의 리깅 노드 d066a59b에 Animate 8개(몸 이동 포함). 원본은 `01_varco_source/agent_rig/ghost7@<키>.fbx`, 최종 리그 옮기기는 `add_clips_agent.py -- WalkStopL,...`(새 2.5단계 바닥 맞추기 FLOORFIX: 몸이 떠오르던 것을 골반에서 뺌).
+  - 유니티 클립: StopL(WalkStopL 62~121), StopR(WalkStopR 82~135), StartWalk(WalkStopR 5~53). 애니메이터에 LocoT(정규화 시간) 상태 3개.
+  - `CharacterAnimDriver.UpdateLoco`: 멈춤은 남은 감속 거리 v²/2a로, 출발은 간 거리로 재생 위치를 정한다(언리얼 Distance Matching). 왼발·오른발 멈춤은 지금 들린 발로 고른다.
+  - 거리 표 `Ghost7LocoTables.cs`는 손으로 고치지 않는다. 편집기 명령 `locotables`(ShadowProtocolLocoTables.Generate)가 유니티 클립의 RootT 곡선으로 다시 만든다. 멈춤은 "발 다 디딘 프레임"까지만 거리로 맞춘다.
+  - 편집기 명령 추가: `ghost7`(GHOST-7 모델·클립 다시 가져오기), `locotables`.
+  - 안 쓴 것: RunStop(실제로는 뛰다 멈추지 않음), TurnL/R(55°/79°), WalkTurnL/R, WalkStart(walk33). 05_final_export에 있다.
+  - 회귀(편집기, 15:32): 파쿠르 3 · 사물함 · 경사로 · 전투 3 · 암살 2 · 끌기는 오류 0. 봇 HallQuiet LOST(문 경비 기절체가 먼저 발견됨) · OfficeTools 탈출 지점 시간 초과(54/56) · 캣워크 21/21.
+    출발·멈춤을 끈 비교(locoClips=false)에서도 HallQuiet LOST(53/76) · OfficeTools 같은 곳 시간 초과 → 이번 변경과 무관한 기존 문제(봇 경로가 46/50단계 시절 WON 이후 레벨·조작 변경으로 깨진 것으로 보임). 보고서 `Captures/playtest_report_loco_on.txt` · `_loco_off.txt`.
+- 2026-12-13 밤 뛰다 멈춤 · 제자리 돌기 · 걸으며 꺾기(바르코 80포인트 더, 리깅 노드 d066a59b): 원본 `01_varco_source/agent_rig/ghost7@{running_stop,forward_run_stop,sprint_forward_run,standing_turn03,standing_turn06,turn12,turn13,right_turn07}.fbx`, 최종 `05_final_export/ghost7@{RunStopA,RunStopB,RunStopC,Turn90A,Turn90R,Turn180L,Turn180R,Turn180R2}.fbx`.
+  - 유니티 클립: RunStop(RunStopA 26~102), Turn90R(35~98, 애니메이터 Turn90L = 거울), Turn180L(53~167), Turn180R(59~172), WalkTurnL(62~112), WalkTurnR(78~130). 회전 클립은 몸 회전을 포즈에 굽지 않는다(`ShadowProtocolGhost7.TurnClip`).
+  - `Ghost7LocoTables`에 RunStopRem · *Yaw(몸 회전 곡선) · Turn*PX/PZ(몸 이동) 추가. 표를 쓰는 코드를 넣기 전에 `locotables`를 먼저 돌려야 컴파일된다.
+  - `CharacterAnimDriver.TryTurn`·모드 4(제자리)/5(걸으며): 회전은 클립 곡선 1배(`turnScaleDev` 0), 85%에서 걷기로. `PlayerController.ExternalTurn`(1 = 서서 돎, 2 = 몸 방향으로 이동), `MoveDir` 추가. `CharacterProceduralPose.clipDrivesFeet`(제자리 돌기 중 발 고정 쉼).
+  - 시험 장치: "입력 있는데 멈춤"에서 제자리 돌기 제외, CSV에 moverYaw · hipsYaw 열.
+
+## 28. 2026-12-13 저녁 — 소품 Blender 정리 · 배경 상자 → 항구 건물 (사용자 "모든소품들 블랜더로 가져가서 깔끔하게 보이게 다듬어서 가져와 그리고 배경에 보이는 도형도 건물형태로 뽑아서 항구느낌이 살게 만들어")
+- 소품 14종 FBX 덮어씀(같은 경로·.meta → 씬 연결 유지): SP2_{camera,desk,drums,forklift,laser,lockers,pallets,server,tarp}, Prop_{Bins,Crate,DataCore,Shelf,Wall}. drums·lockers·pallets 텍스처도 다시 구움.
+  - **FBX 축 주의**: 원본 소품은 Blender 기본(`bake_space_transform=False`, 노드 X −90°)으로 내보낸 것이고 씬 인스턴스가 거기에 맞춰져 있다. 다시 내보낼 때도 같은 설정이어야 한다(bake True로 내보내면 눕거나 돈다). 검사 결과 14종 모두 중심·크기 차 1cm 이하.
+  - 스크립트·.blend: `ArtSource/blender_props_harbor_20261213/props/`(reexport.py가 최종 내보내기). 원본 백업: `C:\Users\나민재\Documents\user\ShadowProtocol_backup_20261213_props\`.
+  - 사물함 씬 MeshFilter 4개는 `harbor.txt`의 `lockers` 명령으로 FBX 메시로 교체함(예전엔 lockers_fixed.asset).
+- 배경: `ScenePolish.Apply`의 `BuildSkyline`(흰 상자 고층) → `ShadowProtocolScenePolishHarbor.Build`. Blender로 만든 항구 건물 19종(`Models/Harbor/harbor_buildings.fbx`, 생성 스크립트 `ArtSource/blender_props_harbor_20261213/harbor/harbor_buildings.py`, 이쪽은 bake True: 회전 0이면 문 +Z, 크레인 붐 −X) 53채 + 땅 판·물길 끝 벽 10개. 건너편에 컨테이너 크레인 3기·RTG·컨테이너 블록·등대, 야드 둘레에 창고·작업동·탱크·사일로, 먼 도시 고층 16채(창 텍스처 `Textures/Harbor/HB_Window*.png`). FarBuildings는 끔. 레벨 70m 안 건물만 그림자, 조명탑 중 가까운 것은 실제 스포트 조명(그림자 없음).
+- 편집기 명령 통로 2: `Captures/cmd/harbor.txt` → `harbor_log.txt`(command.txt가 비어 있을 때만 실행). `harbor`(배경 다시 짓고 씬 저장) · `shots 꼬리표 [보기들]`(→ `Captures/harbor/`) · `propcheck 꼬리표` · `lockers` · `navcheck x0 z0 x1 z1` · `info`.
+  - **편집 모드 렌더 주의**: 한 편집기 프레임에서 cam.Render를 수십 번 하면 D3D12 메모리 부족(8007000e)으로 편집기가 꺼진다(17:26 실제로 꺼짐). shots는 0.4초에 한 번씩 그린다.
+- 시험(편집기, 18:21~18:36): 파쿠르 · 사물함 · 경사로 · 전투 오류 0. 봇 HallQuiet 두 번 모두 들키지 않고 탈출 지점 도착(t≈318) → 결말 선택 창이 조작을 잠가 "timeout at extraction 74/76"으로 기록됨(봇이 선택 창을 고르지 않는 시험 장치 한계, 이번 변경과 무관). 보고서 `Captures/playtest_report_harbor1.txt`.
+
+## 29. 2026-12-13 밤 — 모션·그래픽 손질, Fable 5.2 검수, 하회탈 주인공 (사용자 "그래픽적으로나 모션 에니메이션쪽으로 어색하거나 … 다 하고나서 페어블5.2 로 검수해", "영상은 나중에 촬영해", "시험 끝나면 바로 뽑고 지금은 암살검이 아예없으니까 그부분 살려주고")
+- **제자리 돌기 발**(`CharacterProceduralPose.cs`): 몸 속도가 0이라 휘두르는 발을 안 들어 발끝이 바닥에 끌렸다 → `clipDrivesFeet`일 땐 클립 발 속도만으로 휘두름 판정, 들기 높이 `pivotSwingClearance` 0.05. 이어 돌기 중에도 발 고정을 켜 둔다(끄면 시작 순간 두 발이 함께 풀려 6cm 떴다, 조작 F496~501). 몸 방향 40° 규칙은 돌기 중 쓰지 않는다.
+- **돌기·꺾기 진입**(`CharacterAnimDriver.cs`, Fable 지적 반영): 돌기 상태는 자기 시간 매개변수 `TurnT`(애니메이터 빌더도 추가)로 멈춤의 `LocoT`와 분리, 막힘(암살·뛰어넘기·끌기) 땐 크로스페이드 없이 `LocoRelease`, 돌기 기준 방향은 앞 프레임 방향(11° 먼저 꺾임 없앰), 걸으며 꺾기 중 입력이 45° 넘게 바뀌면 끊음, 0.88에서 걷기로, 짧은 입력은 끝나면 멈춤, RunStop 섞기 0.2초.
+- **배**(`ShadowProtocolScenePier.cs`, 명령 `shipdetail`): 거주구 남·서쪽 창 4줄과 층 구분선, 선체 철판 텍스처(`Textures/Pier/PierHullPlating.png`), 선미 끝면 판, 띠는 무늬 없는 재질. 선미가 밝은 건 4000nit 가로등 탓이라 조명은 안 건드림.
+- **명령** `scan`: 무늬 없는 밝은 큰 면 나열.
+- **Fable 5.2 검수**: 높음 2 · 중간 6 지적 중 선미 조명 빼고 반영. 안 한 것: 실행 순서 지정, 걸으며 꺾기 중 지지 발 1~3cm 뜸, 웅크린 채 빠른 회전, 현문·계류줄 단순, 노멀맵 없음, Turn90R/L·Turn180L·WalkTurnL 측정 안 함.
+- **회귀**: 사람처럼 조작 19/19(발 뜸 0, 미끄러짐 2프레임 최악 1.43 — 원 그리며 걷기·멈춤, 이전에도 있던 종류), 나머지 13개는 `Captures/playtest_report_review3.txt`. CSV `gait_probe_raw_v19.csv`.
+- **하회탈·도포 GHOST-7**(바르코 350포인트, 게임엔 아직 안 넣음): `ArtSource/Characters/ghost7_hahoe/`. 뼈 23개 이름 같음 + 손가락 30개, 같은 키에서 골반 0.905배(바꿔 끼우면 보폭 표·발 IK 다시 맞춤), 허리 뒤 칼집 단검이 메시에 붙어 있음(찌를 때 손 칼과 겹침 처리 필요). 확인 사진 `03_renders_check/`. 지금 모델은 그대로 보관.
+- **2026-12-13 밤 주인공 교체**(사용자 "바꿔 끼우고 보폭이랑 칼 겹침도 맞춰"):
+  - Blender `ArtSource/Characters/ghost7_hahoe/02_blender_work/scripts/build_final.py`: 키 1.80m(배율 1.857), 손가락 뼈 `HandLoRA_Bip01_*_Finger{i}{,1,2}` → 옛 리그 이름(`RightHandThumb1`…), 허리 뒤 단검 손잡이(코등이부터 +x쪽 147면)를 `ghost7_sheathHilt`로 떼어 `05_final_export/ghost7_final.fbx`(+ textures 2K). 몸 16.5k 사각면, LOD 없음.
+  - `knife_prop.py`: 손 칼 소품을 새 RightHand 뼈로 9.1° 돌려 옮기고 재질 칸 2개(날·손잡이) → Unity `ghost7_knife_blade/grip.mat`(옛 소품은 몸 아틀라스 UV라 새 텍스처에서 색이 깨짐).
+  - `ShadowProtocolGhost7`: `ModelSrcDir`(모델·텍스처·소품), 클립은 옛 폴더 그대로. `MatchClipSkeleton = false` — 클립 아바타는 클립 파일 자기 뼈대(옛 쉼 자세)로, Humanoid가 새 모델로 옮긴다(쉼 자세가 목 49°·팔 17°·발 15° 달라 덮으면 근육값이 틀어짐). 되돌리기: `ModelSrcDir = SrcDir` + `MatchClipSkeleton = true` 뒤 `ghost7`, 또는 `ArtSource/Characters/ghost7/_backup_unity_model_20261213_before_hahoe/`.
+  - `StabProps`: 손에 칼이 나온 동안 `ghost7_sheathHilt` 숨김(칼 두 자루 겹침 없앰).
+  - 보폭: `ShadowProtocolLocoTables`가 모델 humanScale(1.034)/클립(1.135)=0.911로 거리 표를 다시 잰다(회전 위치 표 SamplePos도 모델 크기 곱함). 명령 `playermodel`이 열린 장면에서 반투명 목록·자연 속도(걷기 1.067, 달리기 4.626, 앉아 걷기 1.335)를 다시 넣고 저장.
+  - 제자리 돌기 발 고정: 다른 발이 디뎌 있고 몸이 `pivotYawRelease`(60°) 넘게 돌면 놓는다(경사로 180° 돌기 무릎 교차 0.71 없앰).
+
+## 30. 2026-12-13 밤 — 앉은 자세 뒤돌아 출발 발 끌림 · 하회탈 5차(Blender만) · 소개서 이야기 (사용자 "발 미끄러짐부터", "탈은 조금더 다듬고 …", "더 다듬어", "스토리는그대로 넣으면 될거같아")
+
+- **발 끌림 원인**: 시험 「웅크려 걷기」 [짧게 출발2] F976~980(앉은 자세에서 180° 뒤돌아 출발) 오른발이 바닥 아래 3~9cm로 4~12cm/프레임 끌림(디딘 발 미끄러짐 5프레임, 최악 6.11).
+  마무리 단계별 발끝 높이를 재 보니 `FinishPlayerPose` 끝까지는 발끝이 4~7cm 떠 있었고, 그 뒤 `AnatomyLimiter`(실행 순서 900)가 "오른 다리가 몸 안쪽으로 넘어감"(40~52°)을 고치며 허벅지를 바깥으로 세우자 발이 내려갔다(지킴이는 바닥을 모름).
+- **고침**: `CharacterProceduralPose.KeepSwingFeetAfterAnatomy` — 지킴이가 주인공을 고친 직후, 고정되지 않은(휘두르는) 발만 지킴이 전 높이로 무릎을 굽혀 되올린다(수평 위치·발 회전·디딘 발은 그대로). `AnatomyLimiter.LateUpdate`가 고치기 전 발 위치를 넘겨 부른다.
+  처음 시도(먼저 들기 단계에서 발끝 높이로 붙잡기 연장)는 효과가 없어 되돌렸고, 진단용 단계 기록도 지웠다.
+- **하회탈 모델(Blender만, 게임엔 아직 안 넣음 — 사용자 확인 뒤 넣기)**: `ArtSource/Characters/ghost7_hahoe/02_blender_work/scripts/mask_hahoe_half.py` 5차 — 탈은 나뭇결 판재·누런 옻칠·손때, 입·턱은 주조 청동판(리벳 4개, 닳은 밝은 테두리), 복건은 `fit_bokgeon.py`. blend·FBX·텍스처는 .gitignore(`/ArtSource/**`, `05_final_export/`)라 로컬에만 있다. 넣을 때: `ShadowProtocolGhost7.cs`에 `ghost7_bokgeon` 재질(검은 비단 HDRP/Lit, 노멀 OpenGL) 연결 → `playermodel` 명령 → 「하회탈 얼굴 사진」 시험.
+- **문서**: `Docs/contest/01_작품소개서.md` 1·2절을 "캐릭터 → 장르 → 이야기(AI에게 맡김)" 순서로 다시 쓰고 2-5 등장인물(로봇 GHOST-7) 추가, 낡은 자동 잠행·웅크림·슈트 문구 정리. `02`·`03`도 맞춤. `STORY.md` 주인공 절을 로봇 설정으로. 사용자가 채울 빈칸 [ ] 남음.

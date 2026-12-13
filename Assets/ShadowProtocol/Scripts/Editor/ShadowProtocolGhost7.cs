@@ -20,6 +20,17 @@ namespace ShadowProtocol.EditorTools
     public static class ShadowProtocolGhost7
     {
         public const string SrcDir = "ArtSource/Characters/ghost7/05_final_export/";
+        /// <summary>
+        /// 2026-12-13 사용자 지시("바꿔 끼우고 보폭이랑 칼 겹침도 맞춰"): 하회탈·도포 GHOST-7(VARCO 컨셉 → Generate3D → Rig, Blender build_final.py).
+        /// 모델·텍스처·손 칼 소품은 이 폴더에서, 동작 클립은 그대로 SrcDir(옛 리그)에서 가져와 Humanoid로 옮겨 쓴다.
+        /// 옛 모델은 ArtSource/Characters/ghost7/05_final_export/ghost7_final.fbx 그대로(되돌리려면 이 값을 SrcDir로).
+        /// </summary>
+        public const string ModelSrcDir = "ArtSource/Characters/ghost7_hahoe/05_final_export/";
+        /// <summary>
+        /// 클립 아바타의 기준 자세를 모델 것으로 덮을지. 옛 모델은 클립과 같은 리그라 덮어도 같았다. 하회탈 모델은 쉼 자세가 다르므로(목 49°, 팔 17°, 발 15°)
+        /// 덮으면 클립 곡선이 엉뚱한 기준으로 근육값이 된다 → 클립은 자기 파일의 뼈대를 기준으로 삼고 Humanoid가 새 모델로 옮긴다.
+        /// </summary>
+        public const bool MatchClipSkeleton = false;
         public const string ModelDir = "Assets/ShadowProtocol/Models/Ghost7/";
         public const string AnimDir = "Assets/ShadowProtocol/Animations/Ghost7/";
         public const string ModelPath = ModelDir + "ghost7.fbx";
@@ -46,6 +57,14 @@ namespace ShadowProtocol.EditorTools
             // 전투(2026-12-07, VARCO 제작 중): 원본이 05_final_export에 생기면 가져온다(없으면 건너뜀)
             ("ghost7@Attack1.fbx", "Attack1", false), ("ghost7@Attack2.fbx", "Attack2", false), ("ghost7@Attack3.fbx", "Attack3", false),
             ("ghost7@HitReact.fbx", "HitReact", false), ("ghost7@Block.fbx", "Block", true),
+            // 2026-12-13: VARCO 출발·멈춤(left/right_foot_stop, 몸 이동 포함으로 뽑음). 출발은 오른발 멈춤 클립 앞부분(서 있다 걷기 시작).
+            // 재생 위치는 CharacterAnimDriver가 거리 표(Ghost7LocoTables)로 맞춘다(언리얼 Distance Matching).
+            ("ghost7@WalkStopL.fbx", "StopL", false), ("ghost7@WalkStopR.fbx", "StopR", false), ("ghost7@WalkStopR.fbx", "StartWalk", false),
+            // 2026-12-13 사용자 지시 "뛰다 멈추는건 찾아서 집어넣고 제자리돌기 걸으면꺽기도 집어넣어": VARCO running_stop · standing_turn06 · turn12/13 · walk_left/right_90_turn.
+            // 회전 클립은 몸 회전을 포즈에 굽지 않는다(lockRootRotation 꺼짐) — 회전은 CharacterAnimDriver가 클립의 회전 곡선(Ghost7LocoTables)대로 캐릭터 자체를 돌린다.
+            ("ghost7@RunStopA.fbx", "RunStop", false), ("ghost7@Turn90R.fbx", "Turn90R", false),
+            ("ghost7@Turn180L.fbx", "Turn180L", false), ("ghost7@Turn180R.fbx", "Turn180R", false),
+            ("ghost7@WalkTurnL.fbx", "WalkTurnL", false), ("ghost7@WalkTurnR.fbx", "WalkTurnR", false),
         };
 
         public static string ClipPath(string name) => AnimDir + "ghost7@" + name + ".fbx";
@@ -75,10 +94,23 @@ namespace ShadowProtocol.EditorTools
             var mesh = new GameObject(mf.name);
             mesh.transform.SetParent(root.transform, false);
             mesh.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
-            mesh.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            var mr = mesh.AddComponent<MeshRenderer>();
+            // 2026-12-13: 하회탈 칼 소품은 재질 칸 2개(0 날, 1 손잡이) — 몸 아틀라스 UV가 아니라 따로 만든 금속·옻칠 재질
+            if (mf.sharedMesh.subMeshCount >= 2) mr.sharedMaterials = new[] { PlainMat(ModelDir + "ghost7_knife_blade.mat", new Color(0.60f, 0.62f, 0.64f), 1f, 0.80f),
+                                                                              PlainMat(ModelDir + "ghost7_knife_grip.mat", new Color(0.035f, 0.033f, 0.03f), 0f, 0.55f) };
+            else mr.sharedMaterial = mat;
             PrefabUtility.SaveAsPrefabAsset(root, PropPrefabPath(name));
             Object.DestroyImmediate(root);
             sb.AppendLine($"[Ghost7] 소품 {PropPrefabPath(name)}: 메시 {mf.sharedMesh.name} 정점 {mf.sharedMesh.vertexCount}");
+        }
+        static Material PlainMat(string path, Color c, float metallic, float smooth)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m == null) { m = new Material(Shader.Find("HDRP/Lit")); AssetDatabase.CreateAsset(m, path); }
+            m.shader = Shader.Find("HDRP/Lit");
+            m.SetColor("_BaseColor", c); m.SetFloat("_Metallic", metallic); m.SetFloat("_Smoothness", smooth);
+            HDMaterial.ValidateMaterial(m); EditorUtility.SetDirty(m);
+            return m;
         }
         public static bool Present => AssetImporter.GetAtPath(ModelPath) != null;
 
@@ -92,9 +124,9 @@ namespace ShadowProtocol.EditorTools
             var sb = new StringBuilder();
             EnsureFolder(ModelDir.TrimEnd('/'));
             EnsureFolder(AnimDir.TrimEnd('/'));
-            if (!CopyIn(SrcDir + "ghost7_final.fbx", ModelPath)) return "[Ghost7] 원본 모델 없음: " + SrcDir + "ghost7_final.fbx";
+            if (!CopyIn(ModelSrcDir + "ghost7_final.fbx", ModelPath)) return "[Ghost7] 원본 모델 없음: " + ModelSrcDir + "ghost7_final.fbx";
             foreach (var c in Clips) CopyIn(SrcDir + c.src, ClipPath(c.name));
-            foreach (var p in Props) CopyIn(SrcDir + p + ".fbx", ModelDir + p + ".fbx");
+            foreach (var p in Props) if (!CopyIn(ModelSrcDir + p + ".fbx", ModelDir + p + ".fbx")) CopyIn(SrcDir + p + ".fbx", ModelDir + p + ".fbx");
             AssetDatabase.Refresh();
 
             // ---- 모델: Humanoid(아바타는 이 모델), 텍스처 꺼내기 → HDRP 재질
@@ -113,10 +145,13 @@ namespace ShadowProtocol.EditorTools
             EnsureFolder(texDir);
             foreach (var old in new[] { "base_color.png", "normal.png", "orm.png" }) AssetDatabase.DeleteAsset(texDir + "/" + old);
             foreach (var t in new[] { "ghost7_base_color.png", "ghost7_normal.png", "ghost7_orm.png", "ghost7_head_base_color.png", "ghost7_head_normal.png", "ghost7_head_orm.png" })
-                CopyIn(SrcDir + "textures/" + t, texDir + "/" + t);
+                if (!CopyIn(ModelSrcDir + "textures/" + t, texDir + "/" + t) && ModelSrcDir == SrcDir) CopyIn(SrcDir + "textures/" + t, texDir + "/" + t);
             AssetDatabase.Refresh();
             var mat = BuildMaterial(texDir, "ghost7_", MaterialPath, sb);
-            var headMat = File.Exists(Path.Combine(ProjectRoot, texDir + "/ghost7_head_base_color.png")) ? BuildMaterial(texDir, "ghost7_head_", HeadMaterialPath, sb) : mat;
+            // 2026-12-13: 이미 외부 재질로 연결된 칸은 FBX 하위 재질 목록에 안 나온다 → 연결 목록도 본다(하회탈 텍스처를 새로 구웠는데 머리 재질·발광 맵이 옛것으로 남았다)
+            bool hasHead = AssetDatabase.LoadAllAssetRepresentationsAtPath(ModelPath).OfType<Material>().Any(m => m.name == HeadMaterialName)
+                || ((ModelImporter)AssetImporter.GetAtPath(ModelPath)).GetExternalObjectMap().Keys.Any(k => k.type == typeof(Material) && k.name == HeadMaterialName);
+            var headMat = hasHead && File.Exists(Path.Combine(ProjectRoot, texDir + "/ghost7_head_base_color.png")) ? BuildMaterial(texDir, "ghost7_head_", HeadMaterialPath, sb) : mat;
             imp = (ModelImporter)AssetImporter.GetAtPath(ModelPath);
             foreach (var m in AssetDatabase.LoadAllAssetRepresentationsAtPath(ModelPath).OfType<Material>())
                 imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m.name), m.name == HeadMaterialName ? headMat : mat);
@@ -140,7 +175,8 @@ namespace ShadowProtocol.EditorTools
                 ci = (ModelImporter)AssetImporter.GetAtPath(ClipPath(c.name));
                 var hd = ci.humanDescription;
                 hd.human = imp.humanDescription.human;
-                hd.skeleton = imp.humanDescription.skeleton != null && hd.skeleton != null ? MatchSkeleton(imp.humanDescription.skeleton, hd.skeleton) ?? hd.skeleton : hd.skeleton;
+                if (MatchClipSkeleton)
+                    hd.skeleton = imp.humanDescription.skeleton != null && hd.skeleton != null ? MatchSkeleton(imp.humanDescription.skeleton, hd.skeleton) ?? hd.skeleton : hd.skeleton;
                 ci.humanDescription = hd;
                 ci.SaveAndReimport();
                 ci = (ModelImporter)AssetImporter.GetAtPath(ClipPath(c.name));
@@ -168,6 +204,7 @@ namespace ShadowProtocol.EditorTools
                     d.lockRootPositionXZ = true; d.keepOriginalPositionXZ = true;
                     d.keepOriginalOrientation = true; d.keepOriginalPositionY = true; d.heightFromFeet = false;
                 }
+                if (TurnClip(c.name)) d.lockRootRotation = false; // 몸 회전은 루트 모션으로 빼고(applyRootMotion 꺼서 버림) 드라이버가 캐릭터를 돌린다
                 var trim = Trim(c.name);
                 if (trim.first >= 0) { d.firstFrame = trim.first; d.lastFrame = trim.last; }
                 d.rotationOffset = RotOffset(c.name);
@@ -196,6 +233,17 @@ namespace ShadowProtocol.EditorTools
                 case "Roll": return (0f, 62f);
                 // 막기는 누르는 동안 반복된다 → 든 자세 유지 구간만(전체를 돌리면 2초마다 팔이 내려갔다 올라왔다, 2026-12-07)
                 case "Block": return (16f, 44f);
+                // 출발·멈춤(2026-12-13): Ghost7LocoTables와 같은 구간이어야 한다(블렌더 측정 newclips.json, FBX 프레임 = 측정 인덱스 + 2)
+                case "StopL": return (62f, 121f);
+                case "StopR": return (82f, 135f);
+                case "StartWalk": return (5f, 53f);
+                // 2026-12-13 뛰다 멈춤·회전(같은 측정, newclips2.json): 뛰기 4.4 m/s → 섬(2.6s) 직후 · 회전 시작 직전 → 다 돈 뒤 자리 잡음
+                case "RunStop": return (26f, 102f);
+                case "Turn90R": return (35f, 98f);
+                case "Turn180L": return (53f, 167f);
+                case "Turn180R": return (59f, 172f);
+                case "WalkTurnL": return (62f, 112f);
+                case "WalkTurnR": return (78f, 130f);
                 default: return (-1f, -1f);
             }
         }
@@ -205,6 +253,9 @@ namespace ShadowProtocol.EditorTools
         /// 주의: 편집 모드 AnimationMode 샘플은 이 설정을 반영하지 않아 Run 원본이 옆(+X)으로 달리는 것처럼 보인다 — 판정은 플레이 모드로.
         /// </summary>
         public static float RotOffset(string name) => 0f;
+
+        /// <summary>몸 회전을 포즈에 굽지 않는 회전 클립(드라이버가 회전 곡선대로 캐릭터를 돌림)</summary>
+        public static bool TurnClip(string name) => name == "Turn90R" || name == "Turn180L" || name == "Turn180R" || name == "WalkTurnL" || name == "WalkTurnR";
 
         static void ResetHuman(ModelImporter mi)
         {

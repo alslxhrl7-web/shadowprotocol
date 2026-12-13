@@ -13,6 +13,8 @@ namespace ShadowProtocol
 
         GameObject[] props = new GameObject[0];
         GameObject[] hands = new GameObject[0];
+        // 2026-12-13 하회탈 주인공: 허리 뒤 칼집에 꽂힌 단검 손잡이(ghost7_sheathHilt). 찌르는 동안(손에 칼이 있는 동안) 숨겨 칼이 두 자루로 보이지 않게 한다
+        GameObject[] sheathed = new GameObject[0];
 
         void Awake()
         {
@@ -32,6 +34,7 @@ namespace ShadowProtocol
             // 소품이 없으면 손만 사라지므로 끄지 않는다
             // 렌더러 enabled 가 아니라 오브젝트를 끈다: ThirdPersonCamera 가 플레이어 렌더러 enabled 를 매번 다시 쓴다(2026-12-04)
             // 2026-12-07: 손가락 뼈가 생겨 칼만 쥐면 된다. 주먹 소품이 있을 때만 이완 손을 끈다
+            sheathed = GetComponentsInChildren<Renderer>(true).Where(r => r.name.StartsWith("ghost7_sheathHilt")).Select(r => r.gameObject).ToArray();
             if (props.Any(p => p.name.Contains("fist"))) hands = GetComponentsInChildren<Renderer>(true).Where(r => r.name.StartsWith("ghost7_handR_")).Select(r => r.gameObject).ToArray();
             Show(false);
         }
@@ -40,6 +43,7 @@ namespace ShadowProtocol
         {
             foreach (var p in props) p.SetActive(on);
             foreach (var h in hands) h.SetActive(!on);
+            foreach (var s in sheathed) s.SetActive(!(on && props.Length > 0));
         }
     }
 }

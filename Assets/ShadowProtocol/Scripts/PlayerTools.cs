@@ -423,7 +423,7 @@ namespace ShadowProtocol
                 {
                     if (g.Settled && m < 1.8f && m < bestBody) { bestBody = m; DragCandidate = g; }
                 }
-                else if (m < best && g.CanBeTakenDownBy(player))
+                else if (m < best && g.CanBeTakenDownBy(player) && SegmentClear(transform.position + Vector3.up * 0.9f, g.transform.position + Vector3.up * 0.9f))
                 {
                     best = m;
                     TakedownTarget = g;
@@ -459,7 +459,10 @@ namespace ShadowProtocol
             {
                 g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f // 찔린 뒤 잠깐 붙잡혀 있다가 쓰러짐
                     : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
-                g.KnockOut(); StartCoroutine(GroundAssassinRoutine(g));
+                g.KnockOut();
+                // 2026-12-13: 등 뒤 판정을 2.4m로 넓혔다. 찌르기 클립은 약 1.5m 안에서 한 걸음에 붙는다 → 그보다 멀면 먼저 소리 없이 달려 붙는다
+                if (f.magnitude > ApproachStart) StartCoroutine(ApproachThenStab(g));
+                else StartCoroutine(GroundAssassinRoutine(g));
             }
             else { g.FallDelay = TakedownDashTime + 0.06f; g.KnockOut(); StartCoroutine(TakedownRoutine(g)); }
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
@@ -470,6 +473,32 @@ namespace ShadowProtocol
         }
 
         const float TakedownDashTime = 0.2f;
+        /// <summary>이보다 멀면(m) 찌르기 전에 달려 붙는다. 찌르기 클립이 한 걸음에 메우는 거리(예전 판정 1.6m 안쪽)</summary>
+        const float ApproachStart = 1.5f;
+
+        /// <summary>등 뒤 1.5~2.4m에서 E: 경비 쪽으로 소리 없이 잠깐 달려(실제 이동이라 다리 동작이 맞는다) 1.45m 안에 들면 찌르기를 시작한다</summary>
+        System.Collections.IEnumerator ApproachThenStab(GuardAI g)
+        {
+            InTakedown = true;
+            bool useV = player.UseVirtualInput, vWorld = player.VirtualMoveIsWorld, vRun = player.VirtualRun, vCrouch = player.VirtualCrouch, vSit = player.VirtualSit;
+            Vector2 vMove = player.VirtualMove;
+            player.UseVirtualInput = true; player.VirtualMoveIsWorld = true; player.VirtualRun = true; player.VirtualCrouch = false;
+            player.VirtualSit = false; player.SilentMove = true;
+            float t = 0f;
+            while (g != null && t < 0.7f)
+            {
+                Vector3 d = g.transform.position - transform.position; d.y = 0f;
+                if (d.magnitude <= 1.45f) break;
+                player.VirtualMove = new Vector2(d.x, d.z).normalized;
+                t += Time.deltaTime;
+                yield return null;
+            }
+            player.UseVirtualInput = useV; player.VirtualMoveIsWorld = vWorld; player.VirtualRun = vRun; player.VirtualCrouch = vCrouch;
+            player.VirtualSit = vSit; player.VirtualMove = vMove; player.SilentMove = false;
+            if (g == null) { InTakedown = false; yield break; }
+            g.FallDelay += t; // 다가간 만큼 쓰러짐을 늦춘다(찌르는 순간에 맞춤)
+            yield return StartCoroutine(GroundAssassinRoutine(g));
+        }
         public bool InTakedown { get; private set; }
 
         /// <summary>

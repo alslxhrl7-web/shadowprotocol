@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEngine;
@@ -50,6 +50,7 @@ namespace ShadowProtocol.EditorTools
             PierFloor(g, col);
             PierWater(g);
             PierShip(g);
+            HullTrims(g.Find("Ship"));
             PierCrane(g);
             PierYard(g, col);
             PierBike(g);
@@ -404,10 +405,146 @@ namespace ShadowProtocol.EditorTools
 
         const float ShipX = -68.6f, ShipBeam = 14f, ShipZ0 = -8f, ShipZ1 = 50f, ShipBowZ = 63f, ShipDeckY = 6.5f;
 
+        // 2026-12-13 그래픽 점검: 거주구 남쪽(선미, 야드 쪽)·서쪽 면에 창이 없어 가로등을 받으면 무늬 없는 밝은 판으로 보였다
+        // (웅크려 영상 F650 부두 끝) → 두 면에도 창 줄과 층 구분선(어두운 띠)을 붙인다. 다시 불러도 같은 결과(이전 것은 지움)
+        static void AddSternFaces(Transform sg, Material win, Material winOff, float az0, float ax0, float ax1)
+        {
+            for (int i = sg.childCount - 1; i >= 0; i--)
+            {
+                var c = sg.GetChild(i);
+                if (c.name == "CabinWindowS" || c.name == "CabinWindowW" || c.name == "DeckLineS" || c.name == "DeckLineW") Object.DestroyImmediate(c.gameObject);
+            }
+            var line = SPP.LitMat("PierShipDeckLine", new Color(0.12f, 0.12f, 0.12f), 0.2f, 0.35f);
+            var rnd = new System.Random(57);
+            float az1 = az0 + 9f;
+            for (int row = 0; row < 4; row++)
+            {
+                float y = ShipDeckY + 2f + row * 2.6f;
+                // 켜진 창은 난수만 쓰면 시점에 따라 모두 꺼진 면이 보였다(Fable 검수) → 층마다 최소 2개는 켠다(자리 엇갈림)
+                int iw = 0;
+                for (float x = ax0 + 1.2f; x < ax1 - 0.6f; x += 1.75f, iw++)
+                    PierBox(sg, "CabinWindowS", new Vector3(x, y, az0 - 0.03f), new Vector3(0.9f, 0.7f, 0.06f), (iw + row) % 3 == 0 || rnd.NextDouble() < 0.3 ? win : winOff);
+                iw = 0;
+                for (float z = az0 + 1f; z < az1 - 0.5f; z += 1.7f, iw++)
+                    PierBox(sg, "CabinWindowW", new Vector3(ax0 - 0.03f, y, z), new Vector3(0.06f, 0.7f, 0.9f), (iw + row) % 3 == 1 || rnd.NextDouble() < 0.25 ? win : winOff);
+                if (row < 3)
+                {
+                    float yl = y + 1.3f;
+                    PierBox(sg, "DeckLineS", new Vector3((ax0 + ax1) * 0.5f, yl, az0 - 0.02f), new Vector3(ax1 - ax0 + 0.04f, 0.12f, 0.04f), line);
+                    PierBox(sg, "DeckLineW", new Vector3(ax0 - 0.02f, yl, (az0 + az1) * 0.5f), new Vector3(0.04f, 0.12f, az1 - az0 + 0.04f), line);
+                }
+            }
+        }
+
+        // 2026-12-13 그래픽 점검: 선체가 무늬 없는 어두운 벽(58m)이라 부두에서 판자처럼 보였다 → 철판 이음매·용접선·녹물 자국 텍스처
+        // (재질 색은 흰색으로 두고 색은 텍스처에). 상자 UV는 면마다 0~1이라 가로 8번 되풀이(긴 면 7m, 끝 면 1.8m 간격 철판)
+        static void HullPlating(Material m)
+        {
+            const string dir = "Assets/ShadowProtocol/Textures/Pier";
+            SPP.EnsureFolder(dir);
+            string path = dir + "/PierHullPlating.png";
+            if (!System.IO.File.Exists(path))
+            {
+                const int W = 512, H = 512;
+                var px = new Color32[W * H];
+                var rnd = new System.Random(1213);
+                var baseC = new Color(0.055f, 0.075f, 0.11f);
+                // 녹물 줄: 위(갑판 근처)에서 아래로 흘러내린 붉은 갈색, 아래로 갈수록 흐려짐
+                var streakX = new int[7]; var streakW = new float[7]; var streakL = new float[7];
+                for (int k = 0; k < 7; k++) { streakX[k] = rnd.Next(W); streakW[k] = 2f + (float)rnd.NextDouble() * 6f; streakL[k] = 0.25f + (float)rnd.NextDouble() * 0.5f; }
+                var plateTone = new float[8, 3];
+                for (int a = 0; a < 8; a++) for (int b = 0; b < 3; b++) plateTone[a, b] = 0.9f + (float)rnd.NextDouble() * 0.2f;
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++)
+                    {
+                        float v = (float)y / H;                           // 0 = 아래, 1 = 위
+                        int pxI = x * 4 / W, pyI = Mathf.Min(2, (int)(v * 3f));
+                        Color c = baseC * plateTone[pxI * 2 % 8, pyI];
+                        float n = Mathf.PerlinNoise(x * 0.05f, y * 0.05f) * 0.5f + Mathf.PerlinNoise(x * 0.21f, y * 0.21f) * 0.5f;
+                        c *= 0.85f + n * 0.3f;
+                        // 철판 이음매(가로 2줄, 세로 4줄)와 그 옆 볼록한 용접선(살짝 밝게)
+                        float dyS = Mathf.Min(Mathf.Abs(v - 1f / 3f), Mathf.Abs(v - 2f / 3f)) * H;
+                        float dxS = Mathf.Abs(((x + W / 8) % (W / 4)) - W / 8f);
+                        if (dyS < 1.2f || dxS < 1.0f) c *= 0.45f;
+                        else if (dyS < 2.6f || dxS < 2.2f) c *= 1.25f;
+                        // 녹물 줄
+                        for (int k = 0; k < 7; k++)
+                        {
+                            float d = Mathf.Abs(x - streakX[k]) / streakW[k];
+                            float top = 1f - v;                               // 위에서부터 내려온 길이
+                            if (d < 1f && top < streakL[k])
+                            {
+                                float a = (1f - d) * (1f - top / streakL[k]) * (0.5f + 0.5f * Mathf.PerlinNoise(x * 0.3f, y * 0.02f));
+                                c = Color.Lerp(c, new Color(0.16f, 0.07f, 0.035f), a * 0.7f);
+                            }
+                        }
+                        // 아래(흘수선 쪽) 물때, 위 가장자리 갑판 끝선
+                        if (v < 0.12f) c = Color.Lerp(c, new Color(0.03f, 0.04f, 0.035f), (0.12f - v) / 0.12f * 0.6f);
+                        if (v > 0.985f) c *= 0.5f;
+                        px[y * W + x] = (Color32)c.gamma;
+                    }
+                var t = new Texture2D(W, H, TextureFormat.RGBA32, true);
+                t.SetPixels32(px); t.Apply();
+                System.IO.File.WriteAllBytes(path, t.EncodeToPNG());
+                Object.DestroyImmediate(t);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            }
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            m.SetTexture("_BaseColorMap", tex);
+            m.SetColor("_BaseColor", Color.white);
+            m.SetTextureScale("_BaseColorMap", new Vector2(8f, 1f));
+            // 선미 끝면이 바로 옆 가로등(4000nit)을 금속 반사(0.25·광택 0.45)로 받아 크림색 판처럼 빛났다 → 칠한 강판 정도로 낮춘다
+            m.SetFloat("_Metallic", 0.05f);
+            m.SetFloat("_Smoothness", 0.28f);
+            HDMaterial.ValidateMaterial(m);
+            EditorUtility.SetDirty(m);
+            AssetDatabase.SaveAssets();
+        }
+
+        // Fable 검수: 철판 텍스처 되풀이(8×1)는 긴 뱃전(58m)에 맞춘 값이라 선미 끝면(14m)은 철판 폭 0.44m·녹물 줄 4.6배로 눌렸고,
+        // 높이 1m 뱃전·22cm 방현대에는 흘수선 물때와 이음매 3단이 통째로 눌려 들어갔다 → 끝면에는 되풀이 2×1 판을 덧대고, 좁은 띠는 무늬 없는 재질
+        static void HullTrims(Transform sg)
+        {
+            if (sg == null) return;
+            var plain = SPP.LitMat("PierHullPlain", new Color(0.05f, 0.068f, 0.1f), 0.05f, 0.28f);
+            var end = SPP.LitMat("PierHullEnd", Color.white, 0.05f, 0.28f);
+            var hullTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/ShadowProtocol/Textures/Pier/PierHullPlating.png");
+            if (hullTex != null)
+            {
+                end.SetTexture("_BaseColorMap", hullTex);
+                end.SetTextureScale("_BaseColorMap", new Vector2(2f, 1f));
+                HDMaterial.ValidateMaterial(end);
+                EditorUtility.SetDirty(end);
+            }
+            foreach (Transform c in sg)
+                if (c.name == "BulwarkE" || c.name == "BulwarkW" || c.name == "RubbingStrake" || c.name == "RubbingStrakeLow")
+                    c.GetComponent<MeshRenderer>().sharedMaterial = plain;
+            for (int i = sg.childCount - 1; i >= 0; i--) if (sg.GetChild(i).name == "HullEndS") Object.DestroyImmediate(sg.GetChild(i).gameObject);
+            PierBox(sg, "HullEndS", new Vector3(ShipX, 3.25f, ShipZ0 - 0.015f), new Vector3(ShipBeam, 6.5f, 0.02f), end);
+        }
+
+        // 열린 장면의 배에 위 면 장식만 다시 붙인다(편집기 명령 shipdetail)
+        public static string ApplySternFaces()
+        {
+            var ship = GameObject.Find("ScenePolish/Pier/Ship");
+            if (ship == null) return "배 없음";
+            var win = SPP.EmisMat("PierShipWindow", new Color(1f, 0.8f, 0.52f), 160f);
+            var winOff = SPP.LitMat("PierShipWindowOff", new Color(0.02f, 0.025f, 0.03f), 0.3f, 0.8f);
+            float az0 = ShipZ0 + 1f;
+            AddSternFaces(ship.transform, win, winOff, az0, ShipX - 6f, ShipX + 6f);
+            HullPlating(SPP.LitMat("PierHull", new Color(0.055f, 0.075f, 0.11f), 0.25f, 0.45f));
+            HullTrims(ship.transform);
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(ship.scene);
+            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(ship.scene);
+            int n = 0; foreach (Transform c in ship.transform) if (c.name.StartsWith("CabinWindow") || c.name.StartsWith("DeckLine")) n++;
+            return "배 거주구 면 장식 " + n + "개, 장면 저장";
+        }
+
         static void PierShip(Transform g)
         {
             var sg = SPP.Group(g, "Ship");
             var hull = SPP.LitMat("PierHull", new Color(0.055f, 0.075f, 0.11f), 0.25f, 0.45f);
+            HullPlating(hull);
             var boot = SPP.LitMat("PierHullBoot", new Color(0.3f, 0.06f, 0.045f), 0.1f, 0.35f);
             var deck = SPP.LitMat("PierShipDeck", new Color(0.1f, 0.045f, 0.04f), 0.1f, 0.25f);
             var white = SPP.LitMat("PierShipWhite", new Color(0.42f, 0.42f, 0.4f), 0f, 0.3f);
@@ -449,6 +586,7 @@ namespace ShadowProtocol.EditorTools
                 for (float x = ax0 + 1.2f; x < ax1 - 0.6f; x += 1.75f)
                     PierBox(sg, "CabinWindowN", new Vector3(x, y, az1 + 0.03f), new Vector3(0.9f, 0.7f, 0.06f), rnd.NextDouble() < 0.5 ? win : winOff);
             }
+            AddSternFaces(sg, win, winOff, az0, ax0, ax1);
             PierBox(sg, "Funnel", new Vector3(ShipX, ShipDeckY + 17f, az0 + 2.4f), new Vector3(3.2f, 5.6f, 3.6f), funnel);
             PierBox(sg, "FunnelBand", new Vector3(ShipX, ShipDeckY + 18.2f, az0 + 2.4f), new Vector3(3.26f, 1.1f, 3.66f), band);
             PierBox(sg, "Mast", new Vector3(ShipX, ShipDeckY + 18f, az1 - 1.5f), new Vector3(0.3f, 7.6f, 0.3f), white);

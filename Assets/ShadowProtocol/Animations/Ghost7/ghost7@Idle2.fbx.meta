@@ -374,14 +374,6 @@ ModelImporter:
         value: {x: 0, y: 0, z: 0}
         length: 0
         modified: 0
-    - boneName: LeftHandRing3
-      humanName: Left Ring Distal
-      limit:
-        min: {x: 0, y: 0, z: 0}
-        max: {x: 0, y: 0, z: 0}
-        value: {x: 0, y: 0, z: 0}
-        length: 0
-        modified: 0
     - boneName: LeftHandPinky1
       humanName: Left Little Proximal
       limit:
@@ -547,8 +539,8 @@ ModelImporter:
       scale: {x: 1, y: 1, z: 1}
     - name: Root
       parentName: Armature
-      position: {x: 0.002917739, y: 0.0049619335, z: 0.90136683}
-      rotation: {x: 0, y: -0, z: -0, w: 1}
+      position: {x: 0.003520763, y: 0.01966951, z: 0.9288127}
+      rotation: {x: -0.000000029802322, y: -0, z: -0, w: 1}
       scale: {x: 1, y: 1, z: 1}
     - name: Hips
       parentName: Root
@@ -572,14 +564,14 @@ ModelImporter:
       scale: {x: 1.0000001, y: 1.0000002, z: 1.0000002}
     - name: Neck
       parentName: Spine2
-      position: {x: -9.313226e-10, y: -0.0061483346, z: 0.081008375}
-      rotation: {x: 0.3452997, y: 0, z: -0, w: 0.9384925}
-      scale: {x: 1, y: 1, z: 0.9999999}
+      position: {x: 9.713403e-10, y: 0.005339862, z: 0.13514347}
+      rotation: {x: 0.30128756, y: 0.000000013475397, z: -0.0000000032327143, w: 0.9535334}
+      scale: {x: 0.9999998, y: 1, z: 1.0000001}
     - name: Head
       parentName: Neck
-      position: {x: 0.0000000013969839, y: 0.037442718, z: 0.119260445}
-      rotation: {x: -0.00000013411045, y: 0, z: -0, w: 1}
-      scale: {x: 1, y: 0.9999999, z: 1}
+      position: {x: -0.0000000038999133, y: 0.00000008001098, z: 0.02535099}
+      rotation: {x: 0.000000119209275, y: -0, z: -0, w: 1}
+      scale: {x: 1, y: 0.9999996, z: 0.99999934}
     - name: LeftShoulder
       parentName: Spine2
       position: {x: -0.06328125, y: 0.0069829198, z: 0.121177256}
@@ -772,9 +764,9 @@ ModelImporter:
       scale: {x: 1.0000001, y: 1.0000002, z: 1.0000011}
     - name: LeftUpLeg
       parentName: Hips
-      position: {x: -0.09140624, y: -0.000000008381903, z: -0.049218655}
-      rotation: {x: 0.99647325, y: 0.059280418, z: -0.059282836, w: -0.0035264394}
-      scale: {x: 1.0000015, y: 1, z: 0.9999998}
+      position: {x: -0.091406286, y: 0.0000000016298145, z: -0.049218755}
+      rotation: {x: 0.99647343, y: 0.059279554, z: -0.05928047, w: -0.0035268664}
+      scale: {x: 0.99998796, y: 0.9999989, z: 1.0000007}
     - name: LeftLeg
       parentName: LeftUpLeg
       position: {x: -0.0000014868565, y: -0.000000063329935, z: 0.47444025}

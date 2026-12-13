@@ -27,6 +27,7 @@ namespace ShadowProtocol
         string who;
         AnatomyCheck chk;
         Animator anim;
+        CharacterProceduralPose pose;
         static AnatomyCheck.Limits limits = AnatomyCheck.Limits.Human;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -64,6 +65,8 @@ namespace ShadowProtocol
         void Start()
         {
             anim = GetComponent<Animator>();
+            pose = GetComponentInParent<CharacterProceduralPose>();
+            if (pose == null) pose = GetComponentInChildren<CharacterProceduralPose>();
             chk = AnatomyCheck.Build(gameObject);
             rends = GetComponentsInChildren<SkinnedMeshRenderer>(true);
             Component owner = GetComponentInParent<PlayerController>();
@@ -101,7 +104,11 @@ namespace ShadowProtocol
                     WorstAt[k] = ctx;
                 }
             }
+            // 주인공: 지킴이가 다리를 세우며 휘두르는 발을 바닥 아래로 내리지 않게(2026-12-13) — 고치기 전 발 위치를 넘겨 되올린다
+            Transform lf = pose != null ? pose.LeftFootBone : null, rf = pose != null ? pose.RightFootBone : null;
+            Vector3 lb = lf != null ? lf.position : Vector3.zero, rb = rf != null ? rf.position : Vector3.zero;
             TotalFixes += chk.Correct(limits, 2f, Time.deltaTime);
+            if (lf != null && rf != null) pose.KeepSwingFeetAfterAnatomy(lb, rb);
             if (Time.unscaledTime >= nextLog) { nextLog = Time.unscaledTime + 30f; Debug.Log(Report()); }
         }
     }

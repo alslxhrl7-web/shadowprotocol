@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -25,17 +26,22 @@ namespace ShadowProtocol.EditorTools
         static PlayerTools tools;
         static GuardAI guard;
 
-        public static void Ground(string guard = "Guard_Yard") { drag = false; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        public static void Ground(string guard = "Guard_Yard") { drag = false; behind = 1.3f; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        /// <summary>2026-12-13: 판정을 2.4m로 넓힌 뒤 — 등 뒤 2.2m에서 E(먼저 달려 붙고 찌름)</summary>
+        public static void GroundFar(string guard) { drag = false; behind = 2.2f; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        static float behind = 1.3f;
         /// <summary>지상 암살 뒤 기절체 끌기(2026-12-08): 쓰러지면 잡고 뒷걸음 90프레임·돌며 70° 끌고 내려놓음. 두 손 가운데 ↔ 경비 목 거리를 기록</summary>
-        public static void GroundDrag(string guard) { drag = true; Begin(false, guard, Vector3.zero, Vector3.zero); }
+        public static void GroundDrag(string guard) { drag = true; behind = 1.3f; Begin(false, guard, Vector3.zero, Vector3.zero); }
         static bool drag; static int dragFrame; static Vector3 dragDir;
+        // 2026-12-13 하회탈 주인공: 손에 칼이 나온 순간(칼집 손잡이가 숨는지)과 끝난 뒤 선 모습을 사진으로(지상 암살만)
+        static bool stabShot, afterShot;
         public static void Air(string guard, Vector3 playerAt, Vector3 guardAt) => Begin(true, guard, playerAt, guardAt);
         public static void Resume() { holding = false; PauseAtFrame = -1; }
 
         static void Begin(bool isAir, string g, Vector3 p, Vector3 gp)
         {
             air = isAir; guardName = g; playerPos = p; guardPos = gp;
-            Frame = 0; started = false; holding = false; endFrame = -1; dragFrame = -1;
+            Frame = 0; started = false; holding = false; endFrame = -1; dragFrame = -1; stabShot = afterShot = false;
             log = new StringBuilder();
             Running = true;
             EditorApplication.update -= Tick;
@@ -73,8 +79,8 @@ namespace ShadowProtocol.EditorTools
             if (player == null) return;
             if (gm.Flow != GameManager.FlowState.Playing) { gm.StartMission(); return; }
             player.UseVirtualInput = true;
-            player.VirtualMove = Vector2.zero;
-            player.VirtualCrouch = !air && tools != null && !tools.InTakedown && endFrame != -1; // 실제처럼 웅크려 다가감(서 있으면 1.6m 안에서 들킴)
+            if (tools == null || !tools.InTakedown) player.VirtualMove = Vector2.zero; // 달려 붙는 동안은 PlayerTools가 입력을 맡는다
+            if (tools == null || !tools.InTakedown) player.VirtualCrouch = !air && tools != null && !tools.InTakedown && endFrame != -1; // 실제처럼 웅크려 다가감(서 있으면 1.6m 안에서 들킴)
             if (!started)
             {
                 foreach (var g in GuardAI.All) if (g.name == guardName) guard = g;
@@ -91,7 +97,7 @@ namespace ShadowProtocol.EditorTools
                 }
                 else
                 {
-                    player.transform.position = guard.transform.position - guard.transform.forward * 1.3f;
+                    player.transform.position = guard.transform.position - guard.transform.forward * behind;
                     player.transform.rotation = Quaternion.LookRotation(guard.transform.forward);
                 }
                 cc.enabled = true;
@@ -104,6 +110,16 @@ namespace ShadowProtocol.EditorTools
                 return;
             }
             if (air && endFrame <= -2) { var ag2 = guard.GetComponent<UnityEngine.AI.NavMeshAgent>(); if (ag2 != null && ag2.enabled) ag2.Warp(guardPos); }
+            if (endFrame == -4 && !air && behind > 2f) // 2026-12-13: 등 뒤 2.2m에서 경비 머리 위 [E] 표시 사진
+            {
+                var cc3 = player.GetComponent<CharacterController>();
+                cc3.enabled = false;
+                player.transform.position = guard.transform.position - guard.transform.forward * behind;
+                player.transform.rotation = Quaternion.LookRotation(guard.transform.forward);
+                cc3.enabled = true; cc3.Move(Vector3.down * 0.3f); Physics.SyncTransforms();
+            }
+            if (endFrame == -3 && !air && behind > 2f)
+                log.AppendLine($"[E] 표시 사진(대상={(tools.TakedownTarget != null ? tools.TakedownTarget.name : "없음")}): " + ShadowProtocolPoseShot.Take("takedown_mark", 3.2f, 800, 1.3f).Replace("\n", " "));
             if (endFrame < -2) { endFrame++; return; }
             if (endFrame == -2)
             {
@@ -111,7 +127,7 @@ namespace ShadowProtocol.EditorTools
                 {
                     var cc2 = player.GetComponent<CharacterController>();
                     cc2.enabled = false;
-                    player.transform.position = guard.transform.position - guard.transform.forward * 1.3f;
+                    player.transform.position = guard.transform.position - guard.transform.forward * behind;
                     player.transform.rotation = Quaternion.LookRotation(guard.transform.forward);
                     cc2.enabled = true; cc2.Move(Vector3.down * 0.3f); Physics.SyncTransforms();
                 }
@@ -128,6 +144,22 @@ namespace ShadowProtocol.EditorTools
             string name = st.IsName("AssassinGround") ? "Ground" : st.IsName("AssassinAir") ? "Air" : st.IsName("Locomotion") ? "Loco" : "?";
             if (Frame % 3 == 0 || !tools.InTakedown)
                 log.AppendLine($"F{Frame} t={Time.time:0.00} {name} n={st.normalizedTime:0.00} pos={player.transform.position.x:0.00},{player.transform.position.y:0.00},{player.transform.position.z:0.00} 경비쓰러짐={guard.ShowDown} 거리={Vector3.Distance(player.transform.position, guard.transform.position):0.00} inTD={tools.InTakedown}");
+            if (!air && !stabShot && name == "Ground")
+            {
+                var knife = player.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name.StartsWith("ghost7_prop_knife"));
+                if (knife != null && knife.gameObject.activeInHierarchy)
+                {
+                    stabShot = true;
+                    var hilt = player.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name.StartsWith("ghost7_sheathHilt"));
+                    log.AppendLine($"F{Frame} 칼 나옴 n={st.normalizedTime:0.00} 칼집 손잡이 보임={(hilt != null && hilt.gameObject.activeInHierarchy)} 사진: " + ShadowProtocolPoseShot.Take("stab_moment", 2.2f, 900, 1.1f).Replace("\n", " "));
+                }
+            }
+            if (!air && !drag && !afterShot && !tools.InTakedown && guard.ShowDown && endFrame > 0 && Frame == endFrame - 2)
+            {
+                afterShot = true;
+                var hilt = player.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name.StartsWith("ghost7_sheathHilt"));
+                log.AppendLine($"F{Frame} 암살 뒤 칼집 손잡이 보임={(hilt != null && hilt.gameObject.activeInHierarchy)} 사진: " + ShadowProtocolPoseShot.Take("after_stab", 2.6f, 900, 1.15f).Replace("\n", " "));
+            }
             if (!tools.InTakedown && drag) { DragStep(); return; }
             if (!tools.InTakedown)
             {

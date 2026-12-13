@@ -34,13 +34,56 @@ namespace ShadowProtocol.EditorTools
             Probe("제자리 뛰어넘기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.StandVault(), ShadowProtocolHumanProbe.StandVaultStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("난간 넘어 내려가기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.RailDrop(), ShadowProtocolHumanProbe.RailDropStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("웅크려 영상", () => { ShadowProtocolCrouchVideo.Begin(24f); ShadowProtocolHumanProbe.RunCrouch(); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop()),
+            // 2026-12-13 사용자 "모두보정해서 동작에서의 어색함이없게": 서서 걷기·뛰기·꺾기 팔 모양을 눈으로 보려고 19단계를 영상으로
+            Probe("사람처럼 영상", () => { ShadowProtocolCrouchVideo.Begin(22f); ShadowProtocolHumanProbe.Run(); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop()),
             Probe("웅크려 다리 보정 끔(비교)", () => { CharacterProceduralPose.LegShapeOff = true; ShadowProtocolHumanProbe.LegShotPrefix = "legoff"; ShadowProtocolHumanProbe.RunCrouch(); }, () => ShadowProtocolHumanProbe.Running, () => { CharacterProceduralPose.LegShapeOff = false; ShadowProtocolHumanProbe.LegShotPrefix = "leg"; return ShadowProtocolHumanProbe.Report; }),
             Probe("웅크려 걷기(자동 잠행 포함)", () => ShadowProtocolHumanProbe.RunCrouch(), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            // 2026-12-13 하회탈 다듬기 확인: 서 있는 주인공 얼굴을 가까이(앞·옆·뒤)와 상반신으로 찍는다
+            Probe("하회탈 얼굴 사진", () =>
+            {
+                float t0 = -1f; int shot = 0;
+                ShadowProtocolHumanProbe.BeforeStep = () =>
+                {
+                    if (t0 < 0f) t0 = Time.time;
+                    float e = Time.time - t0;
+                    if (shot == 0 && e > 0.6f) { shot = 1; ShadowProtocolPoseShot.Take("hahoe_face", 0.75f, 900, 1.63f); ShadowProtocolPoseShot.Take("hahoe_bust", 1.8f, 900, 1.35f); }
+                };
+                ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.LockerSit(), ShadowProtocolHumanProbe.LockerStart, 270f);
+            }, () => ShadowProtocolHumanProbe.Running, () => { ShadowProtocolHumanProbe.BeforeStep = null; return "얼굴 사진 찍음"; }),
+            Probe("사물함 앞 웅크림·앉기", () =>
+            {
+                float t0 = -1f; int shot = 0;
+                ShadowProtocolHumanProbe.BeforeStep = () =>
+                {
+                    if (t0 < 0f) t0 = Time.time;
+                    float e = Time.time - t0;
+                    if (shot == 0 && e > 2.6f) { shot = 1; ShadowProtocolPoseShot.Take("locker_crouch", 2.4f, 800, 0.7f); }
+                    if (shot == 1 && e > 5.4f) { shot = 2; ShadowProtocolPoseShot.Take("locker_sit", 2.4f, 800, 0.7f); }
+                    // 진단(2026-12-13): 셋째 문 초승달 그림자가 반사인지 질감인지 — 광택 끔 / 노멀 맵 뺌 사진
+                    if (shot == 2 && e > 5.6f)
+                    {
+                        shot = 3;
+                        var lk = GameObject.Find("Lockers_GuardRoom");
+                        if (lk != null)
+                        {
+                            var rs = lk.GetComponentsInChildren<Renderer>();
+                            foreach (var r in rs) foreach (var m in r.materials) { m.SetFloat("_SmoothnessRemapMax", 0f); m.SetFloat("_Smoothness", 0f); }
+                            ShadowProtocolPoseShot.Take("locker_diag_nogloss", 2.4f, 800, 0.7f);
+                            foreach (var r in rs) foreach (var m in r.materials) { m.SetTexture("_NormalMap", null); m.DisableKeyword("_NORMALMAP"); m.DisableKeyword("_NORMALMAP_TANGENT_SPACE"); }
+                            ShadowProtocolPoseShot.Take("locker_diag_nonormal", 2.4f, 800, 0.7f);
+                            foreach (var r in rs) foreach (var m in r.materials) { m.SetTexture("_BaseColorMap", null); m.SetTexture("_MaskMap", null); }
+                            ShadowProtocolPoseShot.Take("locker_diag_plain", 2.4f, 800, 0.7f);
+                        }
+                    }
+                };
+                ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.LockerSit(), ShadowProtocolHumanProbe.LockerStart, 270f);
+            }, () => ShadowProtocolHumanProbe.Running, () => { ShadowProtocolHumanProbe.BeforeStep = null; return ShadowProtocolHumanProbe.Report; }),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("지상 암살", () => ShadowProtocolAssassinProbe.Ground("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+            Probe("지상 암살(2.2m 뒤)", () => ShadowProtocolAssassinProbe.GroundFar("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("기절체 끌기", () => ShadowProtocolAssassinProbe.GroundDrag("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("공중 암살", () => ShadowProtocolAssassinProbe.Air("Guard_Center", new Vector3(4f, 3.25f, -9.9f), new Vector3(4f, 0.08f, -6.8f)), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
         };
@@ -73,9 +116,19 @@ namespace ShadowProtocol.EditorTools
         }
 
         [MenuItem("ShadowProtocol/Test/Run Playtest Suite")]
+        /// <summary>띄워 둔 편집기에서 돌리기(ShadowProtocolCommandFile "playtest 이름,이름"). 끝나도 편집기를 닫지 않는다</summary>
+        public static void RunInEditor(string only)
+        {
+            RunAll();
+            SessionState.SetBool(KExit, false);
+            SessionState.SetString(KOnly, only ?? "");
+            SessionState.SetFloat(KReady, (float)EditorApplication.timeSinceStartup + 1f); // 이미 떠 있는 창이라 색인 대기 불필요
+        }
+
         public static void RunAll()
         {
-            EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath);
+            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().path != ShadowProtocolSceneBuilder.ScenePath)
+                EditorSceneManager.OpenScene(ShadowProtocolSceneBuilder.ScenePath);
             SessionState.SetInt(KIdx, 0);
             SessionState.SetString(KPhase, "enter");
             SessionState.SetString(KOut, $"ShadowProtocol 플레이 시험 {DateTime.Now:yyyy-MM-dd HH:mm}\n");
@@ -181,6 +234,7 @@ namespace ShadowProtocol.EditorTools
             EditorApplication.update -= Tick;
             Application.logMessageReceived -= OnLog;
             if (exit) EditorApplication.Exit(0);
+            else ShadowProtocolCommandFile.Done();
         }
     }
 }

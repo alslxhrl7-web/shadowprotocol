@@ -1,0 +1,158 @@
+﻿using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace ShadowProtocol.EditorTools
+{
+    /// <summary>
+    /// 띄워 둔 편집기 창에 밖에서 명령을 넘기는 통로(2026-12-13 사용자 "껏다켰다하면서 체크하지말고 띄워놓은창으로 계속 체크해").
+    /// Captures/cmd/command.txt 에 한 줄을 쓰면 편집기가 1초 안에 읽고 지운 뒤 실행한다. 처리 기록은 Captures/cmd/log.txt.
+    ///   refresh                 바뀐 파일(스크립트·FBX)을 다시 가져온다(창이 뒤에 있어도)
+    ///   playtest 이름,이름       플레이 시험을 이 창에서 돌린다(끝나도 편집기는 그대로). 끝나면 Captures/cmd/done.txt
+    ///   anim                    애니메이터 컨트롤러를 다시 만든다(ShadowProtocolAnimBuilder.BuildControllers)
+    ///   build                   Windows 플레이어를 이 창에서 빌드한다(ShadowProtocolBuild.BuildWindows). 끝나면 Captures/cmd/done.txt
+    ///   set 형식이름 필드 값      열린 씬의 그 형식 부품 전부에서 직렬화 값(실수·정수·참거짓)을 바꾸고 씬을 저장한다.
+    ///                           씬 파일을 바깥에서 고치면 "바깥에서 바뀜" 확인 창이 떠 편집기가 멈추므로 값은 이 명령으로만 바꾼다
+    /// 편집기가 컴파일·가져오기 중이거나 플레이 중이면 끝날 때까지 기다렸다가 읽는다.
+    /// </summary>
+    [InitializeOnLoad]
+    public static class ShadowProtocolCommandFile
+    {
+        const string Dir = "Captures/cmd";
+        static double next;
+
+        static ShadowProtocolCommandFile()
+        {
+            EditorApplication.update -= Poll;
+            EditorApplication.update += Poll;
+        }
+
+        static void Poll()
+        {
+            if (EditorApplication.timeSinceStartup < next) return;
+            next = EditorApplication.timeSinceStartup + 1.0;
+            if (Application.isBatchMode) return;
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (SessionState.GetInt("SP_PT_Idx", -1) >= 0) return; // 플레이 시험이 아직 도는 중
+            string path = Path.Combine(Dir, "command.txt");
+            if (!File.Exists(path)) return;
+            string line;
+            try { line = File.ReadAllText(path).Trim(); File.Delete(path); }
+            catch (IOException) { return; } // 아직 쓰는 중
+            Log("받음: " + line);
+            try { Run(line); }
+            catch (Exception e) { Log("실패: " + e.Message); Debug.LogException(e); }
+        }
+
+        static void Run(string line)
+        {
+            int sp = line.IndexOf(' ');
+            string cmd = (sp < 0 ? line : line.Substring(0, sp)).ToLowerInvariant();
+            string arg = sp < 0 ? "" : line.Substring(sp + 1).Trim();
+            switch (cmd)
+            {
+                case "refresh":
+                    AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                    Log("가져오기 끝");
+                    break;
+                case "playtest":
+                    if (File.Exists(Path.Combine(Dir, "done.txt"))) File.Delete(Path.Combine(Dir, "done.txt"));
+                    ShadowProtocolPlaytest.RunInEditor(arg);
+                    Log("플레이 시험 시작: " + arg);
+                    break;
+                case "build":
+                    if (File.Exists(Path.Combine(Dir, "done.txt"))) File.Delete(Path.Combine(Dir, "done.txt"));
+                    ShadowProtocolBuild.BuildWindows();
+                    Log("빌드 끝");
+                    Done();
+                    break;
+                case "set":
+                    SetField(arg);
+                    break;
+                case "ghost7":
+                    Log(ShadowProtocolGhost7.Import().Replace("\n", " | "));
+                    break;
+                case "locotables":
+                    Log(ShadowProtocolLocoTables.Generate());
+                    break;
+                case "anim":
+                    ShadowProtocolAnimBuilder.BuildControllers();
+                    Log("애니메이터 다시 만듦");
+                    break;
+                case "shipdetail":
+                    Log(ShadowProtocolSceneBuilder.ApplySternFaces());
+                    break;
+                case "scan":
+                    Log(ScanPlain());
+                    break;
+                case "playermodel":
+                    Log(ShadowProtocolSceneBuilder.RefreshPlayerModelInOpenScene());
+                    break;
+                default:
+                    Log("모르는 명령");
+                    break;
+            }
+        }
+
+        // 2026-12-13 그래픽 점검: 무늬 없는 밝은 큰 면(텍스처 없는 재질, 기본색 밝기 0.3 넘음, 한 변 3m 넘음)을 찾는다
+        static string ScanPlain()
+        {
+            var sb = new System.Text.StringBuilder(); int n = 0;
+            foreach (var r in UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude))
+            {
+                if (!r.enabled) continue;
+                var b = r.bounds; if (Mathf.Max(b.size.x, b.size.y, b.size.z) < 3f) continue;
+                foreach (var m in r.sharedMaterials)
+                {
+                    if (m == null) continue;
+                    bool tex = m.HasProperty("_BaseColorMap") && m.GetTexture("_BaseColorMap") != null || m.HasProperty("_MainTex") && m.GetTexture("_MainTex") != null;
+                    Color c = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : m.HasProperty("_Color") ? m.GetColor("_Color") : Color.gray;
+                    float lum = c.r * .3f + c.g * .59f + c.b * .11f;
+                    if (tex || lum < 0.3f) continue;
+                    var t = r.transform; string path = t.name; while (t.parent != null) { t = t.parent; path = t.name + "/" + path; }
+                    sb.Append($"{path} [{m.name} {lum:F2}] c({b.center.x:F0},{b.center.y:F0},{b.center.z:F0}) s({b.size.x:F1},{b.size.y:F1},{b.size.z:F1}) | ");
+                    n++; break;
+                }
+            }
+            return $"무늬 없는 밝은 큰 면 {n}개: " + sb;
+        }
+
+        static void SetField(string arg)
+        {
+            var p = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length != 3) { Log("set 형식: set 형식이름 필드 값"); return; }
+            int n = 0;
+            foreach (var c in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include))
+            {
+                if (c == null || c.GetType().Name != p[0]) continue;
+                var so = new SerializedObject(c); var sp = so.FindProperty(p[1]);
+                if (sp == null) { Log("필드 없음: " + p[1]); return; }
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                switch (sp.propertyType)
+                {
+                    case SerializedPropertyType.Float: sp.floatValue = float.Parse(p[2], inv); break;
+                    case SerializedPropertyType.Integer: sp.intValue = int.Parse(p[2], inv); break;
+                    case SerializedPropertyType.Boolean: sp.boolValue = p[2] == "1" || p[2].ToLowerInvariant() == "true"; break;
+                    default: Log("지원하지 않는 형식: " + sp.propertyType); return;
+                }
+                so.ApplyModifiedProperties(); n++;
+            }
+            if (n > 0) UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+            Log($"set {p[0]}.{p[1]} = {p[2]} → {n}곳, 씬 저장");
+        }
+
+        public static void Done()
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(Path.Combine(Dir, "done.txt"), DateTime.Now.ToString("HH:mm:ss"));
+            Log("플레이 시험 끝");
+        }
+
+        public static void Log(string msg)
+        {
+            Directory.CreateDirectory(Dir);
+            File.AppendAllText(Path.Combine(Dir, "log.txt"), $"{DateTime.Now:HH:mm:ss} {msg}\n");
+        }
+    }
+}

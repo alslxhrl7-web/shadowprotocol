@@ -14,7 +14,7 @@ namespace ShadowProtocol.EditorTools
     /// </summary>
     public static class ShadowProtocolHumanProbe
     {
-        public struct Act { public string name; public float seconds; public Vector2 move; public bool run, crouch, action, takedown; public float turnRate; public float guardDist; }
+        public struct Act { public string name; public float seconds; public Vector2 move; public bool run, crouch, action, takedown, sit; public float turnRate; public float guardDist; }
 
         public static bool Running { get; private set; }
         public static string Report { get; private set; } = "";
@@ -129,6 +129,15 @@ namespace ShadowProtocol.EditorTools
             };
         }
 
+        /// <summary>2026-12-13 사물함 앞(경비실 Lockers_GuardRoom, 사용자 사진 자리): 웅크려 멈춤 → 앉기. ShadowProtocolPlaytest가 사진을 찍는다</summary>
+        public static readonly Vector3 LockerStart = new Vector3(-13.6f, 0.05f, 16.6f);
+        public static List<Act> LockerSit() => new List<Act>
+        {
+            new Act { name = "가만히", seconds = 0.8f },
+            new Act { name = "웅크려 멈춤", seconds = 2.2f, crouch = true },
+            new Act { name = "앉기", seconds = 3.0f, crouch = true, sit = true },
+        };
+
         public static void RunAt(List<Act> seq, Vector3 pos, float yaw) { Run(seq); startPos = pos; startYaw = yaw; }
 
         // ---------------- 웅크려 걷기 시험(2026-12-11 사용자 지시 "웅크리면서 걸을 때 문제없는지도 확인해") ----------------
@@ -161,7 +170,10 @@ namespace ShadowProtocol.EditorTools
                 new Act { name = "웅크려 동쪽", seconds = 1.5f, move = E, crouch = true },
                 new Act { name = "웅크려 북서 대각", seconds = 1.5f, move = NW, crouch = true },
                 new Act { name = "웅크려 원 그리기", seconds = 4.0f, move = N, crouch = true, turnRate = 90f },
-                new Act { name = "웅크려 멈춤", seconds = 0.8f, crouch = true },
+                new Act { name = "웅크려 멈춤", seconds = 1.2f, crouch = true },
+                // 2026-12-13 사용자 지시 "웅크리기랑 앉기 구별": 웅크려 멈춤 = 두 발로 낮춘 대기, 앉기(X) = 한쪽 무릎 꿇기
+                new Act { name = "앉기", seconds = 2.0f, crouch = true, sit = true },
+                new Act { name = "앉았다 웅크려 출발", seconds = 1.2f, move = N, crouch = true },
                 new Act { name = "웅크려 짧게 출발1", seconds = 0.35f, move = N, crouch = true },
                 new Act { name = "웅크려 짧게 멈춤1", seconds = 0.35f, crouch = true },
                 new Act { name = "웅크려 짧게 출발2", seconds = 0.35f, move = S, crouch = true },
@@ -173,17 +185,17 @@ namespace ShadowProtocol.EditorTools
                 new Act { name = "웅크린 채 달리기 입력", seconds = 1.0f, move = S, crouch = true, run = true },
                 new Act { name = "일어나 걷기", seconds = 1.0f, move = S },
                 // 자동 잠행
-                new Act { name = "[자동] 경비 멀리 걷기", seconds = 1.5f, move = N, guardDist = 20f },
-                new Act { name = "[자동] 걷는 중 경비 다가옴", seconds = 2.8f, move = S, guardDist = 7f },
-                new Act { name = "[자동] 경비 7m 원 걷기", seconds = 3.0f, move = N, turnRate = 90f, guardDist = 7f },
-                new Act { name = "[자동] 경계 10.5m(가까이서)", seconds = 2.0f, move = N, guardDist = 10.5f },
-                new Act { name = "[자동] 경비 멀어짐", seconds = 3.0f, move = N, guardDist = 16f },
-                new Act { name = "[자동] 경계 10.5m(멀리서)", seconds = 2.0f, move = S, guardDist = 10.5f },
-                new Act { name = "[자동] 경비 6m 멈춤", seconds = 1.5f, guardDist = 6f },
-                new Act { name = "[자동] 경비 6m 달리기", seconds = 1.0f, move = N, run = true, guardDist = 6f },
-                new Act { name = "[자동] 달리기 놓고 걷기", seconds = 1.5f, move = S, guardDist = 6f },
-                new Act { name = "[자동] 웅크림 고정 + 경비 멀어짐", seconds = 2.5f, move = S, crouch = true, guardDist = 20f },
-                new Act { name = "[자동] 고정 풀고 걷기", seconds = 1.5f, move = N, guardDist = 20f },
+                new Act { name = "[경비 근접] 경비 멀리 걷기", seconds = 1.5f, move = N, guardDist = 20f },
+                new Act { name = "[경비 근접] 걷는 중 경비 다가옴", seconds = 2.8f, move = S, guardDist = 7f },
+                new Act { name = "[경비 근접] 경비 7m 원 걷기", seconds = 3.0f, move = N, turnRate = 90f, guardDist = 7f },
+                new Act { name = "[경비 근접] 경계 10.5m(가까이서)", seconds = 2.0f, move = N, guardDist = 10.5f },
+                new Act { name = "[경비 근접] 경비 멀어짐", seconds = 3.0f, move = N, guardDist = 16f },
+                new Act { name = "[경비 근접] 경계 10.5m(멀리서)", seconds = 2.0f, move = S, guardDist = 10.5f },
+                new Act { name = "[경비 근접] 경비 6m 멈춤", seconds = 1.5f, guardDist = 6f },
+                new Act { name = "[경비 근접] 경비 6m 달리기", seconds = 1.0f, move = N, run = true, guardDist = 6f },
+                new Act { name = "[경비 근접] 달리기 놓고 걷기", seconds = 1.5f, move = S, guardDist = 6f },
+                new Act { name = "[경비 근접] 앉기 고정 + 경비 멀어짐", seconds = 2.5f, move = S, crouch = true, guardDist = 20f },
+                new Act { name = "[경비 근접] 고정 풀고 걷기", seconds = 1.5f, move = N, guardDist = 20f },
                 new Act { name = "멈춤", seconds = 1.0f },
             };
         }
@@ -192,7 +204,7 @@ namespace ShadowProtocol.EditorTools
         {
             Run(CrouchWalk());
             autoMode = true;
-            TraceActs = "웅크려 뒤돌아,웅크려 동쪽"; TraceActFrames = 75; // 2026-12-11 원 돌기·멈췄다 옆 출발 발 미끄러짐 진단
+            TraceActs = "웅크려 뒤돌아,웅크려 동쪽,짧게 출발"; TraceActFrames = 75; // 2026-12-11 원 돌기·멈췄다 옆 출발 발 미끄러짐 진단, 12-13 짧게 출발2(180° 뒤돌아 출발) 추가
         }
 
         static float NearestGuard()
@@ -240,18 +252,17 @@ namespace ShadowProtocol.EditorTools
             {
                 crouchChanges++;
                 float gap = Time.time - lastChangeT;
-                if (gap < 0.6f) Flag("웅크림 깜빡임", gap, $"경비 {dN:0.0}m 자동 {player.AutoCrouching}");
+                if (gap < 0.6f) Flag("웅크림 깜빡임", gap, $"경비 {dN:0.0}m");
                 lastChangeT = Time.time;
-                log.AppendLine($"t={Time.time:0.00} 자세 → {(c ? "웅크림" : "섬")} (경비 {dN:0.0}m, 자동 {player.AutoCrouching}, 키 {a.crouch}, 달리기 {a.run})");
+                log.AppendLine($"t={Time.time:0.00} 자세 → {(c ? "웅크림" : "섬")} (경비 {dN:0.0}m, 키 {a.crouch}, 달리기 {a.run})");
             }
             lastCrouch = c;
             crouchSince = c ? crouchSince + dt : 0f; standSince = c ? 0f : standSince + dt;
             // 판정
             nearT = dN < 8.5f ? nearT + dt : 0f;
             bool settled = Time.time - actStart > 0.1f; // 단계가 바뀐 첫 프레임은 입력이 한 프레임 늦게 반영된다
-            if (nearT > 0.25f && !c && !a.run && settled) Flag("경비 가까운데 안 낮춤", dN, "");
-            farT = dN > 12.5f ? farT + dt : 0f;
-            if (farT > 1.6f && c && !a.crouch && settled) Flag("경비 멀어도 안 섬", dN, $"멀어진 지 {farT:0.0}초");
+            // 2026-12-13 자동 잠행을 없앴다: 키(앉기)를 누르지 않았으면 경비가 가까워도 서 있어야 한다
+            if (c && !a.crouch && !a.sit && Time.time - actStart > 0.3f) Flag("키 없이 앉음", dN, "");
             if (a.run && !a.crouch && c && Time.time - actStart > 0.2f) Flag("달리는데 웅크림", dN, "");
             if (a.crouch && !c && Time.time - actStart > 0.1f) Flag("웅크림 키인데 섬", dN, "");
             if (crouchSince > 0.6f && crouchAnim < 0.8f) Flag("웅크렸는데 동작은 서 있음", crouchAnim, "");
@@ -318,10 +329,13 @@ namespace ShadowProtocol.EditorTools
                 }
             }
             // 자세 사진(앞·옆·뒤): 단계마다 한 번, 0.9초쯤
-            if (!legShots.Contains(a.name) && Time.time - actStart > 0.9f && (a.name == "서서 걷기" || a.name == "걷다 웅크려 걷기" || a.name == "웅크려 동쪽" || a.name == "웅크려 원 그리기"))
+            bool still = autoMode && (a.name == "웅크려 멈춤" || a.name == "앉기");
+            if (!legShots.Contains(a.name) && Time.time - actStart > (still ? 1.1f : 0.9f) && (still || a.name == "서서 걷기" || a.name == "걷다 웅크려 걷기" || a.name == "웅크려 동쪽" || a.name == "웅크려 원 그리기"))
             {
                 legShots.Add(a.name);
-                string tag = a.name == "서서 걷기" ? "stand_walk" : a.name == "걷다 웅크려 걷기" ? "crouch_walk" : a.name == "웅크려 동쪽" ? "crouch_walk_e" : "crouch_turn";
+                string tag = a.name == "서서 걷기" ? "stand_walk" : a.name == "걷다 웅크려 걷기" ? "crouch_walk" : a.name == "웅크려 동쪽" ? "crouch_walk_e"
+                    : a.name == "웅크려 멈춤" ? "crouch_idle" : a.name == "앉기" ? "sit" : "crouch_turn";
+                if (still) log.AppendLine($"t={Time.time:0.00} {a.name}: 앉음 {player.IsSitting} 키 {player.CurrentHeight:0.00} 골반 {(anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips).position.y - player.transform.position.y : -1f):0.00} Crouch {(anim != null ? anim.GetFloat("Crouch") : -1f):0.00}");
                 log.AppendLine($"t={Time.time:0.00} 자세 사진 {LegShotPrefix}_{tag}: " + ShadowProtocolPoseShot.Take($"{LegShotPrefix}_{tag}", 2.6f, 640, c ? 0.5f : 0.9f).Replace("\n", " "));
             }
         }
@@ -350,6 +364,8 @@ namespace ShadowProtocol.EditorTools
 
         public static void Run(List<Act> seq = null)
         {
+            CharacterProceduralPose.ForceRawOff = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-varco-raw-off") >= 0;
+            Csv.Clear(); csvPrevOk = false;
             startPos = null;
             acts = seq ?? Default();
             idx = 0; Frame = 0; started = false; holding = false; actStart = -1f;
@@ -368,11 +384,23 @@ namespace ShadowProtocol.EditorTools
 
         public static void Resume() { holding = false; PauseAtFrame = -1; }
 
+        /// <summary>프레임별 원자료(CSV). Stop에서 Captures/gait_&lt;시험&gt;_&lt;raw|fix&gt;.csv로 쓴다</summary>
+        public static readonly StringBuilder Csv = new StringBuilder();
+        static readonly Vector3[] csvPrev = new Vector3[4]; static bool csvPrevOk; static float lastHandPen;
+
         static void Stop()
         {
             Running = false;
+            if (Csv.Length > 0)
+            {
+                string tag = (autoMode ? "sitwalk" : acts != null && acts.Count > 25 ? "human" : "probe") + (CharacterProceduralPose.ForceRawOff ? "_fix" : "_raw");
+                string path = System.IO.Path.Combine(System.IO.Directory.GetParent(Application.dataPath).FullName, "Captures", "gait_" + tag + ".csv");
+                System.IO.File.WriteAllText(path, Csv.ToString());
+                Debug.Log("[HumanProbe] 원자료 " + path);
+                Csv.Clear(); csvPrevOk = false;
+            }
             EditorApplication.update -= Tick;
-            if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; player.VirtualCrouch = false; player.VirtualAutoStealth = false; }
+            if (player != null) { player.VirtualMove = Vector2.zero; player.VirtualRun = false; player.VirtualCrouch = false; player.VirtualSit = false; }
             var sb = new StringBuilder();
             sb.AppendLine($"[사람처럼 시험] 프레임 {Frame}, 단계 {idx}/{acts.Count}");
             if (legStats.Count > 0) sb.Append(LegSummary());
@@ -447,7 +475,8 @@ namespace ShadowProtocol.EditorTools
             player.VirtualMove = mv;
             player.VirtualRun = a.run;
             player.VirtualCrouch = a.crouch;
-            if (autoMode) { player.VirtualAutoStealth = true; GuardAI.IgnorePlayer = true; PinGuard(a); }
+            player.VirtualSit = a.sit;
+            if (autoMode) { GuardAI.IgnorePlayer = true; PinGuard(a); }
             if (a.action) { var pk = player.GetComponent<ParkourController>(); if (pk != null && !pk.Busy && pk.TryAction()) log.AppendLine($"t={Time.time:0.00} 동작 시작 @ {player.transform.position.x:0.0},{player.transform.position.z:0.0} 속도 {player.PlanarVelocity.magnitude:0.0}"); }
             if (a.takedown && tools != null && !tools.InTakedown) tools.TryTakedown();
             Check(mv);
@@ -581,6 +610,13 @@ namespace ShadowProtocol.EditorTools
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
             Transform T(HumanBodyBones b) => anim.GetBoneTransform(b);
+            // 골반(몸) 방향(월드 요, 도): 좌우 엉덩이를 잇는 선의 수직 — 회전 클립이 몸을 얼마나 돌리는지 캐릭터 방향과 비교(2026-12-13)
+            float HipsYaw()
+            {
+                Vector3 rt = T(HumanBodyBones.RightUpperLeg).position - T(HumanBodyBones.LeftUpperLeg).position; rt.y = 0f;
+                Vector3 fw = Vector3.Cross(rt, Vector3.up);
+                return Mathf.Atan2(fw.x, fw.z) * Mathf.Rad2Deg;
+            }
             // 바닥: 플레이어 원점(캐릭터 컨트롤러가 피부 두께 4cm만큼 떠 있음)이 아니라 발 아래 실제 충돌체 높이
             float ground = player.transform.position.y;
             {
@@ -610,12 +646,13 @@ namespace ShadowProtocol.EditorTools
                     var o = fi != null ? fi.GetValue(pose) : null;
                     if (o == null) return "-";
                     var t = o.GetType();
-                    return $"{(bool)t.GetField("locked").GetValue(o)}/{(float)t.GetField("w").GetValue(o):0.0} p{(float)t.GetField("pinW").GetValue(o):0.0} a{((bool)t.GetField("armed").GetValue(o) ? 1 : 0)} s{(float)t.GetField("dbgSole").GetValue(o):0.000} v{(float)t.GetField("dbgV").GetValue(o):0.0}";
+                    return $"{(bool)t.GetField("locked").GetValue(o)}/{(float)t.GetField("w").GetValue(o):0.0} p{(float)t.GetField("pinW").GetValue(o):0.0} a{((bool)t.GetField("armed").GetValue(o) ? 1 : 0)} st{((bool)t.GetField("stepArc").GetValue(o) ? 1 : 0)}{((bool)t.GetField("liftFirst").GetValue(o) ? 1 : 0)} sw{(float)t.GetField("swingKs").GetValue(o):0.0} pk{(float)t.GetField("plantK").GetValue(o):0.0} s{(float)t.GetField("dbgSole").GetValue(o):0.000} v{(float)t.GetField("dbgV").GetValue(o):0.0}";
                 }
                 string clips = ""; foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.weight > 0.01f) clips += ci.clip.name + ":" + ci.weight.ToString("0.00") + " ";
                 var stI = anim.GetCurrentAnimatorStateInfo(0);
                 clips += (anim.IsInTransition(0) ? "[전환] " : "") + "Speed=" + anim.GetFloat("Speed").ToString("0.00") + " ";
-                Trace.AppendLine($"F{Frame} dt={dt:0.0000} {clips} v={speed:0.00}hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
+                string stg = "";
+                Trace.AppendLine(stg + $" F{Frame} dt={dt:0.0000} {clips} v={speed:0.00}hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
             }
 
             // 발이 바닥 아래로(발목 기준 3cm보다 낮으면)
@@ -676,9 +713,54 @@ namespace ShadowProtocol.EditorTools
 
             // 손이 자기 몸을 파고듦(2026-12-04): 실제 스킨 메시를 구워 손 꼭짓점이 몸 표면(법선 기준) 안으로 1cm 넘게 들어가면 기록
             {
-                float hp = HandPenetration(player);
+                float hp = HandPenetration(player); lastHandPen = hp;
                 if (hp > 0.01f) Flag("손이 몸 파고듦", hp, $"{hp * 100f:0.0}cm {DbgHandPen}");
                 if (PauseIfHandPen > 0f && hp > PauseIfHandPen) { holding = true; PauseIfHandPen = -1f; }
+            }
+
+            // 2026-12-13 실제 사람과 비교용 프레임별 원자료(사용자 "실제 사람과 차이가 얼마나 나는지 세세하고 꼼꼼하게 분석")
+            {
+                Vector3 trunkUp = up;
+                Vector3 bodyFwd = Vector3.ProjectOnPlane(fwd, trunkUp).normalized;
+                Vector3 bodyRight = Vector3.Cross(trunkUp, bodyFwd);
+                float Flex(HumanBodyBones u, HumanBodyBones l) // 위팔의 앞뒤 흔들기(몸통 기준 옆 평면, +앞)
+                {
+                    Vector3 h = T(l).position - T(u).position;
+                    Vector3 sg = Vector3.ProjectOnPlane(h, bodyRight);
+                    if (sg.sqrMagnitude < h.sqrMagnitude * 0.05f) return 0f;
+                    return Vector3.SignedAngle(-trunkUp, sg, bodyRight) * -1f;
+                }
+                float AbdS(HumanBodyBones u, HumanBodyBones l, float side) // 몸통 기준 정면 평면, +바깥
+                {
+                    Vector3 h = T(l).position - T(u).position;
+                    Vector3 fr = Vector3.ProjectOnPlane(h, bodyFwd);
+                    if (fr.sqrMagnitude < h.sqrMagnitude * 0.05f) return 0f;
+                    return Vector3.SignedAngle(-trunkUp, fr, bodyFwd) * side;
+                }
+                float Elbow(HumanBodyBones u, HumanBodyBones l, HumanBodyBones h) => Vector3.Angle(T(l).position - T(u).position, T(h).position - T(l).position);
+                Vector3 lh = T(HumanBodyBones.LeftFoot).position, rh = T(HumanBodyBones.RightFoot).position;
+                float vlt = 0f, vrt = 0f, vlf = 0f, vrf = 0f;
+                if (csvPrevOk && dt >= 0.01f)
+                {
+                    Vector3 d1 = lt - csvPrev[0]; d1.y = 0f; vlt = d1.magnitude / dt;
+                    Vector3 d2 = rt - csvPrev[1]; d2.y = 0f; vrt = d2.magnitude / dt;
+                    Vector3 d3 = lh - csvPrev[2]; d3.y = 0f; vlf = d3.magnitude / dt;
+                    Vector3 d4 = rh - csvPrev[3]; d4.y = 0f; vrf = d4.magnitude / dt;
+                }
+                csvPrev[0] = lt; csvPrev[1] = rt; csvPrev[2] = lh; csvPrev[3] = rh; csvPrevOk = true;
+                var poseC = player.GetComponentInChildren<CharacterProceduralPose>();
+                var drvC = player.GetComponentInChildren<CharacterAnimDriver>();
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                string actName = acts[Mathf.Min(idx, acts.Count - 1)].name.Replace(',', ' ');
+                if (Csv.Length == 0) Csv.AppendLine("frame,t,dt,act,actT,crouch,crouchAnim,running,speed,busy,rawW,ground,lToeH,rToeH,lFootH,rFootH,lToeV,rToeV,lFootV,rFootV,lAbd,rAbd,lFlex,rFlex,lElbow,rElbow,handPen,hipsH,moveScale,stride,strideTarget,loco,locoT,moverYaw,hipsYaw");
+                Csv.AppendLine(string.Format(inv, "{0},{1:0.000},{2:0.0000},{3},{4:0.000},{5},{6:0.000},{7},{8:0.000},{9},{10:0.00},{11:0.000},{12:0.0000},{13:0.0000},{14:0.0000},{15:0.0000},{16:0.000},{17:0.000},{18:0.000},{19:0.000},{20:0.0},{21:0.0},{22:0.0},{23:0.0},{24:0.0},{25:0.0},{26:0.0000},{27:0.000},{28:0.000},{29:0.000},{30:0.000},{31},{32:0.000},{33:0.0},{34:0.0}",
+                    Frame, Time.time, dt, actName, Time.time - actStart, player.IsCrouching ? 1 : 0, anim.GetFloat("Crouch"), player.IsRunning ? 1 : 0, speed, busy ? 1 : 0,
+                    poseC != null ? poseC.RawWeight : -1f, ground, lt.y - gLt, rt.y - gRt, lh.y - ground, rh.y - ground, vlt, vrt, vlf, vrf,
+                    AbdS(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, -1f), AbdS(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, 1f),
+                    Flex(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), Flex(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm),
+                    Elbow(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand), Elbow(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand),
+                    lastHandPen, T(HumanBodyBones.Hips).position.y - ground, anim.GetFloat("MoveScale"), poseC != null ? poseC.StandStrideNow : -1f, poseC != null ? poseC.standStrideTarget : -1f, drvC != null ? drvC.LocoMode : -1, anim.GetFloat("LocoT"),
+                    player.transform.eulerAngles.y, HipsYaw()));
             }
 
             // 동작과 속도 불일치
@@ -695,7 +777,7 @@ namespace ShadowProtocol.EditorTools
             }
 
             // 입력이 있는데 움직이지 않음(벽에 막힘 포함)
-            if (mv.sqrMagnitude > 0.1f && !busy)
+            if (mv.sqrMagnitude > 0.1f && !busy && player.ExternalTurn != 1) // 제자리 돌기(2026-12-13)는 일부러 선 채 돈다
             {
                 stuckTime = (player.transform.position - lastPos).magnitude / dt < 0.1f ? stuckTime + dt : 0f;
                 if (stuckTime > 0.5f) { Flag("입력 있는데 멈춤", stuckTime, $"@{player.transform.position.x:0.0},{player.transform.position.z:0.0}"); stuckTime = 0f; }

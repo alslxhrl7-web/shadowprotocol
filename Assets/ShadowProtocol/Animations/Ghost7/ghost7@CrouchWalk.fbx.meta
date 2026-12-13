@@ -374,14 +374,6 @@ ModelImporter:
         value: {x: 0, y: 0, z: 0}
         length: 0
         modified: 0
-    - boneName: LeftHandRing3
-      humanName: Left Ring Distal
-      limit:
-        min: {x: 0, y: 0, z: 0}
-        max: {x: 0, y: 0, z: 0}
-        value: {x: 0, y: 0, z: 0}
-        length: 0
-        modified: 0
     - boneName: LeftHandPinky1
       humanName: Left Little Proximal
       limit:
@@ -547,13 +539,13 @@ ModelImporter:
       scale: {x: 1, y: 1, z: 1}
     - name: Root
       parentName: Armature
-      position: {x: 0.002917739, y: 0.0049619335, z: 0.90136683}
-      rotation: {x: 0, y: -0, z: -0, w: 1}
+      position: {x: 0.0081438385, y: 0.16441917, z: 0.21895128}
+      rotation: {x: -0.000000029802322, y: -0, z: -0, w: 1}
       scale: {x: 1, y: 1, z: 1}
     - name: Hips
       parentName: Root
-      position: {x: -0.006433364, y: -0.015508816, z: 0.20605493}
-      rotation: {x: 0, y: -0, z: -0, w: 1}
+      position: {x: -0.006433364, y: -0.015509063, z: 0.90935105}
+      rotation: {x: -0, y: -0, z: -0, w: 1}
       scale: {x: 1, y: 1, z: 1}
     - name: Spine
       parentName: Hips
@@ -572,14 +564,14 @@ ModelImporter:
       scale: {x: 1, y: 1.0000007, z: 1.0000011}
     - name: Neck
       parentName: Spine2
-      position: {x: -9.313226e-10, y: -0.0061483346, z: 0.081008375}
-      rotation: {x: 0.3452997, y: 0, z: -0, w: 0.9384925}
-      scale: {x: 1, y: 1, z: 0.9999999}
+      position: {x: -9.313226e-10, y: 0.005339789, z: 0.13514337}
+      rotation: {x: 0.3012872, y: 0.000000019464519, z: -0.00000000466949, w: 0.9535335}
+      scale: {x: 1, y: 1.0000001, z: 1.0000002}
     - name: Head
       parentName: Neck
-      position: {x: 0.0000000013969839, y: 0.037442718, z: 0.119260445}
-      rotation: {x: -0.00000013411045, y: 0, z: -0, w: 1}
-      scale: {x: 1, y: 0.9999999, z: 1}
+      position: {x: -0.0000000060535967, y: 0.0000000017462298, z: 0.02535118}
+      rotation: {x: 0.000000119209275, y: -0, z: -0, w: 1}
+      scale: {x: 1.0000001, y: 1, z: 1.0000002}
     - name: LeftShoulder
       parentName: Spine2
       position: {x: -0.063281246, y: 0.0069829775, z: 0.121177174}
@@ -772,9 +764,9 @@ ModelImporter:
       scale: {x: 1.0000005, y: 1.0000007, z: 1.0000013}
     - name: LeftUpLeg
       parentName: Hips
-      position: {x: -0.09140624, y: -0.000000008381903, z: -0.049218655}
-      rotation: {x: 0.99647325, y: 0.059280418, z: -0.059282836, w: -0.0035264394}
-      scale: {x: 1.0000015, y: 1, z: 0.9999998}
+      position: {x: -0.091406256, y: -0.0000000037252903, z: -0.04921878}
+      rotation: {x: 0.99647343, y: 0.059279554, z: -0.05928047, w: -0.0035268664}
+      scale: {x: 0.99998945, y: 1.0000001, z: 0.9999959}
     - name: LeftLeg
       parentName: LeftUpLeg
       position: {x: -0.0000014863908, y: -0.000000048428774, z: 0.47444016}

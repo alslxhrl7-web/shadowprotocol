@@ -150,6 +150,9 @@ namespace ShadowProtocol
             if (Flow == FlowState.Playing && result == Result.Playing) SetFlow(FlowState.Paused);
         }
 
+        /// <summary>자동 시험 사진용(-autotest-ui): 플레이 중에 브리핑 화면을 잠깐 띄웠다가(open) 다시 플레이로</summary>
+        public void BriefingForCapture(bool open) => SetFlow(open ? FlowState.Briefing : FlowState.Playing);
+
         public void Resume()
         {
             if (Flow == FlowState.Paused) SetFlow(FlowState.Playing);

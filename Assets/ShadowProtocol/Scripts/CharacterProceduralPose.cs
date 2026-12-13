@@ -1,3 +1,4 @@
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace ShadowProtocol
@@ -593,7 +594,57 @@ namespace ShadowProtocol
         public float crouchStrideHipRaise = 0.06f;
         float crouchMoveW;
         /// <summary>지금 웅크려 걷기 보폭 배율(CharacterAnimDriver가 재생 속도를 이만큼 빠르게 해 발이 미끄러지지 않게)</summary>
-        public float CrouchStrideNow => Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * crouch);
+        public float CrouchStrideNow => Mathf.Lerp(Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * crouch), 1f, rawW); // 클립 그대로면 보폭도 클립 그대로
+
+        // 서서 걷기·뛰기 보폭 늘이기(2026-12-13 사용자 "언리얼에서의 장점도 가져다가 두개의 장점을 섞어서"): 언리얼 Stride Warping + 골반 맞추기.
+        // 게임 걷기 1.7 m/s가 클립 고유 1.2 m/s보다 빠른 만큼을 예전엔 재생 속도로만(1.4배) 맞춰 걸음이 종종걸음이 됐다.
+        // 사람은 빨리 걸을 때 걸음 수와 보폭을 함께 늘리므로 속도 비율의 strideWarpShare 제곱만큼 보폭(발의 앞뒤 거리, 골반 기준)을 늘리고
+        // 나머지만 재생 속도로 맞춘다(CharacterAnimDriver). 늘인 발에 다리가 닿지 않으면 그만큼 골반을 내린다(최대 strideMaxDrop).
+        [Header("서서 걷기 보폭 늘이기(2026-12-13, 언리얼 Stride Warping 방식)")]
+        public bool standStrideWarp = true;
+        [Tooltip("속도 비율 중 보폭이 맡는 몫(지수). 0 = 재생 속도만, 1 = 보폭만, 0.5 = 반반(사람 보행)")]
+        public float strideWarpShare = 0.5f;
+        public float strideWarpMin = 0.85f, strideWarpMax = 1.22f;
+        [Tooltip("늘인 발에 다리가 닿도록 골반을 내릴 수 있는 최대 높이(m)")]
+        public float strideMaxDrop = 0.06f;
+        [Tooltip("두 발 중심 사이 좌우 간격 하한(m). 사람 보행 폭 약 8~12cm — 보폭을 늘이면 한 줄로 딛는 VARCO 걷기에서 무릎이 엇갈렸다")]
+        public float standMinFootGap = 0.09f;
+        /// <summary>CharacterAnimDriver가 매 프레임 넣는 목표 보폭 배율</summary>
+        [System.NonSerialized] public float standStrideTarget = 1f;
+        float standStride = 1f, strideDrop;
+        /// <summary>지금 서서 걷기 보폭 배율(재생 속도를 이만큼 나눠 디딘 발이 미끄러지지 않게)</summary>
+        public float StandStrideNow => Mathf.Lerp(standStride, 1f, rawW);
+
+        void ApplyStandStride(float w)
+        {
+            float dt = Time.deltaTime;
+            standStride = Mathf.MoveTowards(standStride, standStrideWarp ? standStrideTarget : 1f, dt * 1.5f);
+            float sc = Mathf.Lerp(1f, standStride, Mathf.Clamp01(w));
+            if (hips == null || lUpperLeg == null || lLowerLeg == null || lFoot == null || rUpperLeg == null || rLowerLeg == null || rFoot == null || player == null || popBones == null) return;
+            if (Mathf.Abs(sc - 1f) < 0.003f && strideDrop < 0.0005f && player.PlanarVelocity.sqrMagnitude < 0.04f) { strideDrop = 0f; return; }
+            Vector3 lp = lFoot.position, rp = rFoot.position;
+            Quaternion lr = lFoot.rotation, rr = rFoot.rotation;
+            Vector3 f = mover.forward, hc = hips.position;
+            lp += f * (Vector3.Dot(lp - hc, f) * (sc - 1f));
+            rp += f * (Vector3.Dot(rp - hc, f) * (sc - 1f));
+            Vector3 lr2 = rUpperLeg.position - lUpperLeg.position; lr2.y = 0f;
+            if (lr2.sqrMagnitude > 1e-4f)
+            {
+                lr2.Normalize();
+                float gap = Vector3.Dot(rp - lp, lr2);
+                if (gap < standMinFootGap) { float d = (standMinFootGap - gap) * 0.5f * Mathf.Clamp01(w); lp -= lr2 * d; rp += lr2 * d; }
+            }
+            // 다리 길이(넓적다리 + 정강이)의 98.5%보다 멀면 닿지 않는다 → 모자란 만큼 골반을 내린다(부드럽게)
+            float lLen = Vector3.Distance(lUpperLeg.position, lLowerLeg.position) + Vector3.Distance(lLowerLeg.position, lFoot.position);
+            float rLen = Vector3.Distance(rUpperLeg.position, rLowerLeg.position) + Vector3.Distance(rLowerLeg.position, rFoot.position);
+            float need = Mathf.Max(0f, Vector3.Distance(lUpperLeg.position, lp) - lLen * 0.985f, Vector3.Distance(rUpperLeg.position, rp) - rLen * 0.985f);
+            float target = Mathf.Min(need, strideMaxDrop);
+            strideDrop = Mathf.Lerp(strideDrop, target, 1f - Mathf.Exp(-(target > strideDrop ? 20f : 6f) * dt));
+            hips.position -= Vector3.up * strideDrop;
+            LegIK(lUpperLeg, lLowerLeg, lFoot, lp, 1f);
+            LegIK(rUpperLeg, rLowerLeg, rFoot, rp, 1f);
+            lFoot.rotation = lr; rFoot.rotation = rr;
+        }
 
         // 서서 걷기 팔(2026-12-08 사용자 지시 "서서 걸어갈 때 팔 움직임을 사람처럼 부드럽게"): 클립 팔은 팔꿈치를 거의 편 채
         // 몸 뒤쪽으로 더 흔들려 막대처럼 보였다. 사람은 팔꿈치를 15° 안팎 굽히고, 앞으로 올 때 더 굽히며, 앞뒤가 비슷하게 흔든다.
@@ -601,11 +652,11 @@ namespace ShadowProtocol
         [Tooltip("걸을 때 팔 흔들림 중심을 앞으로(도)")]
         public float walkArmForward = 6f;
         [Tooltip("걸을 때 팔꿈치 기본 굽힘(도)")]
-        public float walkElbowBase = 14f;
+        public float walkElbowBase = 2f; // 2026-12-13: 클립 팔꿈치를 사람 값(평균 12°)에 맞춰 고쳐서 14 → 2
         // 2026-12-08 2차 검수: 클립 자체가 앞으로 올 때 팔꿈치를 약 19° 굽혀(Walk 덤프) 0.5배를 더하면 앞쪽에서 50° 가까이 굽어
         // 아래팔이 들린 "물건 든" 모양이 됐다 → 0.3배·추가 상한 30°. 손 앞뒤 흔들림도 클립이 ±29°(손 0.55m)로 사람 보통 걸음(±20° 안팎)보다 커서 줄인다
         [Tooltip("팔이 앞으로 온 각도 1°마다 팔꿈치를 더 굽힘(도)")]
-        public float walkElbowSwing = 0.3f;
+        public float walkElbowSwing = 0.15f;
         [Tooltip("팔꿈치 추가 굽힘 상한(도)")]
         public float walkElbowMax = 30f;
         [Tooltip("걸을 때 클립 팔 앞뒤 흔들림 배율(1 = 클립 그대로)")]
@@ -815,11 +866,15 @@ namespace ShadowProtocol
             if (upper == null || lower == null) return;
             Vector3 full = lower.position - upper.position;
             Vector3 fr = Vector3.ProjectOnPlane(full, fwd);
-            if (fr.sqrMagnitude < full.sqrMagnitude * 0.25f) return; // 팔이 앞뒤로 많이 나가 있으면 정면 각이 의미 없다
+            // 팔이 앞뒤로 많이 나가 있으면 정면 각이 의미 없다. 2026-12-13: 예전엔 비율 0.25에서 딱 끊어 뛰며 팔을 뒤로 50° 흔들 때
+            // 경계를 넘나드는 한 프레임만 상한이 꺼져 팔이 13° 튀었다(사람처럼 F623) → 0.15~0.35에서 서서히 뺀다
+            float ratio = fr.sqrMagnitude / Mathf.Max(1e-8f, full.sqrMagnitude);
+            if (ratio < 0.15f) return;
+            float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.35f, ratio));
             float a = Vector3.Angle(fr, down);
             if (a <= max) return;
             Vector3 to = Vector3.RotateTowards(fr.normalized, down, (a - max) * Mathf.Deg2Rad, 0f);
-            upper.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(fr.normalized, to), Mathf.Clamp01(w)) * upper.rotation;
+            upper.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(fr.normalized, to), Mathf.Clamp01(w) * fade) * upper.rotation;
         }
 
         // 2026-12-12 웅크린 다리 모양(사용자 "골반·다리 움직임이 사람 같지 않다", "복장에 맞춰서 움직이게"): 측정(Playtest "웅크려")해 보니
@@ -925,6 +980,9 @@ namespace ShadowProtocol
         [Header("발 고정·바닥 맞춤(플레이어)")]
         [Tooltip("디딘 발을 그 자리에 붙잡는다(출발·방향 전환 때 발 미끄러짐 방지)")]
         public bool footLock = true;
+        /// <summary>2026-12-13 제자리 돌기(CharacterAnimDriver): 클립 발과 캐릭터 회전이 이미 맞물려 디디므로 발 고정을 쉰다
+        /// (고정 장치는 몸 속도 0이면 내딛는 발을 들지 않고, 40° 넘게 돌면 디딘 발을 놓고 바닥을 끌어 옮겨 발이 초속 1~2.7 m로 쓸렸다)</summary>
+        [System.NonSerialized] public bool clipDrivesFeet;
         [Tooltip("발바닥이 바닥에서 이 높이(m) 안으로 내려오면 디딘 것으로 본다")]
         public float plantEnter = 0.035f;
         [Tooltip("발바닥이 이 높이(m) 위로 들리면 놓는다")]
@@ -933,6 +991,9 @@ namespace ShadowProtocol
         public float lockRelease = 0.45f;
         [Tooltip("휘두르는 발의 최소 높이(m): VARCO 걷기는 앞으로 내딛는 발이 바닥을 스치며 지나간다")]
         public float swingClearance = 0.03f;
+        public float pivotSwingClearance = 0.05f; // 제자리 돌기 중 옮겨 딛는 발 최소 높이
+        /// <summary>제자리 돌기 중 디딘 발을 놓는 몸 회전(도) — 다른 발이 디뎌 있을 때만</summary>
+        public float pivotYawRelease = 60f;
         [Tooltip("디딘 발이 몸과 달리 수평으로 붙잡혀 있을 수 있는 최대 각(도). 넘으면 발이 같이 돈다(2026-12-08 4차)")]
         public float footLockMaxYaw = 20f;
         [Tooltip("발 방향이 클립 발 방향에서 벗어날 수 있는 최대 각(도, 경사·발끝 맞춤 포함)")]
@@ -1105,6 +1166,9 @@ namespace ShadowProtocol
                 float sole = lockAllowed ? soleRel : soleAbs;
 
                 // 막기 자세로 발을 옮겨 딛는 중(ApplyCombatPose)에는 고정하지 않는다 — 옮긴 자리에서 다시 디뎌 고정된다
+                // 2026-12-13 Fable 검수 뒤: 제자리 돌기 중에도 고정은 켜 둔다. 끄면 돌기 시작에 고정된 두 발이 한꺼번에 풀려 둘 다 들어 옮겨졌다
+                // (조작 F496~501 두 발 6cm·초속 2m). 돌기 클립은 몸 회전을 캐릭터로 옮겨 디딘 클립 발이 제자리에 있으므로, 클립이 발을 들 때만 놓고
+                // 몸 방향 40° 규칙(아래 yawErr)은 쓰지 않는다 → 한 발씩 옮겨 딛는다
                 bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping;
                 // 디딤: 클립상 발이 바닥 근처에서 월드 기준으로 거의 멈춰 있음 / 휘두름: 들림 또는 분명히 빠른 이동
                 float vClip = 0f;
@@ -1154,7 +1218,10 @@ namespace ShadowProtocol
                     // (멈추는 중일 때만 — 걷는 중 방향을 꺾을 때 이 규칙이 놓아야 할 발을 붙들어 무릎이 꼬였다)
                     else if (f.locked && ((clipSwing && (sole > plantEnter || vBody > 0.3f || (other.locked && other.w > 0.9f)))
                              || (clipPos - f.lockPos).sqrMagnitude > lockRelease * lockRelease
-                             || (yawErr > 40f && ((other.locked && other.w > 0.9f) || yawErr > 100f))
+                             || (!clipDrivesFeet && yawErr > 40f && ((other.locked && other.w > 0.9f) || yawErr > 100f))
+                             // 2026-12-13: 제자리 돌기 중에는 몸이 60° 넘게 돌고 다른 발이 확실히 디뎌 있을 때만 놓는다
+                             // (안 놓으면 경사로 180° 돌기에서 디딘 발이 방향을 못 따라가 무릎 교차 0.71, 경사로 F415~419)
+                             || (clipDrivesFeet && yawErr > pivotYawRelease && other.locked && other.w > 0.9f)
                              // 7차: 디딘 자리가 바닥 속(경사에서 웅크려 4cm 넘게 묻힘 0.06초) — 다른 발이 디뎌 있으면 놓아 클립 자리로 옮겨 딛는다
                              || (f.buriedT > 0.06f && other.locked && other.w > 0.9f)
                              // 7차: 뒤에 디딘 다리를 끝까지 펴도 못 닿고(지난 프레임 5mm 넘게 모자람) 클립 뒤꿈치가 들리는 중이면 놓는다.
@@ -1259,14 +1326,16 @@ namespace ShadowProtocol
                 // 멈추며 대기 동작으로 바뀔 때 클립 발이 빨리 움직여 웅크려 멈춘 발이 9cm 떴다(2026-12-07 시험)
                 Vector3 dT = target - f.lastTarget; dT.y = 0f;
                 float vOut = f.lastTarget != Vector3.zero ? dT.magnitude / dt : 0f;
+                // 2026-12-13 제자리 돌기(clipDrivesFeet): 몸이 서 있어 위 몸속도 조건이 들기를 막아, 클립이 옮겨 딛는 발(초속 1.6~2.7m)이
+                // 바닥에 붙은 채 쓸렸다(사람처럼 조작 F504~512 오른발끝 높이 0, 3.6m/s) → 돌기 중엔 클립 발 속도만으로 들고 높이는 pivotSwingClearance
                 float swingRaw = lockAllowed && !f.locked
-                    ? Mathf.InverseLerp(plantV, swingV, Mathf.Max(vClip, vOut)) * Mathf.InverseLerp(0.1f, 0.3f, vBody) : 0f;
+                    ? Mathf.InverseLerp(plantV, swingV, Mathf.Max(vClip, vOut)) * (clipDrivesFeet ? 1f : Mathf.InverseLerp(0.1f, 0.3f, vBody)) : 0f;
                 // 6차: 들기 세기는 속도에서 바로 나와 출발 프레임(몸속도 0→2.5m/s 한 번에)에 0→1로 뛰어 발이 3cm 한 번에 들렸다 → 0.03초 올림·0.06초 내림
                 // 끌기 16차: 끌며 뒷걸음질할 때 놓은 발이 0.03초 만에 들려 발이 8°/프레임 돌았고(F176), 멈출 때 0.06초 만에 내려 정강이가 튀었다(F276)
                 // → 끄는 중(느린 뒷걸음 0.94m/s)엔 0.1초 올림·0.12초 내림
                 f.swingKs = Mathf.MoveTowards(f.swingKs, swingRaw, dt / (swingRaw > f.swingKs ? (dragging ? 0.1f : 0.03f) : (dragging ? 0.12f : 0.06f)));
                 float swingK = f.swingKs;
-                if (swingK > 0f) lift = Mathf.Max(lift, (swingClearance - sole) * swingK);
+                if (swingK > 0f) lift = Mathf.Max(lift, ((clipDrivesFeet ? pivotSwingClearance : swingClearance) - sole) * swingK);
                 // 바닥에 있는 채로 놓은 발은 짧은 호(최고 7cm)로 들어 옮겨 딛는다(호는 곡선 가중 ws로 — 시작 순간 올라가는 속도 0)
                 if (f.stepArc)
                 {
@@ -1854,9 +1923,50 @@ namespace ShadowProtocol
             for (int i = 0; i < 6; i++) { var b = ClipLegBone(i); b.localRotation = Quaternion.Slerp(b.localRotation, clipLegRot[i], w); }
         }
 
+        // ---- VARCO 클립 그대로(2026-12-13 사용자 지시 "지금 애니메이션 게임에서 빼고 바르코3d 애니메이션 그대로 적용해") ----
+        // 주인공이 대기 · 걷기 · 뛰기 · 앉기 · 앉아 걷기 중이면 이 스크립트가 덧입히는 자세 보정(숙임 · 잠행 낮춤 · 팔 벌림 상한 · 시선 ·
+        // 발 고정 · 근육 범위 · 관성 블렌드)을 모두 빼고 애니메이터가 낸 VARCO 클립 자세를 그대로 보인다.
+        // 뛰어넘기 · 슬라이딩 · 암살 · 제압 · 끌기 · 막기 · 피격 · 구르기는 예전 보정을 쓰고, 오가는 0.2초 동안 섞는다.
+        [Header("VARCO 클립 그대로(2026-12-13)")]
+        public bool varcoRaw = false; // 2026-12-13 사용자 지시 "모두보정해서 동작에서의 어색함이없게" → 다시 보정(발 고정·팔 상한) 켬
+        /// <summary>측정 도구용: 켜면 모든 인스턴스에서 클립 그대로 모드를 끈다(예전 보정과 비교)</summary>
+        public static bool ForceRawOff;
+        public float varcoRawBlend = 0.2f;
+        Transform[] rawBones; Quaternion[] rawRot; Vector3 rawHipPos; float rawW; bool rawCaptured;
+        /// <summary>지금 클립 그대로 보이는 정도(0~1)</summary>
+        public float RawWeight => rawW;
+        void CaptureRaw()
+        {
+            rawCaptured = false;
+            if (!varcoRaw || ForceRawOff || player == null || animator == null || !animator.isHuman || hips == null) return;
+            if (rawBones == null)
+            {
+                var list = new List<Transform>();
+                for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                {
+                    var t = animator.GetBoneTransform((HumanBodyBones)i);
+                    if (t != null && !list.Contains(t)) list.Add(t);
+                }
+                rawBones = list.ToArray(); rawRot = new Quaternion[rawBones.Length];
+            }
+            for (int i = 0; i < rawBones.Length; i++) rawRot[i] = rawBones[i].localRotation;
+            rawHipPos = hips.localPosition;
+            rawCaptured = true;
+        }
+        void ApplyRaw(float dt, bool locomotion)
+        {
+            if (!rawCaptured) { rawW = 0f; return; }
+            rawW = Mathf.MoveTowards(rawW, locomotion ? 1f : 0f, dt / Mathf.Max(0.01f, varcoRawBlend));
+            if (rawW <= 0f) return;
+            float w = rawW * rawW * (3f - 2f * rawW);
+            for (int i = 0; i < rawBones.Length; i++) rawBones[i].localRotation = Quaternion.Slerp(rawBones[i].localRotation, rawRot[i], w);
+            hips.localPosition = Vector3.Lerp(hips.localPosition, rawHipPos, w);
+        }
+
         void AssistPose(float dt)
         {
             CaptureClipLegs();
+            CaptureRaw();
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
@@ -1883,7 +1993,7 @@ namespace ShadowProtocol
                 crouch = Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-8f * dt));
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
-                if (crouch < 0.99f && !parkour && assassinT < 0f) ApplyStandingStyle(right, 1f - crouch);
+                if (crouch < 0.99f && !parkour && assassinT < 0f) { ApplyStandStride(1f - crouch); ApplyStandingStyle(right, 1f - crouch); }
                 if (!parkour && assassinT < 0f) ClampArmSpread(fwd, ApplySituationArms(dt, right));
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
@@ -1956,6 +2066,11 @@ namespace ShadowProtocol
             {
                 bool parkourNow = vaultWeight > 0.01f || slideWeight > 0.01f;
                 FinishPlayerPose(dt, !parkourNow && assassinT < 0f && strikeT < 0f);
+                var pcNow = PlayerCombat.Instance;
+                bool locomotion = !parkourNow && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging
+                    && blockW < 0.001f && hitEnv < 0.001f && blockStepW < 0.001f && dodgeW < 0.001f && tumbleW < 0.001f
+                    && !(pcNow != null && pcNow.Dodging) && !clipTakedown;
+                ApplyRaw(dt, locomotion);
             }
             else FinishGuardPose(dt);
         }
@@ -2076,6 +2191,30 @@ namespace ShadowProtocol
             RestoreClipLegsWhenTumbling();
             PopRecordFinal();
         }
+        /// <summary>
+        /// 해부학 지킴이(AnatomyLimiter, 실행 순서 900) 뒤 휘두르는 발 높이 되살리기(2026-12-13 발 미끄러짐).
+        /// 지킴이는 몸 안쪽으로 넘어간 허벅지(앉은 자세에서 180° 뒤돌아 출발할 때 40~52°)를 바깥으로 돌려 세우는데,
+        /// 다리가 곧게 서면서 발 보정이 3~8cm 들어 둔 휘두르는 발이 바닥 아래로 3~9cm 내려가 바닥을 긁으며 끌렸다
+        /// (웅크려 걷기 [짧게 출발2] F976~980, 디딘 발 미끄러짐 최악 6.11). 지킴이는 바닥을 모르므로, 고정되지 않은 발만
+        /// 지킴이 전 높이까지(그리고 바닥 위까지만) 무릎을 굽혀 되올린다. 디딘 발과 수평 위치·발 회전은 건드리지 않는다.
+        /// </summary>
+        public void KeepSwingFeetAfterAnatomy(Vector3 lBefore, Vector3 rBefore)
+        {
+            if (player == null || mover == null) return;
+            foreach (var f in new[] { lLock, rLock })
+            {
+                if (f == null || f.foot == null || f.locked) continue;
+                float before = (f == lLock ? lBefore : rBefore).y;
+                Vector3 now = f.foot.position;
+                float drop = before - now.y;
+                if (drop < 0.002f) continue;
+                Quaternion r = f.foot.rotation;
+                LegIK(f.up, f.low, f.foot, new Vector3(now.x, before, now.z), 1f);
+                f.foot.rotation = r;
+            }
+        }
+        public Transform LeftFootBone => lLock != null ? lLock.foot : null;
+        public Transform RightFootBone => rLock != null ? rLock.foot : null;
 
         // ---------------- 근육값 실측 범위 보정(2026-12-08 6차, 플레이어) ----------------
         // 남은 범위 넘음 대부분이 비틀림 근육이었다(전투: Right Upper Leg Twist +2.04, Right Arm Twist +1.52, Left Forearm Twist −1.48,

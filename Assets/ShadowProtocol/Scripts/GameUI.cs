@@ -211,7 +211,7 @@ namespace ShadowProtocol
 
             if (player != null)
             {
-                string stance = player.IsCrouching ? (player.AutoCrouching ? "<color=#7FD8FF>잠행(경비 근접)</color>" : "웅크리기") : (player.IsRunning ? "달리기" : (player.IsMoving ? "걷기" : "정지"));
+                string stance = player.IsCrouching ? (player.IsMoving ? "<color=#9FE0A0>앉아 걷기</color>" : "<color=#9FE0A0>앉기</color>") : (player.IsRunning ? "달리기" : (player.IsMoving ? "걷기" : "정지"));
                 float b = player.Brightness;
                 string light = b < 0.55f ? "<color=#7FA7FF>어두움</color>" : (b < 0.9f ? "보통" : "<color=#FFE070>밝음</color>");
                 statusText.text = $"자세 <b>{stance}</b>   소음 <b>{player.CurrentNoiseRadius:0}m</b>   노출 <b>{light}</b>   시간 <b>{FormatTime(gm.Elapsed)}</b>";
@@ -936,25 +936,20 @@ namespace ShadowProtocol
             var f = frame.transform;
             Vector2 tl = new Vector2(0f, 1f);
             Label(f, "작전 브리핑", 52, Accent, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -36f), new Vector2(800f, 70f), FontStyle.Bold);
+            // 2026-12-13 사용자 지시 "작전브리핑 좀 더 축약해서 필요한 것만, 나머지는 직접 알아가게": 이야기 세 줄 · 목표 두 줄 · 기본 조작만.
+            // 휘파람 · 끌기 · 뛰어넘기 · 전투 · 전술 시점은 현장에서 상황별 도움말(TutorialDirector)과 화면 아래 안내로 알게 된다.
             Label(f,
-                "<color=#8FA3AE><i>3주 전 이 시각, 7번 창고에서 야간 하역 노동자 한도윤이 크레인 사고로 쓰러져 아직 깨어나지 못했다. 회사는 \"작업자 부주의\"로 서류를 닫았다.</i></color>\n" +
-                "<color=#AFC4CF>항만 물류 기업 벨로스의 7번 창고. 그날 밤 경비 AI <b>아르고스</b>가 남긴 원본 기록이 서버실 금고에 봉인돼 있고, 아침 9시에 폐기된다.\n" +
-                "<color=#FF9EC8>마더</color>: \"GHOST-7, 기록만 가져와. 아무도 다치게 하지 마 — 저 경비들도 그날 밤 같은 야드에 있던 사람들이야.\"</color>\n\n" +
+                "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인 사고로 쓰러졌다. 회사는 \"작업자 부주의\"로 덮었다.</i></color>\n" +
+                "<color=#AFC4CF>그날 밤의 원본 기록이 서버실 금고에 있다. 아침 9시에 폐기된다.\n" +
+                "<color=#FF9EC8>마더</color>: \"기록만 가져와. 아무도 다치게 하지 마.\"</color>\n\n" +
                 "<b><color=#7CFFB0>목표</color></b>\n" +
-                "1. 북동쪽 서버실 금고의 <b>사고 원본 기록</b>을 되찾는다.\n" +
-                "2. 서쪽 부두의 <b>시작 지점</b>(녹색 표시, 마더의 오토바이)으로 돌아가 탈출한다.\n\n" +
-                "<b><color=#FFD24D>정보</color></b>\n" +
-                "· 경비 6명. 눈(시야)과 소리로 감지한다. 시야는 화면에 표시되지 않으니 경비가 보는 방향을 살핀다. 어두운 곳에서는 덜 보인다.\n" +
-                "· <b>적응형 경비 AI</b>: 자주 쓰는 경로·엄폐물을 기억해 다음 시도와 경보 후 배치를 바꾼다.\n" +
-                "  환기구·하역문(정면)·사무동 출입문·캣워크·덕트 중 최소 3곳은 항상 열려 있다.\n" +
-                "· 구역(홀·사무동·서버실)에 들어가면 자동 저장. 실패하면 마지막 체크포인트에서 다시.\n\n" +
-                "<b><color=#59D9FF>조작</color></b>\n" +
-                "WASD 이동 · 마우스 시점 · 휠 거리 · Shift 달리기 · Space 뛰어넘기/슬라이딩 · 경비가 9m 안에 오면 <b>저절로 몸을 낮춘다</b>(Ctrl/C로 웅크림 고정)\n" +
-                "<color=#FFD24D>Q(누르고 있기) 고스트 비전</color>: 벽 너머 경비·목표·쪽지 보기 · <color=#FFD24D>Z 휘파람</color>: 가까운 경비를 그 자리로 부르기\n" +
-                "E 암살(전기 칼날로 기절) · 높은 곳에서 E 공중 암살 · F 기절체 끌기\n" +
-                "<color=#FF8A70>들키면 전투</color>: 좌클릭 공격(3연타) · Space 구르기 · 우클릭 막기(맞기 직전에 누르면 반격) · 경비 머리 위 !!가 공격 신호\n" +
-                "Tab/V 전술 시점 · P/Esc 일시정지 · R 체크포인트 재시작",
-                23, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -120f), new Vector2(860f, 745f)); // 전투 조작 한 줄 추가(680 → 745)
+                "1. 북동쪽 서버실 금고에서 <b>사고 원본 기록</b> 회수\n" +
+                "2. 서쪽 부두 <b>시작 지점</b>으로 탈출\n\n" +
+                "<b><color=#59D9FF>기본 조작</color></b>\n" +
+                "WASD 이동 · Shift 달리기 · Ctrl/C 앉기(앉은 채 이동 = 앉아 걷기)\n" +
+                "E 등 뒤에서 암살 · Q 고스트 비전 · Esc 일시정지\n\n" +
+                "<color=#8FA3AE>경비는 6명. 나머지는 현장에서 직접 알아낼 것.</color>",
+                26, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -130f), new Vector2(860f, 700f));
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
             var mapRt = NewRect("BriefingMap", f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-50f, -120f), new Vector2(mw, mh));
             var ri = mapRt.gameObject.AddComponent<RawImage>();
@@ -965,16 +960,12 @@ namespace ShadowProtocol
                 var lt = Label(mapRt, txt, size, col, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(0.5f, 0.5f), MapPos(w, new Vector2(mw, mh)), new Vector2(200f, 30f), FontStyle.Bold);
                 lt.horizontalOverflow = HorizontalWrapMode.Overflow;
             };
-            Color zone = new Color(0.85f, 0.92f, 1f, 0.9f), route = new Color(1f, 0.85f, 0.35f);
+            Color zone = new Color(0.85f, 0.92f, 1f, 0.9f);
             mark("야드", new Vector3(-27f, 0f, 1f), zone, 22);
             mark("메인 홀", new Vector3(0f, 0f, 2f), zone, 22);
             mark("사무동", new Vector3(-6f, 0f, 16.8f), zone, 18);
             mark("서버실", new Vector3(10.5f, 0f, 14f), zone, 18);
-            mark("캣워크", new Vector3(0.5f, 0f, -8.6f), new Color(0.6f, 0.8f, 1f), 16);
-            mark("환기구", new Vector3(-17.8f, 0f, -7.9f), route, 15);
-            mark("하역문", new Vector3(-17.8f, 0f, -1f), route, 15);
-            mark("사무동 문", new Vector3(-19f, 0f, 12.9f), route, 15);
-            mark("덕트", new Vector3(4f, 0f, 20.6f), route, 15);
+            // 2026-12-13: 들어가는 길(환기구 · 하역문 · 사무동 문 · 덕트 · 캣워크)은 지도에서 뺐다 — 현장에서 찾는다
             mark("◆ 기록 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
             mark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f), 16);
             MakeButton(f, "작전 개시", new Vector2(1f, 0f), new Vector2(-50f - 170f, 70f), new Vector2(340f, 70f), () => GameManager.Instance?.StartMission());
@@ -1318,8 +1309,8 @@ namespace ShadowProtocol
 
         /// <summary>사실과 맞는 제작 표기(레벨 구조는 Unity 기본 도형, 사운드는 코드 합성)</summary>
         public const string CreditLine =
-            "3D models and animations: VARCO 3D + Blender (player crouch idle & walk: Adobe Mixamo source, refined in Blender)\n" +
-            "캐릭터·소품·환경 모델: VARCO 3D → Blender  ·  애니메이션: VARCO Animate → Blender  ·  플레이어 웅크린 대기·걷기 애니메이션: Adobe Mixamo 원본 → Blender 보정  ·  게임 장치·UI 표시물: Unity 기본 도형  ·  사운드: 코드 합성";
+            "3D models and animations: VARCO 3D + Blender\n" +
+            "캐릭터·소품·환경 모델: VARCO 3D → Blender  ·  애니메이션: VARCO Animate → Blender  ·  게임 장치·UI 표시물: Unity 기본 도형  ·  사운드: 코드 합성";
 
         GameObject makingOfScreen, creditsScreen;
         bool galleryOpen, creditsOpen;
@@ -1437,7 +1428,7 @@ namespace ShadowProtocol
                 "· 소품(컨테이너·지게차·서버·사물함·선반·상자·데이터 코어 등): VARCO 3D 생성 → Blender 정리(컨테이너는 Blender에서 새로 모델링)\n" +
                 "· 환경(벽·바닥·아스팔트·펜스·캣워크·가로등·트러스·안전선): VARCO 3D 참조·팔레트 → Blender 최종본\n" +
                 "· 캐릭터 애니메이션: VARCO Animate → Blender 리타깃·정리\n" +
-                "· 플레이어 웅크린 대기·걷기 애니메이션: Adobe Mixamo 원본 → Blender 보정\n\n" +
+                "· 주인공 이동 동작(대기 · 걷기 · 뛰기 · 앉기 · 앉아 걷기): VARCO Animate 생성, 팔 흔들기 · 디딘 발 고정 보정(실제 사람 보행 측정값 기준)\n\n" +
                 "<b>그 밖의 제작 방식(정확한 표기)</b>\n" +
                 "· 레벨 충돌 구조: Unity 기본 도형(겉모습은 위 환경 모델)\n" +
                 "· 보안문·키패드·배전반·환풍기 등 퍼즐 장치, 레이저 빔: Unity 기본 도형\n" +

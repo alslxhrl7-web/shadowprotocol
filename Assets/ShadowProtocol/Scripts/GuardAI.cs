@@ -648,14 +648,17 @@ namespace ShadowProtocol
         // ---------------- Takedown ----------------
 
         /// <summary>플레이어가 등 뒤에서 제압할 수 있는가(못 본 상태, 등 뒤 110° 밖, 1.6m 이내)</summary>
+        public const float TakedownRange = 2.4f;
         public bool CanBeTakenDownBy(PlayerController p)
         {
             if (IsKnockedOut || p == null || State == GuardState.Alert || CanSeePlayer) return false;
             Vector3 d = p.transform.position - transform.position;
             if (Mathf.Abs(d.y) > 0.8f) return false;
             d.y = 0f;
-            if (d.magnitude > 1.6f) return false;
-            return Vector3.Angle(transform.forward, d) > 110f;
+            // 2026-12-13 사용자 지시 "적 뒤에 가면 바로 암살 키 떠서 암살": 1.6m·뒤쪽 140° → 2.4m·뒤쪽 160°.
+            // 거리는 암살 동작이 찌르기 전에 메운다(PlayerTools.AssassinRoutine이 목표 지점까지 옮김). 사이가 막혔는지는 PlayerTools가 본다.
+            if (d.magnitude > TakedownRange) return false;
+            return Vector3.Angle(transform.forward, d) > 100f;
         }
 
         public void KnockOut()
