@@ -82,6 +82,160 @@ namespace ShadowProtocol
         [Header("화면 흔들림")]
         public float shakeHit = 0.4f, shakeKill = 1f, shakeHurt = 0.5f, shakeParry = 0.6f;
 
+        // ---------------- 2026-12-14 사용자 지시 "주먹을 쥐고 때리는 느낌 / 칼로 찌르는 느낌" ----------------
+        [Header("타격감: 맞는 순간 시간 멈춤(초, 실제 시간)")]
+        [Tooltip("주먹이 닿는 순간 화면을 멈추는 시간: 1·2타 / 3타(무거운 타) / 기절시킨 마지막 타")]
+        public float hitStopLight = 0.06f, hitStopHeavy = 0.09f, hitStopKnockout = 0.14f;
+        [Tooltip("주인공이 맞았을 때 / 반격(막기 직후) 성공 때 멈추는 시간")]
+        public float hitStopHurt = 0.05f, hitStopParry = 0.08f;
+        [Tooltip("멈춘 동안의 시간 배율(0에 가까울수록 완전히 멈춤)")]
+        public float hitStopScale = 0.03f;
+        [Tooltip("기절시킨 마지막 타 뒤 느린 화면: 배율 / 길이(초, 실제 시간)")]
+        public float knockoutSlowScale = 0.3f, knockoutSlowSeconds = 0.3f;
+
+        [Header("타격감: 주먹 동작(주인공)")]
+        [Tooltip("주먹은 칼보다 짧다: 내딛는 동안 상대와 유지하는 거리 / 맞은 뒤 밀어내는 거리(m). 칼일 때 값은 attackContactDistance·attackStopDistance")]
+        public float punchContactDistance = 0.86f, punchStopDistance = 1.02f;
+        [Tooltip("타별 겨냥 부위: 0 = 얼굴(턱), 1 = 몸통(명치)")]
+        public int[] punchTarget = { 0, 1, 0 };
+        [Tooltip("타격 시각의 이 비율부터 주먹이 겨냥점으로 뻗기 시작한다(0~1). 그 전은 클립의 준비 동작")]
+        public float punchReachStart = 0.45f;
+        [Tooltip("맞힌 뒤 주먹을 거두는 시간(초)")]
+        public float punchRetract = 0.16f;
+        [Tooltip("타별: 허리·어깨가 주먹 쪽으로 도는 각(도) / 체중을 앞으로 싣는 골반 이동(m) / 상체 숙임(도)")]
+        public float[] punchTwist = { 16f, 12f, 26f };
+        public float[] punchWeightShift = { 0.07f, 0.05f, 0.12f };
+        public float[] punchLean = { 5f, 9f, 10f };
+        [Tooltip("손목 뼈가 멈추는 자리: 겨냥점(뼈 중심)에서 주인공 쪽으로 떨어진 거리(m), 얼굴 / 몸통. 몸 두께 + 주먹 길이(약 9cm) — 줄이면 주먹이 살 속으로 들어가고 늘리면 덜 닿는다")]
+        public float punchSurfaceHead = 0.19f, punchSurfaceBody = 0.22f;
+
+        // 2026-12-14 사진 검수: 1·3타 클립(칼 휘두르기)이 골반을 0.81m까지 낮추고 깊게 내딛어 주먹이 허리띠 높이에 닿았다 → 공격 중에는 세워서 친다
+        [Header("타격감: 서서 치기(공격 클립의 낮은 파고들기를 세운다)")]
+        [Tooltip("타별: 세우는 정도(0 = 클립 그대로, 1 = 다 세움). 2타를 0으로 두면 1타 뒤 골반이 푹 꺼졌다 올라온다")]
+        public float[] punchUpright = { 1f, 1f, 1f };
+        [Tooltip("공격 중 엉덩관절 최소 높이 = 낮은 쪽 발목 높이 + 다리 길이 × 이 값(0.90이면 선 자세보다 약 8cm 낮음)")]
+        public float punchHipHeight01 = 0.90f;
+        [Tooltip("세웠을 때 다리가 닿는 범위(다리 길이 × 이 값): 이보다 먼 발은 골반 쪽으로 당겨 모은다")]
+        public float punchLegReach01 = 0.97f;
+        [Tooltip("타별: 공격 중 상체(허리→목)가 수직에서 기울 수 있는 최대 각(도). 2타(명치)는 클립의 옆 기울임(14~25°)이 모양이라 넉넉히 둔다")]
+        public float[] punchMaxTilt = { 10f, 30f, 10f };
+        [Tooltip("세우기가 들어가는 / 빠지는 시간(초)")]
+        public float punchStanceIn = 0.1f, punchStanceOut = 0.25f;
+        [Tooltip("얼굴 겨냥점: 경비 머리 뼈에서 아래로 내린 거리(m) = 턱")]
+        public float punchChinBelowHead = 0.05f;
+        [Tooltip("팔이 겨냥점에 못 닿을 때 골반을 겨냥점 쪽으로 더 싣는 최대 거리(m)")]
+        public float punchReachShiftMax = 0.2f;
+        // 2026-12-14 사진 검수 2차: 팔이 처진 채 맞은 것으로 처리된 타(F1017) → 타격 시각에 팔을 다 뻗게 한 뒤 다음 프레임에 손목이 겨냥점에 왔는지 보고 맞힌다
+        [Tooltip("손목이 겨냥점에서 이 거리(m) 안에 와야 맞은 것으로 친다. 0이면 확인하지 않는다(예전처럼 시각만으로 판정)")]
+        public float punchHitTolerance = 0.18f;
+
+        [Header("타격감: 맞은 쪽 반응")]
+        [Tooltip("경비가 맞아 머리·상체가 젖혀지는 각(도): 1·2타 / 3타 / 기절시킨 타")]
+        public float guardKickLight = 20f, guardKickHeavy = 32f, guardKickKnockout = 42f;
+        [Tooltip("주인공이 맞아 움찔하는 각(도) / 막았을 때")]
+        public float playerKick = 16f, playerKickBlocked = 6f;
+        [Tooltip("젖혀진 뒤 돌아오는 시간(초)")]
+        public float kickRecover = 0.32f;
+
+        [Header("마무리 찌르기(칼 = 죽임, 전투 중 E)")]
+        [Tooltip("경비 체력이 이 비율 이하이거나 비틀거리는 중이면 E로 찌를 수 있다")]
+        public float finisherHealth01 = 0.4f;
+        [Tooltip("찌를 수 있는 거리(m)와 앞쪽 각도(도, 한쪽)")]
+        public float finisherRange = 2.2f, finisherAngle = 75f;
+        [Tooltip("칼끝이 몸통 표면에서 안으로 들어가는 깊이(m)")]
+        public float stabDepth = 0.07f;
+        [Tooltip("찌르는 순간 칼끝을 몸에 맞추려고 주인공을 옮길 수 있는 최대 거리(m)")]
+        public float stabAlignMax = 0.3f;
+        [Tooltip("찌르는 순간: 멈추는 시간(초) / 그 뒤 느린 화면 배율·길이(초, 실제 시간)")]
+        public float stabHitStop = 0.16f, stabSlowScale = 0.22f, stabSlowSeconds = 0.55f;
+        [Tooltip("찌르는 순간 화면 흔들림")]
+        public float shakeStab = 1.1f;
+        [Tooltip("찔린 경비가 상처를 움켜쥐는 시간(초)")]
+        public float woundClutchSeconds = 0.9f;
+
+        // 2026-12-14 사진 검수: 칼날이 경비 몸속에 통째로 묻혀 안 보였고, 마무리 찌르기 시작이 낮았고, 화면이 경비 등 뒤였다
+        [Header("찌르기: 칼끝 자리·자세(등 뒤 E 암살·전투 마무리 공통, 서서 찌르기)")]
+        [Tooltip("칼끝 높이: 경비 발밑에서(m). 옆구리 = 갈비 아래~콩팥 높이")]
+        public float stabHeight = 1.08f;
+        [Tooltip("칼끝 높이를 맞추려고 손을 위아래로 옮길 수 있는 최대 거리(m). 0이면 클립 그대로")]
+        public float stabHeightMaxShift = 0.18f;
+        [Tooltip("칼날을 찌르는 방향(경비 몸통 쪽 수평)으로 돌리는 최대 각(도). 0이면 클립 손목 그대로")]
+        public float stabBladeAlignMax = 30f;
+        // 2026-12-14 사진 검수 2차: 찌르는 순간 칼날 각 44°(전투 마무리)·48°(등 뒤 암살). 칼 소품 축은 맞았다(모델 실측: 곧은 칼 31cm, 잰 축과 6° 차이).
+        // 손목만 30° 돌려서는 모자랐고(그 뒤 손목 가동 범위 보정이 일부 되돌림), 목표가 「손목 → 몸통 중심」이라 손이 옆에 있으면 목표 자체가 앞 방향에서 벗어났다
+        // → 손목이 못 채운 나머지는 칼 소품을 손아귀(손잡이 쥔 자리)를 축으로 돌려 채우고, 목표 방향은 주인공 앞 방향에서 stabBladeInwardMax 안으로 둔다.
+        [Tooltip("손목으로 못 채운 나머지를 칼 소품을 손아귀에서 돌려 채우는 최대 각(도). 0이면 소품은 손에 붙은 그대로")]
+        public float stabBladeGripMax = 60f;
+        [Tooltip("칼날 목표 방향이 주인공 앞 방향에서 경비 몸통 중심 쪽으로 꺾일 수 있는 최대 각(도)")]
+        public float stabBladeInwardMax = 8f;
+        [Tooltip("칼날 방향 맞추기를 시작하는 시점(찌르는 순간까지 시간의 비율, 0~0.4). 0.45 지점에 다 들어간다 — 준비 동작에서 칼끝이 바닥을 보며 처지지 않게")]
+        public float stabBladeLead01 = 0.12f;
+        [Tooltip("경비 몸통 겉면 반지름(m): 앞뒤에서 볼 때 / 옆에서 볼 때. 장갑 포함. 작게 잡으면 칼날이 통째로 묻혀 안 보인다")]
+        public float stabTorsoRadiusFront = 0.17f, stabTorsoRadiusSide = 0.23f;
+        [Tooltip("찌르는 순간 주인공 상체(허리→목)가 기울 수 있는 최대 각(도). 클립은 약 17°")]
+        public float stabMaxTilt = 12f;
+        [Tooltip("전투 중 찌르기로 넘어갈 때 서 있는 자세 보정을 빼는 시간(초)")]
+        public float stabStanceOut = 0.45f;
+        [Tooltip("칼날에 넣는 옅은 빛(nits, 0이면 끔)과 색: 어두운 곳에서 칼날이 검게 묻히지 않게")]
+        public float knifeGlow = 6f;
+        public Color knifeGlowColor = new Color(0.75f, 0.85f, 1f);
+
+        [Header("찌르기: 가까운 화면(칼·상처가 보이는 쪽)")]
+        [Tooltip("주인공 오른쪽 어깨 너머 자리: 상처에서 뒤로 / 오른쪽으로 / 위로(m)")]
+        // 2026-12-14 사용자 지시 "디테일 살린 거 보이게": 뒤 1.15 · 옆 0.95 · 위 0.35는 주인공(상처에서 약 0.47m 뒤에 선다)보다 0.7m 뒤라 탈이 안 보이고 뒤통수만 보였다
+        // → 주인공 옆으로 당겨(뒤 0.75 · 옆 1.15) 탈 옆얼굴과 칼 쥔 손이 같이 보이게. 더 앞으로(뒤 0.35) 가면 경비 팔이 상처를 가렸던 자리다(같은 날 사진 검수)
+        public float stabCamBack = 0.75f, stabCamSide = 1.15f, stabCamUp = 0.42f;
+        [Tooltip("두 사람 옆에서 잡는 자리: 상처에서 옆으로 떨어진 거리(m)")]
+        public float stabCamSideDistance = 1.6f;
+        [Tooltip("찌르기 화면이 보는 곳: 0 = 상처, 1 = 주인공 얼굴(탈). 사이 값이면 그만큼 탈 쪽으로 옮겨 칼 쥔 손과 탈이 한 화면에 든다")]
+        [Range(0f, 1f)] public float stabCamLookToFace = 0.25f;
+
+        // ---------------- 2026-12-14 사용자 지시 "싸울 때는 디테일 살린 거 보이게 주인공 클로즈업해서 보여줘" ----------------
+        [Header("전투 가까운 화면(주인공 상반신 + 상대 경비)")]
+        [Tooltip("끄면 전투 중에도 평소 3인칭 화면 그대로")]
+        public bool combatCam = true;
+        [Tooltip("카메라 ↔ 주인공 거리(m). 1.6~2.2")]
+        public float combatCamDistance = 1.9f;
+        [Tooltip("벽에 막혀 당겨질 때 이 거리(m)보다 가까워지는 자리는 쓰지 않는다(다른 쪽 어깨·먼 자리로)")]
+        public float combatCamMinDistance = 1.25f;
+        [Tooltip("카메라가 서는 방향: 주인공 → 경비 방향에서 오른쪽으로 돈 각(도). 0 = 경비 등 뒤(주인공 정면), 55 = 비스듬한 앞(탈이 3/4), 90 = 옆, 120 = 주인공 어깨 뒤")]
+        public float combatCamAngle = 55f;
+        [Tooltip("상대가 멀 때 더하는 각(도): 거리 combatCamFarStart → combatCamFarEnd(m) 사이에서 0 → 이 값. 멀리서 다가오는 상대가 화면 밖으로 나가지 않게 주인공 옆 · 어깨 뒤쪽으로 돈다")]
+        public float combatCamFarAngle = 50f;
+        public float combatCamFarStart = 1.2f, combatCamFarEnd = 2.6f;
+        [Tooltip("화면이 보는 높이: 주인공 발밑에서(m, 가슴~목)")]
+        public float combatCamLookHeight = 1.38f;
+        [Tooltip("카메라 높이: 보는 높이에서 위로(m)")]
+        public float combatCamHeight = 0.14f;
+        [Tooltip("보는 곳을 주인공에서 경비 쪽으로 옮기는 비율(0 = 주인공만, 0.5 = 둘 가운데). 옆 거리 조절: 클수록 주인공이 화면 가장자리로 간다")]
+        [Range(0f, 0.6f)] public float combatCamLookToFoe = 0.4f;
+        [Tooltip("다가가는 시간 / 원래 3인칭으로 돌아가는 시간(초, 실제 시간)")]
+        public float combatCamBlendIn = 0.4f, combatCamBlendOut = 0.55f;
+        [Tooltip("전투 중인 경비가 이 거리(m) 안에 오면 가까운 화면으로 / 이보다 멀어지면 평소 화면으로")]
+        public float combatCamEnterRange = 3.4f, combatCamExitRange = 4.6f;
+        [Tooltip("상대가 쓰러진 뒤 가까운 화면을 붙드는 시간(초, 실제 시간): 쓰러지는 모습이 보이게")]
+        public float combatCamLinger = 0.9f;
+        [Tooltip("가려서 반대쪽 어깨 · 먼 자리로 옮길 때 걸리는 시간(초)과, 가린 채 이 시간(초)이 지나야 옮긴다(잠깐 가린 것에 튀지 않게)")]
+        public float combatCamSwitchTime = 0.28f, combatCamSwitchDelay = 0.12f;
+        [Tooltip("상대 방향이 바뀔 때(구르기로 돌아 들어감 등) 카메라가 따라 도는 시간(초)과 최대 속도(도/초)")]
+        public float combatCamTurnTime = 0.3f, combatCamTurnMaxSpeed = 220f;
+        [Tooltip("전투 중 마우스로 카메라를 돌릴 수 있는 범위(도): 좌우(한쪽) / 위아래(한쪽)")]
+        public float combatCamOrbitMax = 150f, combatCamPitchMax = 25f;
+
+        [Header("전투 가까운 화면: 주먹이 맞는 순간 강조")]
+        [Tooltip("끄면 맞는 순간에도 밀고 들어가지 않는다")]
+        public bool punchCam = true;
+        [Tooltip("강조 화면 거리(m): 탈과 맞은 자리의 가운데에서. 1.0~1.3")]
+        public float punchCamDistance = 1.15f;
+        [Tooltip("강조 화면을 붙드는 시간(초, 실제 시간): 처음 타 / 연타 마지막 타 / 쓰러뜨리는 타")]
+        public float punchCamSeconds = 0.22f, punchCamSecondsHeavy = 0.3f, punchCamSecondsKnockout = 0.4f;
+        [Tooltip("밀고 들어가는 시간 / 돌아오는 시간(초, 실제 시간)")]
+        public float punchCamIn = 0.07f, punchCamOut = 0.22f;
+        [Tooltip("강조 화면 사이 최소 간격(초, 실제 시간). 쓰러뜨리는 타는 이 절반만 지나면 나온다")]
+        public float punchCamInterval = 0.8f;
+        [Tooltip("이 시간(초) 넘게 안 때리다 때리면 「처음 타」로 친다")]
+        public float punchCamFirstGap = 2f;
+
         [Header("경비")]
         public float guardHealth = 200f; // 150이면 선공 연타 한 번 반에 끝나 반격을 한 번밖에 안 받았다(2026-12-07 검수)
         public float guardDamage = 32f;

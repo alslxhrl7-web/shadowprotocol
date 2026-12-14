@@ -1,3 +1,5 @@
+﻿using System.Collections.Generic;
+using System.Linq;
 using System;
 using System.IO;
 using UnityEditor;
@@ -16,6 +18,7 @@ namespace ShadowProtocol.EditorTools
     [InitializeOnLoad]
     public static class ShadowProtocolPlaytest
     {
+        static float poolUntil = -1f; static double poolRealCap = -1;
         const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only", KAudit = "SP_PT_Audit", KReady = "SP_PT_Ready";
         /// <summary>처음 플레이 모드에 들어가기 전 기다리는 시간(초) — 아래 RunAll 주석</summary>
         const float StartQuiet = 15f;
@@ -78,7 +81,49 @@ namespace ShadowProtocol.EditorTools
                 };
                 ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.LockerSit(), ShadowProtocolHumanProbe.LockerStart, 270f);
             }, () => ShadowProtocolHumanProbe.Running, () => { ShadowProtocolHumanProbe.BeforeStep = null; return ShadowProtocolHumanProbe.Report; }),
+            // 2026-12-14 제자리 돌기 확인(왼쪽·오른쪽 180°, 90°, 평지·경사로): ShadowProtocolTurnProbe 설명
+            Probe("돌기 모음(평지)", () => ShadowProtocolTurnProbe.Begin("flat", ShadowProtocolTurnProbe.Flat(), ShadowProtocolTurnProbe.FlatStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolTurnProbe.Summary()),
+            Probe("경사로 직접 플레이 영상", () => { ShadowProtocolCrouchVideo.Begin(12f, true, "ramp_play_video", 125f, 12f); ShadowProtocolTurnProbe.Begin("rampplay", ShadowProtocolTurnProbe.RampHuman(), ShadowProtocolTurnProbe.RampStart, 180f); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => { string s = ShadowProtocolTurnProbe.Summary(); return ShadowProtocolCrouchVideo.Stop() + "\n" + s; }),
+            Probe("돌기 모음(경사로)", () => ShadowProtocolTurnProbe.Begin("ramp", ShadowProtocolTurnProbe.Ramp(), ShadowProtocolTurnProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolTurnProbe.Summary()),
+            // 2026-12-14: 덕트 환풍기를 멈추면 정비 카세트가 창고 쪽으로 열리고, 웅크려 덕트를 지나갈 수 있는지(옛날엔 모터·날개를 뚫고 지나갔다)
+            Probe("환풍기 정지·덕트 통과", () =>
+            {
+                float t0 = -1f; int shot = 0; ductResult = "";
+                var fanC = UnityEngine.Object.FindObjectsByType<DuctFan>().FirstOrDefault();
+                ShadowProtocolHumanProbe.BeforeStep = () =>
+                {
+                    if (t0 < 0f) { t0 = Time.time; if (fanC != null) fanC.Stop(); }
+                    float e = Time.time - t0;
+                    if (shot == 0 && e > 4.3f) { shot = 1; ShadowProtocolNoteShot.Grab("duct_open.png"); if (fanC != null && fanC.door != null) ductResult += $"카세트 각 {fanC.door.localEulerAngles.y:0}°\n"; }
+                    if (shot == 1 && e > 7.2f) { shot = 2; ShadowProtocolNoteShot.Grab("duct_inside.png"); }
+                    var pc = UnityEngine.Object.FindFirstObjectByType<PlayerController>();
+                    if (pc != null) ductMaxX = Mathf.Max(ductMaxX, pc.transform.position.x);
+                };
+                ductMaxX = -99f;
+                ShadowProtocolHumanProbe.RunAt(new List<ShadowProtocolHumanProbe.Act>
+                {
+                    new ShadowProtocolHumanProbe.Act { name = "환풍기 멈추고 기다림", seconds = 4.6f },
+                    new ShadowProtocolHumanProbe.Act { name = "웅크림", seconds = 0.8f, crouch = true },
+                    new ShadowProtocolHumanProbe.Act { name = "덕트 통과", seconds = 5.0f, crouch = true, move = new Vector2(1f, 0f) },
+                    new ShadowProtocolHumanProbe.Act { name = "멈춤", seconds = 0.6f, crouch = true },
+                }, new Vector3(3.4f, 0.05f, 18.35f), 90f);
+            }, () => ShadowProtocolHumanProbe.Running, () =>
+            {
+                ShadowProtocolHumanProbe.BeforeStep = null;
+                return ductResult + $"주인공 최대 x {ductMaxX:0.00}(환풍기 x 5.5, 6.5 넘으면 통과) → {(ductMaxX > 6.5f ? "통과" : "막힘")}\n사진 Captures/duct_open.png, duct_inside.png\n" + ShadowProtocolHumanProbe.Report;
+            }),
+            // 2026-12-14: 소품·힌트 물건을 한 장씩 찍는다(Captures/props/)
+            Probe("쪽지 카드 사진", () => ShadowProtocolNoteShot.Begin(), () => ShadowProtocolNoteShot.Step(), () => ShadowProtocolNoteShot.Report),
+            Probe("소품 사진", () => { propShotsReport = ShadowProtocolPropShots.Run(); }, () => false, () => propShotsReport),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            // 2026-12-14 전투 손맛 확인: 게임 화면·옆 가까이 사진(Captures/combat_shots/)
+            Probe("전투 사진 주먹", () => { ShadowProtocolCombatProbe.UseFinisher = false; ShadowProtocolCombatShots.Begin("punch"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolCombatProbe.Report; }),
+            Probe("전투 사진 찌르기", () => { ShadowProtocolCombatProbe.UseFinisher = true; ShadowProtocolCombatShots.Begin("finisher"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); ShadowProtocolCombatProbe.UseFinisher = false; return ShadowProtocolCombatProbe.Report; }),
+            Probe("암살 사진", () => { ShadowProtocolCombatShots.Begin("assassin"); ShadowProtocolAssassinProbe.Ground("Guard_West"); }, () => ShadowProtocolAssassinProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
+            // 피 웅덩이: 암살 뒤 게임 시간 6초(실제 시간 최대 300초) 더 찍어 몸 아래 웅덩이가 번지는지 본다(2026-12-14)
+            Probe("피 웅덩이 사진", () => { poolUntil = -1f; poolRealCap = -1; ShadowProtocolCombatShots.Begin("pool"); ShadowProtocolAssassinProbe.Ground("Guard_West"); },
+                () => { if (ShadowProtocolAssassinProbe.Running) return true; if (EditorApplication.isPaused) EditorApplication.isPaused = false; if (poolUntil < 0f) { poolUntil = Time.time + 6f; poolRealCap = EditorApplication.timeSinceStartup + 300; } return Time.time < poolUntil && EditorApplication.timeSinceStartup < poolRealCap; },
+                () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
             Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
@@ -97,6 +142,8 @@ namespace ShadowProtocol.EditorTools
         };
         static Case Probe(string name, Action start, Func<bool> running, Func<string> report) => new Case { name = name, start = start, running = running, report = report };
 
+        static string ductResult = ""; static float ductMaxX;
+        static string propShotsReport = "";
         static double phaseStart;
         static MotionAuditRecorder recorder;
         // 적 NPC 동작 검수(2026-12-08): 전투·암살 시험의 상대 경비도 같은 기록기로 잰다
@@ -121,6 +168,10 @@ namespace ShadowProtocol.EditorTools
         {
             RunAll();
             SessionState.SetBool(KExit, false);
+            // 2026-12-14: "audit 이름,이름"이면 편집기 안에서도 동작 감사(관절·사진) 기록을 켠다
+            bool audit = only != null && only.StartsWith("audit ");
+            if (audit) only = only.Substring(6);
+            SessionState.SetBool(KAudit, audit);
             SessionState.SetString(KOnly, only ?? "");
             SessionState.SetFloat(KReady, (float)EditorApplication.timeSinceStartup + 1f); // 이미 떠 있는 창이라 색인 대기 불필요
         }

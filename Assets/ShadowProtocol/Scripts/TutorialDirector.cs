@@ -3,7 +3,7 @@ using UnityEngine;
 namespace ShadowProtocol
 {
     /// <summary>
-    /// 상황별 도움말(야드에서 이동·웅크리기·숨기·던지기·제압). 한 번 본 도움말은 다시 띄우지 않는다(재시작 포함).
+    /// 상황별 도움말(야드에서 이동·웅크리기·숨기·던지기·암살). 한 번 본 도움말은 다시 띄우지 않는다(재시작 포함).
     /// 경비 머리 위 아이콘 설명은 경비를 처음 화면에서 봤을 때 한 번.
     /// </summary>
     public class TutorialDirector : MonoBehaviour
@@ -63,7 +63,7 @@ namespace ShadowProtocol
                 }
                 if (visible)
                 {
-                    if (Try("icons", "<b>경비 표시</b>  머리 위 구슬 <color=#59F273>초록=순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n시야는 표시되지 않는다 — 경비의 얼굴 방향을 보고 피할 것. 화면 밖에서 경계 중인 경비는 가장자리에 방향이 표시된다.")) return;
+                    if (Try("icons", "<b>경비 표시</b>  머리 위 구슬\n<color=#59F273>초록=순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n시야는 표시되지 않는다 — 경비의 얼굴 방향을 보고 피할 것. 화면 밖에서 경계 중인 경비는 가장자리에 방향이 표시된다.")) return;
                 }
             }
 
@@ -86,7 +86,7 @@ namespace ShadowProtocol
                 Vector3 toPlayer = player.transform.position - nearest.transform.position;
                 toPlayer.y = 0f;
                 if (Vector3.Angle(nearest.transform.forward, toPlayer) > 100f &&
-                    Try("takedown", "<b>암살</b>  눈치채지 못한 경비의 등 뒤로 다가가면 머리 위에 [E]가 뜬다\n[F]로 기절한 경비를 끌어 숨길 수 있다. 쓰러진 동료를 발견하거나 무전에 응답이 없으면 경비가 확인하러 온다.")) return;
+                    Try("takedown", "<b>암살</b>  들키지 않은 경비의 등 뒤에서 [E] — 칼은 <color=#FF6A5A>죽인다</color>. 싸울 때 주먹은 기절만 시킨다.\n[F]로 쓰러진 경비를 끌어 숨긴다. 발견되거나 무전에 답이 없으면 동료가 온다.")) return;
             }
         }
     }

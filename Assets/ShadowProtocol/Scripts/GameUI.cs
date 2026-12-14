@@ -22,6 +22,8 @@ namespace ShadowProtocol
         [Header("지도 범위(월드 XZ)")]
         public Vector2 mapMin = new Vector2(-61.5f, -21.5f);
         public Vector2 mapMax = new Vector2(16.5f, 22.5f);
+        [Tooltip("NavMesh는 끊겼지만 사람은 지나가는 곳(지도에만 길로 칠함). x,z 최소·최대")]
+        public Rect[] mapPassages = { Rect.MinMaxRect(-42f, -5.9f, -38.8f, -2.9f) };
         public Vector3 goalPosition = new Vector3(13.2f, 0f, 17.4f);
         public Vector3 extractPosition = new Vector3(-56.5f, 0f, -13f);
         public int mapPixelsPerMeter = 8;
@@ -71,7 +73,100 @@ namespace ShadowProtocol
         Toggle tInvert, tBlood;
         Text vSens, vMusic, vSfx, vFov;
 
+        // ---------------- 쪽지 카드(2026-12-14) ----------------
+        // 사용자: "소품이나 힌트얻는거 보면 지금 대충만든게임 그이상 그이하도 아니니까 신경좀써"
+        // 코드 쪽지를 읽으면 화면 오른쪽 가운데로 종이 한 장이 미끄러져 들어온다. 게임은 멈추지 않고 조작도 막지 않는다.
+        RectTransform noteCardRt;
+        CanvasGroup noteGroup;
+        Text notePlace, noteBody, noteBig, noteCount;
+        readonly Image[] noteBoxes = new Image[4];
+        readonly Text[] noteBoxTexts = new Text[4];
+        float noteAge = -1f;
+        const float NoteSlide = 0.25f, NoteStay = 4.5f, NoteFade = 0.4f;
+        const float NoteW = 388f, NoteH = 400f, NoteRestX = -16f, NoteY = -70f;
+
         public int SeenGuardCount => seen.Count;
+
+        /// <summary>코드 쪽지를 읽었을 때 카드를 띄운다(이미 읽은 쪽지면 같은 카드를 다시 보여 줄 뿐 조각 수는 그대로)</summary>
+        public void ShowNoteCard(int color, string place)
+        {
+            if (noteCardRt == null || color < 0 || color > 3) return;
+            noteAge = 0f;
+            float tilt = (Random.value < 0.5f ? -1f : 1f) * Random.Range(1.2f, 3f);
+            noteCardRt.localRotation = Quaternion.Euler(0f, 0f, tilt);
+            noteCardRt.anchoredPosition = new Vector2(NoteRestX + NoteW + 60f, NoteY);
+            noteGroup.alpha = 0f;
+
+            notePlace.text = place;
+            noteBody.text = PuzzleState.NoteLines[color];
+            // 종이(크림색) 위에서는 밝은 색이 묻히니 글자색은 어둡게 눌러 쓴다
+            noteBig.color = Color.Lerp(PuzzleState.Colors[color], Color.black, 0.45f);
+            noteBig.text = $"<size=30>{PuzzleState.Icons[color]} {PuzzleState.ColorNames[color]} =</size>  {PuzzleState.DigitOf(color)}";
+            noteCount.text = $"코드 조각 {PuzzleState.NotesRead.Count}/4";
+            for (int c = 0; c < 4; c++)
+            {
+                bool got = PuzzleState.NotesRead.Contains(c);
+                noteBoxes[c].color = got ? new Color(0.16f, 0.13f, 0.1f, 0.95f) : new Color(0.16f, 0.13f, 0.1f, 0.35f);
+                noteBoxTexts[c].text = got ? $"{PuzzleState.Icons[c]}{PuzzleState.DigitOf(c)}" : "?";
+                noteBoxTexts[c].color = got ? PuzzleState.Colors[c] : new Color(0.75f, 0.7f, 0.6f);
+            }
+        }
+
+        void UpdateNoteCard(float dt)
+        {
+            if (noteGroup == null) return;
+            if (noteAge < 0f) { if (noteGroup.alpha != 0f) noteGroup.alpha = 0f; return; }
+            noteAge += dt;
+            float total = NoteSlide + NoteStay;
+            if (noteAge >= total) { noteAge = -1f; noteGroup.alpha = 0f; return; }
+            float e = Mathf.Clamp01(noteAge / NoteSlide);
+            e = 1f - (1f - e) * (1f - e) * (1f - e); // 빠르게 들어와 사뿐히 멈춘다
+            noteCardRt.anchoredPosition = new Vector2(NoteRestX + (1f - e) * (NoteW + 60f), NoteY);
+            noteGroup.alpha = Mathf.Clamp01(noteAge / 0.1f) * Mathf.Clamp01((total - noteAge) / NoteFade);
+        }
+
+        // 종이 위 글자: 기본 Label의 검은 그림자는 크림색 바탕에서 지저분하니 끈다
+        Text PaperLabel(Transform parent, string text, int size, Color color, TextAnchor align, float y, float h, FontStyle style = FontStyle.Normal)
+        {
+            var top = new Vector2(0.5f, 1f);
+            var t = Label(parent, text, size, color, align, top, top, new Vector2(0f, -y), new Vector2(NoteW - 48f, h), style);
+            var sh = t.GetComponent<Shadow>();
+            if (sh != null) sh.enabled = false;
+            return t;
+        }
+
+        void BuildNoteCard(Transform h)
+        {
+            Vector2 right = new Vector2(1f, 0.5f), top = new Vector2(0.5f, 1f), mid = new Vector2(0.5f, 0.5f);
+            // 바깥 = 가장자리 어두운 테두리, 안쪽 = 크림색 종이
+            var edge = Panel("NoteCard", h, right, right, new Vector2(NoteRestX, NoteY), new Vector2(NoteW, NoteH), new Color(0.42f, 0.33f, 0.2f, 1f));
+            noteCardRt = edge.rectTransform;
+            noteGroup = edge.gameObject.AddComponent<CanvasGroup>();
+            noteGroup.alpha = 0f;
+            noteGroup.blocksRaycasts = false;
+            noteGroup.interactable = false;
+            var paper = Panel("Paper", edge.transform, mid, mid, Vector2.zero, new Vector2(NoteW - 10f, NoteH - 10f), new Color(0.95f, 0.91f, 0.78f, 1f));
+            Color ink = new Color(0.2f, 0.15f, 0.1f);
+
+            notePlace = PaperLabel(paper.transform, "", 17, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 12f, 26f, FontStyle.Bold);
+            Panel("Rule1", paper.transform, top, top, new Vector2(0f, -44f), new Vector2(NoteW - 56f, 2f), new Color(0.4f, 0.32f, 0.22f, 0.35f));
+            noteBody = PaperLabel(paper.transform, "", 21, ink, TextAnchor.UpperLeft, 56f, 100f);
+            noteBig = PaperLabel(paper.transform, "", 64, ink, TextAnchor.MiddleCenter, 168f, 84f, FontStyle.Bold);
+            Panel("Rule2", paper.transform, top, top, new Vector2(0f, -266f), new Vector2(NoteW - 56f, 2f), new Color(0.4f, 0.32f, 0.22f, 0.35f));
+            noteCount = PaperLabel(paper.transform, "", 18, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 276f, 26f, FontStyle.Bold);
+            for (int c = 0; c < 4; c++)
+            {
+                var box = Panel("Slot" + c, paper.transform, top, top, new Vector2(-126f + c * 84f, -314f), new Vector2(76f, 56f), new Color(0.16f, 0.13f, 0.1f, 0.35f));
+                noteBoxes[c] = box;
+                var bt = Label(box.transform, "?", 28, Color.white, TextAnchor.MiddleCenter, mid, mid, Vector2.zero, new Vector2(76f, 56f), FontStyle.Bold);
+                var sh = bt.GetComponent<Shadow>();
+                if (sh != null) sh.enabled = false;
+                noteBoxTexts[c] = bt;
+            }
+            // 위쪽 반투명 테이프 조각(종이 밖으로 살짝 나온다)
+            var tape = Panel("Tape", edge.transform, top, mid, new Vector2(0f, 2f), new Vector2(120f, 30f), new Color(0.92f, 0.9f, 0.7f, 0.55f));
+            tape.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -2.5f);
+        }
 
         void Awake()
         {
@@ -138,7 +233,7 @@ namespace ShadowProtocol
             SetActive(hud, flow == GameManager.FlowState.Playing || flow == GameManager.FlowState.Paused);
 
             float udt = Time.unscaledDeltaTime;
-            UpdateRadio(udt);
+            UpdateRadio(udt, flow == GameManager.FlowState.Paused);
             if (flow == GameManager.FlowState.Playing || flow == GameManager.FlowState.Paused) UpdateHud(gm, udt);
             if (flow == GameManager.FlowState.Paused && pauseCheckpoint != null) pauseCheckpoint.interactable = CheckpointData.Has;
             if (flow == GameManager.FlowState.Result) UpdateResult(gm);
@@ -158,8 +253,10 @@ namespace ShadowProtocol
             if (go != null && go.activeSelf != on) go.SetActive(on);
         }
 
-        void UpdateRadio(float dt)
+        void UpdateRadio(float dt, bool paused = false)
         {
+            // 2026-12-14 게임 사진: 일시정지 메뉴 아래쪽에 무전 자막이 비쳐 「P / Esc : 계속」과 겹쳤다 → 일시정지 중엔 숨기고 남은 시간도 멈춘다
+            if (paused) { radioGroup.alpha = 0f; return; }
             if (radioTimer > 0f)
             {
                 radioTimer -= dt;
@@ -221,9 +318,9 @@ namespace ShadowProtocol
                 int n = tools.Throwables;
                 string kind = n > 0 ? ThrowablePickup.KindName(tools.NextKind) : "-";
                 throwText.text = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat
-                    ? "<color=#FF8A70>전투 중</color>   좌클릭 공격 · Space 구르기 · 우클릭 막기(직전에 누르면 반격)"
+                    ? "<color=#FF8A70>전투 중</color>   좌클릭 주먹(기절) · Space 구르기 · 우클릭 막기(직전에 누르면 반격)"
                     : !PlayerTools.ThrowingEnabled
-                    ? "<color=#9FC>Z 휘파람</color> 경비 부르기 · <color=#9FC>E</color> 뒤에서 제압 · <color=#9FC>F</color> 기절체 끌기"
+                    ? "<color=#9FC>Z 휘파람</color> 경비 부르기 · <color=#9FC>E</color> 등 뒤에서 암살 · <color=#9FC>F</color> 쓰러진 경비 끌기"
                     : n > 0
                     ? $"던질 물건 <b>{n}/{tools.maxThrowables}</b> ({kind})   <color=#9FC>우클릭 조준 · 좌클릭 던지기 · G</color>"
                     : $"던질 물건 <b>0/{tools.maxThrowables}</b>   <color=#889>바닥의 병·캔을 주울 수 있다</color>";
@@ -260,6 +357,7 @@ namespace ShadowProtocol
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = Mathf.Min(tutorialTimer, 0.5f); // 전투 중엔 잠입 도움말을 걷는다
             tutorialGroup.alpha = cardUp ? 0f : Mathf.Clamp01(tutorialTimer / 0.5f);
 
+            UpdateNoteCard(dt);
             UpdateSeen(dt);
             UpdateMinimap(gm);
             UpdateIndicators();
@@ -396,6 +494,7 @@ namespace ShadowProtocol
             if (radioGroup != null && radioGroup.alpha > 0.05f) AddHudRect(radioRt, "무전 자막");
             if (tutorialGroup != null && tutorialGroup.alpha > 0.05f) AddHudRect(tutorialRt, "도움말");
             if (bannerGroup != null && bannerGroup.alpha > 0.05f) AddHudRect(bannerRt, "배너");
+            if (noteGroup != null && noteGroup.alpha > 0.05f) AddHudRect(noteCardRt, "쪽지 카드");
             return hudRects;
         }
 
@@ -508,9 +607,10 @@ namespace ShadowProtocol
         void UpdateResult(GameManager gm)
         {
             bool won = gm.CurrentResult == GameManager.Result.Won;
-            resultTitle.text = won ? (gm.Ending > 0 ? "결말 — " + StoryDirector.EndingTitles[gm.Ending] : "임무 성공") : "임무 실패";
+            // 6판: 제목은 죽인 수로 갈리는 이름(유령 / 피의 밤), 기록을 보낸 곳은 결말 문구 첫 줄에 적는다(제목 칸 폭 800)
+            resultTitle.text = won ? (gm.Ending > 0 ? "결말 — " + StoryDirector.ToneTitle : "임무 성공") : "임무 실패";
             resultStory.text = won && gm.Ending > 0 ? StoryDirector.EndingText(gm.Ending) : "";
-            resultTitle.color = won ? new Color(0.4f, 1f, 0.6f) : new Color(1f, 0.35f, 0.3f);
+            resultTitle.color = !won ? new Color(1f, 0.35f, 0.3f) : StoryDirector.Bloody ? new Color(1f, 0.42f, 0.36f) : new Color(0.4f, 1f, 0.6f);
             string g = gm.Grade;
             // 2026-12-12: 실패면 등급("-")을 200 크기로 그려 흰 막대만 떴다 → 등급 칸을 통째로 숨긴다
             resultGrade.gameObject.SetActive(won);
@@ -521,8 +621,8 @@ namespace ShadowProtocol
             resultStats.text =
                 $"시간            <b>{FormatTime(gm.Elapsed)}</b>\n" +
                 $"발각 횟수       <b>{gm.Detections}</b>\n" +
-                $"기절시킨 경비   <b>{gm.Knockouts}</b>\n" +
-                $"전투로 쓰러뜨림 <b>{gm.CombatKnockouts}</b>\n" +
+                $"죽인 경비       <b>{(KillLedger.Kills > 0 ? "<color=#FF6A5A>" + KillLedger.Kills + "</color>" : "0")}</b>\n" +
+                $"기절시킨 경비   <b>{KillLedger.Knockouts}</b>\n" +
                 $"미발각          <b>{undetected}</b>\n" +
                 (won ? $"점수            <b>{gm.Score}</b>" : $"사유            <b>{gm.CaughtBy}에게 {gm.LostReason}</b>");
             var hist = PlayerBehaviorLog.History;
@@ -530,8 +630,8 @@ namespace ShadowProtocol
             for (int i = Mathf.Max(0, hist.Count - 5); i < hist.Count; i++) lines.Add(hist[i]);
             string argus = "<color=#7FD8FF>아르고스 최종 판정</color>  정체 확신도 <b>" + StoryDirector.Certainty + "%</b> → 분류: <color=#FF9EC8><b>" + StoryDirector.ClassName(StoryDirector.Certainty) + "</b></color>" +
                            (StoryDirector.CertaintyReasons.Count > 0 ? "\n  근거: " + string.Join(" · ", StoryDirector.CertaintyReasons) : "") +
-                           // 5판: 아르고스가 처음으로 판정을 보류한다(침입자는 기록만 가져갔고, 그 기록을 지우지 않은 것도 아르고스였다)
-                           (won ? "\n  <color=#7FD8FF>판정: 보류</color> — 침입 목적: 사실 기록 회수. 피해자 0명." : "") + "\n";
+                           // 6판: 아무도 죽이지 않았으면 판정 보류(5판 그대로), 죽였으면 「살인 침입자」 — 아르고스는 그 사실도 지우지 않는다
+                           (won ? "\n  " + StoryDirector.ArgosVerdict() : "") + "\n";
             resultLog.text = argus + "<color=#8FB8C8>적응형 경비 AI 기록</color>  (시도 " + PlayerBehaviorLog.Attempts + "회)\n" + (lines.Count > 0 ? string.Join("\n", lines) : "아직 학습한 행동이 없다");
             resultChallenges.text = won ? Challenges.ResultText() : "";
             resultBest.text = !won ? "" : Challenges.NewBestGrade && Challenges.NewBestTime ? "<color=#FFD24D>최고 등급 · 최고 기록 갱신!</color>"
@@ -590,6 +690,14 @@ namespace ShadowProtocol
                         int k = y * w + x;
                         if (hy > walk[k]) walk[k] = hy;
                     }
+            }
+            // 2026-12-14 직접 플레이: 부두→야드 문(x −40.4, z −4.4)은 몸은 지나가는데 NavMesh가 끊겨(경로 x −41에서 끝) 지도에 길이 없었다 → 지도에만 칠한다
+            foreach (var r in mapPassages)
+            {
+                Vector2 a = ToPix(new Vector3(r.xMin, 0f, r.yMin)), b = ToPix(new Vector3(r.xMax, 0f, r.yMax));
+                for (int y = Mathf.Max(0, (int)a.y); y <= Mathf.Min(h - 1, (int)b.y); y++)
+                    for (int x = Mathf.Max(0, (int)a.x); x <= Mathf.Min(w - 1, (int)b.x); x++)
+                        if (walk[y * w + x] < -900f) walk[y * w + x] = 0f;
             }
             var px = new Color32[w * h];
             for (int y = 0; y < h; y++)
@@ -885,6 +993,8 @@ namespace ShadowProtocol
             tutorialGroup.alpha = 0f;
             Panel("TutAccent", tutBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 130f), new Color(1f, 0.85f, 0.3f));
             tutorialText = Label(tutBg.transform, "", 21, Color.white, TextAnchor.MiddleLeft, mid, mid, new Vector2(6f, 0f), new Vector2(570f, 124f));
+
+            BuildNoteCard(h); // 쪽지 카드(오른쪽 가운데, 2026-12-14)
         }
 
         void MakeIndicator()
@@ -918,11 +1028,10 @@ namespace ShadowProtocol
             if (rec != "") Label(t, rec, 20, new Color(1f, 0.85f, 0.35f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 48f), new Vector2(900f, 30f));
             var gm = GameManager.Instance;
             MakeButton(t, "작전 시작", left, new Vector2(126f + 190f, -10f), new Vector2(380f, 62f), () => GameManager.Instance?.OpenBriefing());
-            MakeButton(t, "제작 공정", left, new Vector2(126f + 190f, -82f), new Vector2(380f, 62f), () => { galleryOpen = true; SelectEntry(0); });
-            MakeButton(t, "설정", left, new Vector2(126f + 190f, -154f), new Vector2(380f, 62f), () => { settingsOpen = true; RefreshSettingsControls(); });
-            MakeButton(t, "크레딧", left, new Vector2(126f + 190f, -226f), new Vector2(380f, 62f), () => creditsOpen = true);
-            MakeButton(t, "종료", left, new Vector2(126f + 190f, -298f), new Vector2(380f, 62f), () => GameManager.Instance?.QuitGame());
-            Label(t, CreditLine, 19, new Color(0.7f, 0.82f, 0.88f), TextAnchor.LowerLeft, Vector2.zero, Vector2.zero, new Vector2(126f, 36f), new Vector2(1700f, 60f));
+            // 2026-12-14 사용자 "제작과정 게임에서 안보이게 해": 제작 공정 갤러리 입구를 모두 뺐다(갤러리 코드는 OpenGallery로 남김)
+            MakeButton(t, "설정", left, new Vector2(126f + 190f, -82f), new Vector2(380f, 62f), () => { settingsOpen = true; RefreshSettingsControls(); });
+            // 2026-12-14 사용자 "크래딧같이 어떻게 만들었는지를 게임내에서 알수있게 하지마": 크레딧 버튼과 화면 아래 제작 표기 줄(CreditLine)을 뺐다
+            MakeButton(t, "종료", left, new Vector2(126f + 190f, -154f), new Vector2(380f, 62f), () => GameManager.Instance?.QuitGame());
         }
 
         // ---------------- 브리핑 ----------------
@@ -939,16 +1048,17 @@ namespace ShadowProtocol
             // 2026-12-13 사용자 지시 "작전브리핑 좀 더 축약해서 필요한 것만, 나머지는 직접 알아가게": 이야기 세 줄 · 목표 두 줄 · 기본 조작만.
             // 휘파람 · 끌기 · 뛰어넘기 · 전투 · 전술 시점은 현장에서 상황별 도움말(TutorialDirector)과 화면 아래 안내로 알게 된다.
             Label(f,
-                "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인 사고로 쓰러졌다. 회사는 \"작업자 부주의\"로 덮었다.</i></color>\n" +
+                "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인에 깔렸다. 회사는 \"작업자 부주의\"로 덮었고, 경비조는 돈을 받고 입을 닫았다.</i></color>\n" +
                 "<color=#AFC4CF>그날 밤의 원본 기록이 서버실 금고에 있다. 아침 9시에 폐기된다.\n" +
-                "<color=#FF9EC8>마더</color>: \"기록만 가져와. 아무도 다치게 하지 마.\"</color>\n\n" +
+                "<color=#FF9EC8>마더</color>: \"기록만 가져와. 길을 막는 놈은… 네가 정해.\"</color>\n\n" +
                 "<b><color=#7CFFB0>목표</color></b>\n" +
                 "1. 북동쪽 서버실 금고에서 <b>사고 원본 기록</b> 회수\n" +
                 "2. 서쪽 부두 <b>시작 지점</b>으로 탈출\n\n" +
                 "<b><color=#59D9FF>기본 조작</color></b>\n" +
                 "WASD 이동 · Shift 달리기 · Ctrl/C 앉기(앉은 채 이동 = 앉아 걷기)\n" +
-                "E 등 뒤에서 암살 · Q 고스트 비전 · Esc 일시정지\n\n" +
-                "<color=#8FA3AE>경비는 6명. 나머지는 현장에서 직접 알아낼 것.</color>",
+                "E 등 뒤에서 암살 · Q 고스트 비전 · Esc 일시정지\n" +
+                "<color=#FF8A70>칼은 죽이고, 주먹은 기절시킨다. 죽인 수가 결말을 가른다.</color>\n\n" +
+                "<color=#8FA3AE>무장 경비 6명. 나머지는 현장에서 직접 알아낼 것.</color>",
                 26, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -130f), new Vector2(860f, 700f));
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
             var mapRt = NewRect("BriefingMap", f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-50f, -120f), new Vector2(mw, mh));
@@ -978,15 +1088,15 @@ namespace ShadowProtocol
         {
             pauseScreen = Screen("PauseScreen", new Color(0f, 0f, 0f, 0.55f));
             var c = new Vector2(0.5f, 0.5f);
-            var f = Panel("PauseFrame", pauseScreen.transform, c, c, Vector2.zero, new Vector2(560f, 720f), PanelColor).transform;
+            var f = Panel("PauseFrame", pauseScreen.transform, c, c, Vector2.zero, new Vector2(560f, 640f), PanelColor).transform; // 크레딧 버튼을 빼며 한 칸(80) 줄임
             Vector2 top = new Vector2(0.5f, 1f);
             Label(f, "일시정지", 48, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -50f), new Vector2(500f, 70f), FontStyle.Bold);
             MakeButton(f, "계속하기", top, new Vector2(0f, -150f), new Vector2(420f, 64f), () => GameManager.Instance?.Resume());
             MakeButton(f, "설정", top, new Vector2(0f, -230f), new Vector2(420f, 64f), () => { settingsOpen = true; RefreshSettingsControls(); });
             pauseCheckpoint = MakeButton(f, "체크포인트에서 재시작", top, new Vector2(0f, -310f), new Vector2(420f, 64f), () => GameManager.Instance?.Restart());
             MakeButton(f, "처음부터 다시", top, new Vector2(0f, -390f), new Vector2(420f, 64f), () => GameManager.Instance?.RestartFromBeginning());
-            MakeButton(f, "크레딧·제작 공정", top, new Vector2(0f, -470f), new Vector2(420f, 64f), () => creditsOpen = true);
-            MakeButton(f, "타이틀로", top, new Vector2(0f, -550f), new Vector2(420f, 64f), () => GameManager.Instance?.QuitToTitle());
+            // 2026-12-14: 크레딧(제작 도구·공정 글) 버튼을 뺐다
+            MakeButton(f, "타이틀로", top, new Vector2(0f, -470f), new Vector2(420f, 64f), () => GameManager.Instance?.QuitToTitle());
             Label(f, "P / Esc : 계속", 20, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 30f), new Vector2(500f, 30f));
         }
 
@@ -1026,7 +1136,7 @@ namespace ShadowProtocol
             sFov = MakeSlider(left, "시야각(FOV)", 50f, 85f, -408f, out vFov, v => GameSettings.Fov = Mathf.Round(v));
             tInvert = MakeToggle(left, "마우스 Y축 반전", -474f, v => GameSettings.InvertY = v);
             tBlood = MakeToggle(left, "피 표현", -540f, v => GameSettings.Blood = v);
-            Label(left, "끄면 피 없이 기절 연출만", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(60f, -540f), new Vector2(300f, 30f));
+            Label(left, "끄면 피 튀김 · 핏자국 없음", 17, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleLeft, top, new Vector2(0f, 0.5f), new Vector2(60f, -540f), new Vector2(300f, 30f));
 
             vRes = MakeCycler(right, "해상도", -210f, d => { if (gfxRes.Count > 0) gfxResIdx = (gfxResIdx + d + gfxRes.Count) % gfxRes.Count; });
             vMode = MakeCycler(right, "화면 모드", -276f, d => gfxModeIdx = (gfxModeIdx + d + GraphicsOptions.ModeNames.Length) % GraphicsOptions.ModeNames.Length);
@@ -1310,7 +1420,7 @@ namespace ShadowProtocol
         /// <summary>사실과 맞는 제작 표기(레벨 구조는 Unity 기본 도형, 사운드는 코드 합성)</summary>
         public const string CreditLine =
             "3D models and animations: VARCO 3D + Blender\n" +
-            "캐릭터·소품·환경 모델: VARCO 3D → Blender  ·  애니메이션: VARCO Animate → Blender  ·  게임 장치·UI 표시물: Unity 기본 도형  ·  사운드: 코드 합성";
+            "캐릭터·소품·환경 모델: VARCO 3D → Blender  ·  애니메이션: VARCO Animate → Blender  ·  게임 장치·UI 표시물: Unity 기본 도형  ·  효과음·음악: VARCO Sound";
 
         GameObject makingOfScreen, creditsScreen;
         bool galleryOpen, creditsOpen;
@@ -1326,7 +1436,8 @@ namespace ShadowProtocol
         public void OpenGallery(int index, bool threeD) { galleryOpen = true; SelectEntry(index); show3D = threeD; }
         public void SetGalleryMode(int m) { if (gallery != null) gallery.SetMode((MakingOfGallery.ViewMode)m); show3D = true; }
         public void SetGalleryStage(int s) { stageIndex = s; show3D = false; }
-        public void OpenCredits(bool on) { creditsOpen = on; }
+        // 2026-12-14 사용자 "크래딧같이 어떻게 만들었는지를 게임내에서 알수있게 하지마": 크레딧 창은 열리지 않는다(코드는 남김)
+        public void OpenCredits(bool on) { creditsOpen = false; }
 
         void BuildMakingOf()
         {
@@ -1424,7 +1535,7 @@ namespace ShadowProtocol
             Label(f,
                 "<b>GHOST-7 : 7번 창고</b>  —  적응형 AI 잠입 작전\n\n" +
                 "<b><color=#59D9FF>3D models and animations: VARCO 3D + Blender</color></b>\n" +
-                "· 플레이어(여성 잠입 요원)·중무장 경비병·경비 반장: VARCO 3D 생성 → Blender 다듬기·리깅\n" +
+                "· 주인공(하회탈·도포 로봇 GHOST-7)·중무장 경비병·경비 반장: VARCO 3D 생성 → Blender 다듬기·리깅\n" +
                 "· 소품(컨테이너·지게차·서버·사물함·선반·상자·데이터 코어 등): VARCO 3D 생성 → Blender 정리(컨테이너는 Blender에서 새로 모델링)\n" +
                 "· 환경(벽·바닥·아스팔트·펜스·캣워크·가로등·트러스·안전선): VARCO 3D 참조·팔레트 → Blender 최종본\n" +
                 "· 캐릭터 애니메이션: VARCO Animate → Blender 리타깃·정리\n" +
@@ -1433,13 +1544,11 @@ namespace ShadowProtocol
                 "· 레벨 충돌 구조: Unity 기본 도형(겉모습은 위 환경 모델)\n" +
                 "· 보안문·키패드·배전반·환풍기 등 퍼즐 장치, 레이저 빔: Unity 기본 도형\n" +
                 "· 소음 고리·상태 표시 등 UI 표시물: Unity 기본 도형·라인 렌더러\n" +
-                "· 사운드·음악: 코드로 합성(절차적 생성, 외부 음원 없음)\n" +
+                "· 효과음·음악: VARCO Sound 생성(빈 곳은 코드 합성 소리로 채움)\n" +
                 "· UI: Unity uGUI(코드 생성), 글꼴: 운영체제 맑은 고딕\n" +
-                "· 게임 로직·적응형 경비 AI: Unity C#\n\n" +
-                "제작 공정은 타이틀의 '제작 공정'에서 모델별로 볼 수 있다.",
+                "· 게임 로직·적응형 경비 AI: Unity C#",
                 24, Color.white, TextAnchor.UpperLeft, top, top, new Vector2(0f, -120f), new Vector2(1180f, 600f));
-            MakeButton(f, "제작 공정 보기", new Vector2(0.5f, 0f), new Vector2(-180f, 60f), new Vector2(320f, 62f), () => { creditsOpen = false; galleryOpen = true; SelectEntry(0); });
-            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(180f, 60f), new Vector2(320f, 62f), () => creditsOpen = false);
+            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 60f), new Vector2(320f, 62f), () => creditsOpen = false);
             creditsScreen.SetActive(false);
         }
 }

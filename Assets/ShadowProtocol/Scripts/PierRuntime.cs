@@ -40,7 +40,10 @@ namespace ShadowProtocol
         {
             head = transform.Find("Headlight");
             if (head == null) { enabled = false; return; }
-            var r = head.GetComponent<MeshRenderer>();
+            // 2026-12-14 Blender 오토바이 모델(Model/…/HeadLamp)이 있으면 그 렌즈를 밝힌다. 옛 공(Headlight)은 렌더러만 꺼 두고 자리·충돌체로 남는다
+            Renderer r = null;
+            foreach (var rr in GetComponentsInChildren<Renderer>(true)) if (rr.name == "HeadLamp") { r = rr; break; }
+            if (r == null) r = head.GetComponent<MeshRenderer>();
             if (r != null) headMat = r.material;
             var go = new GameObject("HeadlightBeam");
             go.transform.SetParent(transform, false);

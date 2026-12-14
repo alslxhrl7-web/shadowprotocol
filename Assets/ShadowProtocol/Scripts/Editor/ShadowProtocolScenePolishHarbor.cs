@@ -413,7 +413,50 @@ namespace ShadowProtocol.EditorTools
                 case "propcheck": Log(PropCheck(p.Length > 1 ? p[1] : "now")); break;
                 case "harbor": Log(ShadowProtocolScenePolishHarbor.ApplyToOpenScene()); break;
                 case "lockers": Log(SwapLockers()); break;
+                case "puzzleprops": Log(ShadowProtocolPuzzleProps.Apply(true)); break;
+                case "pierprops": Log(ShadowProtocolPierProps.Apply(true)); break;
+                case "vaultprops": Log(ShadowProtocolPierProps.ApplyInterior(true)); break;
+                case "fanopen": // fanopen on|off: 편집기에서 카세트를 연 모습으로(사진용, 저장 안 함)
+                {
+                    var fan = Object.FindObjectsByType<DuctFan>(FindObjectsInactive.Include).FirstOrDefault();
+                    bool on = p.Length < 2 || p[1] != "off";
+                    if (fan != null && fan.door != null) fan.door.localRotation = Quaternion.Euler(0f, on ? fan.doorOpenAngle : 0f, 0f);
+                    Log(fan != null && fan.door != null ? $"카세트 {(on ? "열림" : "닫힘")}" : "카세트 없음");
+                    break;
+                }
+                case "vaultredo": Log(ShadowProtocolPierProps.ApplyInterior(true, true)); break;
                 case "navcheck": Log(NavCheck(p)); break;
+                case "near": // near x y z r: 그 점 반경 안 렌더러 목록(경로·경계)
+                    {
+                        var c = new Vector3(float.Parse(p[1]), float.Parse(p[2]), float.Parse(p[3])); float rr = p.Length > 4 ? float.Parse(p[4]) : 1.5f;
+                        var sbn = new StringBuilder();
+                        foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude))
+                        {
+                            if (!r.enabled || r.bounds.SqrDistance(c) > rr * rr) continue;
+                            string path = r.name; for (var t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            sbn.AppendLine($"   {path} 중심{F(r.bounds.center)} 크기{F(r.bounds.size)}");
+                        }
+                        Log("근처 렌더러\n" + sbn);
+                    }
+                    break;
+                case "gatecol":
+                    Log(ShadowProtocolSceneBuilder.EnsureGateHeaderCollider());
+                    UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+                    UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+                    break;
+                case "cols": // cols x y z r: 그 점 반경 안 충돌체 목록(층·트리거)
+                    {
+                        var c = new Vector3(float.Parse(p[1]), float.Parse(p[2]), float.Parse(p[3])); float rr = p.Length > 4 ? float.Parse(p[4]) : 1.5f;
+                        var sbn = new StringBuilder();
+                        foreach (var co in Object.FindObjectsByType<Collider>(FindObjectsInactive.Exclude))
+                        {
+                            if (!co.enabled || co.bounds.SqrDistance(c) > rr * rr) continue;
+                            string path = co.name; for (var t = co.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            sbn.AppendLine($"   {path} [{co.GetType().Name} 층{LayerMask.LayerToName(co.gameObject.layer)}{(co.isTrigger ? " 트리거" : "")}] 중심{F(co.bounds.center)} 크기{F(co.bounds.size)}");
+                        }
+                        Log("근처 충돌체\n" + sbn);
+                    }
+                    break;
                 default: Log("모르는 명령"); break;
             }
         }
@@ -544,6 +587,10 @@ namespace ShadowProtocol.EditorTools
         static readonly (string n, Vector3 pos, Vector3 look, float fov)[] Views =
         {
             ("pier_west", new Vector3(-58.5f, 1.8f, -17f), new Vector3(-130f, 14f, -4f), 60f),
+            // 2026-12-14 실내 소품 가까이(진열장 속 사고 기록물, 창고 쪽에서 본 환풍기 — fanopen으로 연 상태)
+            ("vault_rec_e", new Vector3(13.85f, 1.5f, 17.55f), new Vector3(13.2f, 1.18f, 17.4f), 38f),
+            ("vault_rec_s", new Vector3(13.3f, 1.5f, 16.75f), new Vector3(13.2f, 1.18f, 17.4f), 38f),
+            ("duct_wh", new Vector3(3.2f, 1.35f, 17.5f), new Vector3(5.0f, 0.6f, 18.6f), 55f),
             ("pier_nw", new Vector3(-54f, 1.8f, -6f), new Vector3(-95f, 16f, 90f), 60f),
             ("pier_sw", new Vector3(-58.5f, 1.8f, -18f), new Vector3(-110f, 10f, -90f), 60f),
             ("yard_north", new Vector3(-30f, 1.8f, -14f), new Vector3(-10f, 10f, 70f), 60f),

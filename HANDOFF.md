@@ -957,3 +957,41 @@ blender -b characters_final.blend --python d7_crouch\d8_try.py -- CrouchIdle d7_
   처음 시도(먼저 들기 단계에서 발끝 높이로 붙잡기 연장)는 효과가 없어 되돌렸고, 진단용 단계 기록도 지웠다.
 - **하회탈 모델(Blender만, 게임엔 아직 안 넣음 — 사용자 확인 뒤 넣기)**: `ArtSource/Characters/ghost7_hahoe/02_blender_work/scripts/mask_hahoe_half.py` 5차 — 탈은 나뭇결 판재·누런 옻칠·손때, 입·턱은 주조 청동판(리벳 4개, 닳은 밝은 테두리), 복건은 `fit_bokgeon.py`. blend·FBX·텍스처는 .gitignore(`/ArtSource/**`, `05_final_export/`)라 로컬에만 있다. 넣을 때: `ShadowProtocolGhost7.cs`에 `ghost7_bokgeon` 재질(검은 비단 HDRP/Lit, 노멀 OpenGL) 연결 → `playermodel` 명령 → 「하회탈 얼굴 사진」 시험.
 - **문서**: `Docs/contest/01_작품소개서.md` 1·2절을 "캐릭터 → 장르 → 이야기(AI에게 맡김)" 순서로 다시 쓰고 2-5 등장인물(로봇 GHOST-7) 추가, 낡은 자동 잠행·웅크림·슈트 문구 정리. `02`·`03`도 맞춤. `STORY.md` 주인공 절을 로봇 설정으로. 사용자가 채울 빈칸 [ ] 남음.
+
+## 31. 2026-12-14 — 제작 공정 숨김 · 앉은 손 · 쪽지 카드 · 소품 모델 교체(Fable 5.2) (사용자 "제작과정 게임에서 안보이게 하고 앉을때 왜 손한쪽이 올라가있니? … 소품이나 힌트얻는거 … 신경좀써", "모델수정은 fable5.2한테 시킨다음에 … 실제로 행동해서 고쳐놓은다음에 이야기해", "모든 모델 장점사용해서 에이전트로 굴려서 빠르게")
+
+- **제작 공정 숨김**(`GameUI.cs`): 타이틀 버튼 삭제(설정·크레딧·종료 위로), 일시정지 "크레딧", 크레딧 창의 "제작 공정 보기" 삭제. `OpenGallery`는 남김. 크레딧 글: 주인공 = 하회탈·도포 로봇 GHOST-7, 소리 = VARCO Sound.
+- **앉은 손**(`CharacterProceduralPose.ApplyCrouchRestHand`): VARCO `CrouchKneelIdle` 클립 내내 왼손이 골반보다 0.23m 높고 0.41m 앞에 떠 있었다(Blender로 잼) → 앉아서 느릴 때 왼팔 TwoBoneIK로 왼무릎 위에 얹음(내릴 때 0.4초, 들 때 0.25초).
+- **쪽지 카드**(Sonnet 작성, `CodeNote.cs`·`GameUI.ShowNoteCard`·`PuzzleState.NoteLines`): 떠 있던 공(marker) 끔, 읽으면 오른쪽 가운데로 종이 카드(장소·문장 3줄·색 기호와 숫자·코드 조각 n/4 네 칸)가 0.25초에 들어와 4.5초 머묾. 다시 읽어도 조각 수 그대로. 종이 위 글자는 읽기 전 기호만.
+- **소품 모델**(모두 Blender 5.2, Fable 5.2 에이전트 제작, 게임 사진 `Captures/props/`로 확인):
+  - 퍼즐: `Models/Puzzle/` 키패드·배전반·메모지·클립보드·화이트보드 → `ShadowProtocolPuzzleProps.Apply`(명령 `harbor.txt puzzleprops`, 씬 빌더 `BuildPuzzles` 끝에서도 부름). 화면·색 버튼·램프·색 띠는 기존 재질 그대로(퍼즐 코드가 색을 바꿈), `KeypadPanel.screen`·`BreakerPanel.lamp` 새 부품으로 연결. 쪽지: 빨강·파랑 메모지, 초록 화이트보드, 노랑 클립보드.
+  - **화이트보드 자리**: 옛 (-4.8, 1.6, 14.52)는 180° 열린 사무실 문짝(x -5.12~-4.21)과 겹쳐 4분의 3이 가려졌다 → `ShadowProtocolPuzzleProps.WhiteboardPos` (-6.05, 1.6, 14.52). 봇 `NoteStand`는 정면 1.1m가 상자 안이면 NavMesh 가장 가까운 곳.
+  - 부두: `Models/Props2/` MotherBike·PierLadder·Gate·Ship·Crane → `ShadowProtocolPierProps.Apply`(명령 `pierprops`, `ScenePier` 끝). 옛 도형은 렌더러만 끄고 충돌체 남김. 오토바이 기울기 (0,8,-9)→(0,8,9)(옆 받침이 왼쪽). 전조등은 `PierRuntime`이 모델 `HeadLamp`를 먼저 찾음. 배·크레인 창·등은 재질 칸 이름으로 발광 재질.
+  - 실내: VaultCase(레시피 통은 `Goal_DataCore/Recipe_Mother/RecipeModel`, 유리는 기존 투명 재질)·DuctFan(날개는 코드가 돌리는 `Blades/BladesModel`)·ArgosScreen(테두리만, 숫자 화면은 코드 쿼드) → `ShadowProtocolPierProps.ApplyInterior`(명령 `vaultprops`). 진열장 조명 `GoalZone.glow` 0.6→0.3(0.6은 종이가 하얗게, 0.15는 너무 어두움).
+  - 사물함: 텍스처를 옛 VARCO에서 옮겨 굽지 않고 3D 위치 기준으로 새로 구움(`ArtSource/blender_props_harbor_20261213/props/lockers_tex_*.py`), 재질 `_MetallicRemapMax` 0→1. 계단 얼룩·초승달 자국 없어진 것 게임 사진(`Captures/locker_sit_back.png`)으로 확인.
+- **편집기 도구**: 시험 「쪽지 카드 사진」(`ShadowProtocolNoteShot`: 편집기를 일시정지하고 프레임을 직접 넘김 — 편집기 창이 뒤에 있으면 게임 루프가 거의 안 돌아 Time.time이 멈췄다. 화면 덮개 캔버스를 잠깐 카메라용으로 바꿔 UI까지 렌더), 「소품 사진」(`ShadowProtocolPropShots`, 판 모양은 앞면에서), `harbor.txt near x y z r`(반경 안 렌더러 목록).
+- **남은 것**: 진열장 명판 "#0417 VELOS ARCHIVE"와 `recipe_card.png`는 옛 이야기 글(모델 카드는 "마더의 떡볶이"로 새로 씀). 하회탈 주인공은 게임에 안 넣음(사용자 확인 전).
+- **회귀(2026-12-14 13시경)**: 처음 돌렸을 때 앉은 손 IK의 팔꿈치 기준점을 몸 바깥 0.35m로 밀어 「웅크려 걷기」 팔 벌어짐 239프레임(최악 53°) → 기준점을 아래·뒤로 바꿔 0. 최종: 웅크려 걷기 32/32(발 미끄러짐 0, 손 파고듦 7프레임 최악 0.03) · 사물함 앞 웅크림 3/3 이상 없음 · 조작 19단계 19/19(달리기 팔 벌어짐 12프레임 최악 40.68, 미끄러짐 1프레임 0.61 — 12-13 하회탈 교체 직후 `playtest_report_hahoe1.txt`와 같은 값) · 경사로 10/10(무릎 교차 4프레임 0.32 — `hahoe2`와 같은 값). 콘솔 오류 0.
+- **남은 것 정리(같은 날 오후, 사용자 "남은거 마저해결하고 이야기해")**:
+  - 진열장 명판 "#0417 VELOS ARCHIVE"는 게임 공개 카드 「벨로스 기밀 보관 #0417」과 맞아 그대로. 어긋난 건 진열장 속 떡볶이 레시피 통(옛 4판 이야기) → Fable이 **사고 원본 기록물**로 다시 만듦(`Recipe_Mother` 이름 유지: ARGOS LOG #0417 카트리지·출력 로그 묶음 "02:14 크레인7 안전 정지 해제…"·봉인띠·기밀 도장·증거 태그, 상태등 `RecordLed`는 텍스처 발광 `Props2_RecordLed`).
+  - **덕트 환풍기 카세트**: 멈춰도 충돌체만 꺼져 모터·날개를 뚫고 지나갔다 → 모델을 `Housing`(빈 통)·`Cassette`(경첩 원점 (-0.5,0,0.6))·`Blades`로 나누고 `DuctFan.door`가 날개가 선 뒤 창고 쪽(로컬 Y +90°)으로 75°/초 연다. 날개 축(옛 `Blades`)은 카세트 자식. 시험 「환풍기 정지·덕트 통과」(웅크려 x 9.36까지 통과, `Captures/duct_open.png`), 편집기 `harbor.txt fanopen on|off`(사진용, 저장 안 함), 시점 `shots <태그> vault_rec_e,vault_rec_s,duct_wh`.
+  - 아르고스 화면 테두리 다시(명판·카메라 돔·나사·브래킷, 상태등 `StatusLeds` 텍스처 발광). 실내 모델 다시 넣기 `harbor.txt vaultredo`(옛 모델 지우고 FBX 다시 배치).
+  - **화이트보드 쪽지 다시 옮김**: 서쪽(-6.05)은 복도 감독관(-1,13.1, 서쪽을 봄) 시선이 양문 틈(x -4.2~-2.4)으로 들어와 봇이 숨기만 되풀이(HallQuiet 단계 23 시간 초과) → 동쪽 문짝 오른쪽 빈 벽 (-0.66, 1.6, 14.52)(시선이 벽에 막힘), 그 자리 안전 포스터는 서쪽(-6.05)으로(`PosterMovedX`, `ScenePolishInterior`도 같이).
+  - 봇 `NoteStand`: NavMesh에 늘 맞추니 빨강 쪽지 서는 자리가 1.5m 밖으로 밀려 「손이 안 닿음」 → 정면 1.1m가 걸을 수 없을 때만, 읽는 거리 안일 때만 옮김.
+  - **일시정지 메뉴** 게임 사진(`Captures/pause_menu.png`, 시험 「쪽지 카드 사진」 마지막): 제작 공정 없음 확인. 무전 자막이 메뉴 아래로 비쳐 「P / Esc : 계속」과 겹쳤다 → 일시정지 중엔 자막 숨기고 남은 시간 멈춤(`GameUI.UpdateRadio`). 시험 도구가 매 프레임 「작전 시작」을 불러 일시정지가 바로 풀리던 것도 고침.
+  - **달리기 팔 벌어짐** 12프레임(최악 40.7°) → 2프레임(32.3°, 기준 32°): 앞 보정(26°)이 비율 0.15~0.35에서 서서히 빠져 팔을 뒤로 흔든 프레임엔 절반만 들었고, 튐 거르기·발 처리 뒤 6~8° 더 벌어졌다 → `FinishPlayerPose` 끝에서 31°(5° 넉넉) 상한을 비율 0.10~0.25에서 다 넣어 한 번 더(서 있을 때만 — 웅크림까지 넣으면 손이 허벅지 바깥에 붙어 웅크려 걷기 손 파고듦 7→51). 손 파고듦 조작 19단계 4→8프레임(최악 0.02 그대로). 측정 문턱은 안 바꿈, 측정 기록에 팔별 각·비율 진단만 덧붙임.
+  - **경사로 무릎 교차 4프레임(0.32)은 못 고침**: 180° 돌아 달려 나갈 때 오른발이 이미 놓여 빠지는 중(w 0.8→0.5)이라 왼발이 63~83° 돌 동안 붙잡힘(진단 `CharacterProceduralPose.FeetDebug`). 「다른 발이 놓였으면 이 발도 놓기」를 넣어 봤으나 놓인 뒤 무게가 천천히 빠져 0.32 그대로였고 「서 있는데 발이 뜸」이 새로 생겨 되돌림.
+  - 최종 시험: 조작 19단계 19/19 · 웅크려 걷기 32/32 · 경사로 10/10 · 사물함 3/3 · 환풍기 통과 · 봇 HallQuiet 쪽지 4장 모두 읽고 단계 40/76 「홀 감독관에게 발각 t=201.9」(12-13 `hahoe2`와 시각·단계까지 같음 — 오늘 바뀐 것과 무관, 그 뒤 배전반·덕트 구간은 봇으로 못 봄). 콘솔 경고는 Unity 내부 JobTempAlloc 3줄(어제도 있음).
+- **경사로 무릎 교차 해결(같은 날 저녁, 사용자 "못고친거 fable5.2추론 단계높여서 해결해봐", Fable 5.2 추론 max 에이전트, 구독 한도로 — 이 세션엔 ANTHROPIC_API_KEY 없음. 앞으로 무거운 작업자는 `bash ~/.claude/tools/api_worker.sh <작업 폴더> <프롬프트 파일> --model claude-fable-5-2 --output-format json`)**:
+  - 원인: 180° 돌기 클립(Turn180R/L)은 축발을 몸 바로 아래 둔 채 다른 발만 휘돌리는데, 실제 축발은 멈출 때 디딘 자리(경사로에서 클립 자리보다 25~30cm 뒤)에 고정돼 있어 몸이 돌면 X자로 넘어갔다. 12-13의 60° 놓기 규칙은 다른 발이 디뎌 있을 때만이라 다른 발이 휘도는 중엔 못 놓았다.
+  - 고침(`CharacterProceduralPose.cs` 998~1054·1204~1213·1261~1273·1312·1330행, `pivotRestepCross` 0.10·`pivotRestepWindow` 0.14초): 제자리 돌기 시작 0.14초 안에 축발(애니메이터 상태로 판별)이 몸 회전에 실려 반대쪽 다리로 10cm 넘게 넘어갈 자리면 먼저 들어 클립 자리로 한 걸음 옮겨 딛고, 그다음 도는 발도 넘어갈 자리면 놓아 휘돌기로 잇는다. 돌기마다 발당 한 번, 한 발은 늘 디딤.
+  - 결과(직접 다시 돌림, `Captures/playtest_report_pivot1.txt`): 경사로 무릎 교차 4(0.32)→0(경사로 돌기 최대 −0.26, 판정 +0.15). 조작 19단계·웅크려 걷기·사물함·제자리 뛰어넘기·전투 기본·기절체 끌기 어제·아침과 같음, 뛰어넘기 손 파고듦 21→22(최악 0.03 같음, 팔 벌어짐 1→0). 콘솔 오류 0. 수정 전·후 같은 프레임 사진 `scratchpad/pvshots/bright_front.png`(전: X자, 후: 나란).
+  - 남은 위험: 90° 돌기는 손대지 않음, 왼쪽 180° 돌기 실측 사례 없음(식은 거울), 평지 돌기에도 13~25cm 준비 걸음이 생김, 애니메이터 상태 이름 "Turn180R/L"에 의존. 되돌리기 백업 `scratchpad/backup/CharacterProceduralPose.cs.orig`.
+  - 범위 밖 발견(안 고침): 경사로 돌기 중 `CharacterAnimDriver.cs` 278행 `turnCC.Move(d)`가 수평만 움직여 `isGrounded`가 절반쯤 false → 두 발 2~8cm 뜸(측정도 isGrounded 조건이라 못 잡음, 수정 뒤 최대 2.4cm로 원본 3.5cm 이하).
+- **무릎 수정 뒤 남은 확인(같은 날 밤, 감독 세션 경유 사용자 "확인마저하라고해")** — 새 시험 「돌기 모음(평지)」「돌기 모음(경사로)」(`Editor/ShadowProtocolTurnProbe.cs`, 입력을 살짝 비틀어 왼쪽 180°를 일부러 냄: 정확히 뒤는 늘 오른쪽 클립이었다. `ShadowProtocolHumanProbe.CurrentActName` 속성 추가). 기록 `Captures/playtest_report_turns1.txt`, 사진 `Captures/turn_*`.
+  - 왼쪽 180°(Turn180L): 평지 무릎 교차 최대 −0.56·−0.23(달려 나가기), 경사로 −0.28·−0.43 → 문턱 +0.15 넘은 프레임 0. 오른쪽 180° 평지 −0.28, 경사로 −0.34.
+  - 90° 돌기(손 안 댐): 평지 −0.83·−0.64, 경사로 −0.44·−0.50 → 이상 없음.
+  - 평지 준비 걸음: 앞 사진 0.06~0.62초에서 발이 바닥을 딛고 옮겨짐, 시험 측정 발 미끄러짐·뜸 0(손 파고듦 2프레임 0.02뿐). 어색함 못 찾음.
+  - 경사로 돌기 중 두 발 뜸: 서 있을 때 발목 높이 대비 최대 4.2~7.8cm(평지 0.2~1.7cm). 원인 = `CharacterAnimDriver.cs` 278행 `turnCC.Move(d)`가 수평(y 0)만 옮겨 그 프레임 `isGrounded`가 꺼짐(평지·경사 모두 돌기 프레임의 약 절반) → `CharacterProceduralPose.cs` 1187·1191·1200행이 땅 판정 꺼짐을 공중으로 보고 골반 내리기·발 바닥 맞추기를 멈춤 → 경사에선 발이 클립(평평한 바닥) 높이에 남아 뜸. 고칠 경우 후보: 돌기 이동에 작은 아래 성분(예 −0.05m)을 더해 땅에 붙인 채 옮기기. **사용자 결정 대기, 안 고침.**
+  - 첫 경사로 실행은 돌기 입력을 1.1초 눌러 돌고 나서 경사로(폭 2m) 옆으로 걸어 떨어져 골반 튐·발 뚫음이 나왔다 → 시험 입력을 돌기 길이(0.6~0.7초)로 줄여 다시 돌림(게임 문제 아님).
+  - 게임 코드 변경 없음(편집기 시험 도구만) → 회귀 8종 다시 안 돌림. API 작업자 안 씀(비용 $0).

@@ -439,6 +439,8 @@ namespace ShadowProtocol.EditorTools
 
         /// <summary>프레임마다 진행 전에 부른다(영상 녹화용)</summary>
         public static System.Action BeforeStep;
+        /// <summary>지금 하는 동작 이름(돌기 시험 기록용, 2026-12-14)</summary>
+        public static string CurrentActName => acts != null && acts.Count > 0 ? acts[Mathf.Min(idx, acts.Count - 1)].name : "";
 
         static void Step()
         {
@@ -697,10 +699,19 @@ namespace ShadowProtocol.EditorTools
             }
             float arm = Mathf.Max(Abd(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), Abd(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm));
             float armLimit = Mathf.Lerp(32f, 40f, anim.GetFloat("Crouch")); // 팔 상한 보정처럼 웅크림 정도에 따라
-            if (arm > armLimit && !busy) Flag("팔 벌어짐", arm, $"웅크림={player.IsCrouching}");
+            if (arm > armLimit && !busy)
+            {
+                // 진단(2026-12-14): 어느 팔이 정면 비율 얼마에서 벌어졌는지(보정 코드는 비율 0.15~0.35에서 보정을 서서히 뺀다)
+                string Side(HumanBodyBones u, HumanBodyBones l, string nm)
+                {
+                    Vector3 full = T(l).position - T(u).position; Vector3 fr = Vector3.ProjectOnPlane(full, fwd);
+                    return $"{nm} {Abd(u, l):F0}° 비율 {fr.sqrMagnitude / Mathf.Max(1e-8f, full.sqrMagnitude):F2}";
+                }
+                Flag("팔 벌어짐", arm, $"웅크림={player.IsCrouching} {Side(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, "왼")} {Side(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, "오른")}");
+            }
             float hipW = Vector3.Distance(T(HumanBodyBones.LeftUpperLeg).position, T(HumanBodyBones.RightUpperLeg).position);
             float knee = Vector3.Dot(T(HumanBodyBones.LeftLowerLeg).position - T(HumanBodyBones.RightLowerLeg).position, right) / hipW;
-            if (knee > 0.15f && !busy) Flag("무릎 교차", knee, "");
+            if (knee > 0.15f && !busy) { var cpp = player.GetComponentInChildren<CharacterProceduralPose>(); Flag("무릎 교차", knee, cpp != null ? cpp.FeetDebug : ""); }
 
             // 골반 높이·몸 방향이 한 프레임에 튐
             float hipsY = T(HumanBodyBones.Hips).position.y - ground;

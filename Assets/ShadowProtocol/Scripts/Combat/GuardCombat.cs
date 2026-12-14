@@ -69,7 +69,49 @@ namespace ShadowProtocol
         void Start()
         {
             drv = GetComponentInChildren<CharacterAnimDriver>();
-            anim = new CombatAnim(drv != null ? drv.Animator : GetComponentInChildren<Animator>());
+            var a = drv != null ? drv.Animator : GetComponentInChildren<Animator>();
+            anim = new CombatAnim(a);
+            pose = GetComponentInChildren<CharacterProceduralPose>();
+            if (a != null && a.isHuman)
+            {
+                headBone = a.GetBoneTransform(HumanBodyBones.Head);
+                chestBone = a.GetBoneTransform(HumanBodyBones.Chest);
+                if (chestBone == null) chestBone = a.GetBoneTransform(HumanBodyBones.Spine);
+            }
+        }
+
+        // ---------------- 2026-12-14 타격감: 맞는 부위·젖혀짐·마무리 찌르기 ----------------
+        CharacterProceduralPose pose;
+        Transform headBone, chestBone;
+        public CharacterProceduralPose Pose => pose;
+
+        /// <summary>비틀거리는 중인가(버티는 힘이 꺾였거나 반격당함)</summary>
+        public bool Staggered => phase == Phase.Stagger;
+        /// <summary>마무리 찌르기(전투 중 E)를 받을 상태인가: 비틀거리는 중이거나 체력이 finisherHealth01 이하</summary>
+        public bool Finishable => Engaged && !guard.IsKnockedOut && (phase == Phase.Stagger || Health01 <= S.finisherHealth01);
+
+        /// <summary>겨냥점(뼈 중심): 얼굴(턱 높이) 또는 몸통(명치). 뼈가 없으면 키로 어림한다.</summary>
+        public Vector3 AimCenter(bool head)
+        {
+            // 2026-12-14 사진 검수: 머리 뼈 위 5cm는 코·눈 높이였다 → 머리 뼈 아래 punchChinBelowHead(턱)
+            if (head) return headBone != null ? headBone.position - Vector3.up * S.punchChinBelowHead : transform.position + Vector3.up * 1.55f;
+            return chestBone != null ? chestBone.position - Vector3.up * 0.04f : transform.position + Vector3.up * 1.2f;
+        }
+
+        /// <summary>seenFrom 쪽에서 본 겨냥 부위 앞, 주인공 손목 뼈가 멈출 자리(몸 표면에서 주먹 길이만큼 앞)</summary>
+        public Vector3 AimSurface(bool head, Vector3 seenFrom)
+        {
+            Vector3 c = AimCenter(head), d = seenFrom - c;
+            d.y = 0f;
+            if (d.sqrMagnitude < 1e-6f) return c;
+            return c + d.normalized * (head ? S.punchSurfaceHead : S.punchSurfaceBody);
+        }
+
+        /// <summary>칼에 찔려 죽었다(PlayerTools.CombatFinisher): 체력 0, 전투에서 빠진다. 쓰러짐·기록은 부른 쪽이 한다.</summary>
+        public void MarkKilled()
+        {
+            Health = 0f;
+            Disengage();
         }
 
         void OnEnable() { All.Add(this); }
@@ -157,19 +199,35 @@ namespace ShadowProtocol
             return n;
         }
 
-        /// <summary>플레이어에게 맞음. 쓰러뜨렸으면 true.</summary>
-        public bool TakeHit(float damage)
+        /// <summary>플레이어에게 맞음(주먹 = 기절). 쓰러뜨렸으면 true.
+        /// hitPoint = 실제 맞은 자리(없으면 가슴 높이), head = 얼굴을 맞았나, kickDegrees = 젖혀지는 각(0이면 설정의 기본값).</summary>
+        public bool TakeHit(float damage, Vector3? hitPoint = null, bool head = false, float kickDegrees = 0f)
         {
             if (guard.IsKnockedOut) return false;
             var p = PlayerCombat.Instance;
             if (!Engaged && p != null) { guard.JoinCombat(p.transform.position); Engage(); }
             JoinNearby(S.hitNoiseJoinRadius, false); // 칼 소리
+            // 맞은 경비 가슴 높이에서 작은 피 튀김(때린 쪽 반대 + 위로). 설정 「피 표현」을 끄면 안 나온다
+            Vector3 away = p != null ? transform.position - p.transform.position : -transform.forward;
+            away.y = 0f;
+            away = away.sqrMagnitude > 0.0001f ? away.normalized : -transform.forward;
+            // 2026-12-14: 피는 실제 맞은 자리에서(주먹이 닿은 얼굴·명치). 자리를 모르면 예전처럼 가슴 높이
+            BloodFx.Hit(hitPoint ?? transform.position + Vector3.up * 1.3f + away * 0.15f, away + Vector3.up * 0.45f);
             Health -= damage;
-            if (Health <= 0f)
+            bool down = Health <= 0f;
+            // 맞은 방향으로 머리·상체가 젖혀진다. 얼굴을 맞으면 고개도 옆으로 돌아간다(오른 주먹에 왼뺨을 맞음)
+            if (pose != null)
+            {
+                float deg = kickDegrees > 0f ? kickDegrees : S.guardKickLight;
+                if (down) deg = Mathf.Max(deg, S.guardKickKnockout);
+                pose.HitKick(away, head ? deg : deg * 0.7f, head ? deg * 0.5f : 0f); // 오른 주먹이 왼뺨을 쳐 고개가 경비 기준 오른쪽으로 돈다
+            }
+            if (down)
             {
                 Health = 0f;
                 guard.FallDelay = 0f;
                 guard.KnockOut(); // 기존 쓰러짐(HitFall)
+                KillLedger.KnockOut(); // 주먹 = 기절
                 if (GameManager.Instance != null) GameManager.Instance.RegisterCombatKnockout();
                 Disengage();
                 return true;

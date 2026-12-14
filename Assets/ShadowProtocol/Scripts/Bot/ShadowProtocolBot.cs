@@ -877,7 +877,19 @@ namespace ShadowProtocol.EditorTools
         public static Vector3 NoteStand(int color)
         {
             foreach (var c in UnityEngine.Object.FindObjectsByType<CodeNote>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
-                if (c.color == color) { Vector3 p = c.transform.position + c.transform.forward * 1.1f; p.y = 0f; return p; }
+                if (c.color == color)
+                {
+                    Vector3 p = c.transform.position + c.transform.forward * 1.1f; p.y = 0f;
+                    // 정면 1.1m가 걸을 수 없는 곳일 때만 가장 가까운 걸을 수 있는 곳으로(그것도 읽는 거리 안일 때만).
+                    // 2026-12-14: 늘 옮겼더니 빨강(CCTV 메모) 서는 자리가 1.5m 밖으로 밀려 「손이 안 닿음」
+                    if (!UnityEngine.AI.NavMesh.SamplePosition(p, out _, 0.25f, UnityEngine.AI.NavMesh.AllAreas)
+                        && UnityEngine.AI.NavMesh.SamplePosition(p, out var hit, 1.2f, UnityEngine.AI.NavMesh.AllAreas))
+                    {
+                        Vector3 q = hit.position; q.y = 0f; Vector3 n = c.transform.position; n.y = 0f;
+                        if ((q - n).magnitude < c.radius - 0.15f) p = q;
+                    }
+                    return p;
+                }
             return Vector3.zero;
         }
 

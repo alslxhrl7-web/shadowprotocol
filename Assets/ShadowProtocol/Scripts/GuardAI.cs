@@ -661,6 +661,17 @@ namespace ShadowProtocol
             return Vector3.Angle(transform.forward, d) > 100f;
         }
 
+        /// <summary>칼에 죽었다(2026-12-14 19세 개편: 칼 = 죽임, 주먹 = 기절). 죽은 경비는 IsKnockedOut도 참이며 다시 일어나지 않는다.
+        /// 지금은 기절한 경비가 깨어나는 로직이 없다 — 나중에 넣을 때는 IsDead인 경비를 빼야 한다.</summary>
+        public bool IsDead { get; private set; }
+
+        /// <summary>칼로 죽임: 쓰러지는 처리는 KnockOut과 같고 IsDead만 더 선다. 이미 기절한 경비를 찔러도 죽은 것으로 바뀐다.</summary>
+        public void Kill()
+        {
+            IsDead = true;
+            KnockOut();
+        }
+
         public void KnockOut()
         {
             if (IsKnockedOut) return;

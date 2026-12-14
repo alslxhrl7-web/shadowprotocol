@@ -19,6 +19,7 @@ namespace ShadowProtocol.EditorTools
         public static string Report { get; private set; } = "";
         public static int PauseAtFrame = -1; // 이 프레임에서 멈춘다(스크린샷용). Resume()으로 계속
         public static int Frame => frame;
+        public static bool UseFinisher; // 참이면 찌를 수 있을 때 E(마무리 찌르기)를 누른다
         public static void Resume() { holding = false; PauseAtFrame = -1; }
         static bool holding;
 
@@ -167,6 +168,11 @@ namespace ShadowProtocol.EditorTools
             }
             Vector3 d3 = target.transform.position - player.transform.position; d3.y = 0f;
             if (d3.magnitude > 1.4f) player.VirtualMove = new Vector2(d3.x, d3.z).normalized;
+            if (UseFinisher && combat.FinisherTarget != null && (frame - stepFrame) % 8 == 4)
+            {
+                combat.VirtualFinisher = true; // 2026-12-14: 마무리 찌르기(E) 시험
+                log.AppendLine($"F{frame} E 찌르기 {combat.FinisherTarget.name} 체력 {combat.FinisherTarget.Health:0}");
+            }
             if ((frame - stepFrame) % 8 == 0)
             {
                 combat.VirtualAttack = true;

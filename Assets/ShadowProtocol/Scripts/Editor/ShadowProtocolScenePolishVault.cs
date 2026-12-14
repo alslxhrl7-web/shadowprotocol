@@ -153,6 +153,7 @@ namespace ShadowProtocol.EditorTools
             }
 
             BuildArgosScreen(g);
+            ShadowProtocolPierProps.ApplyInterior(false); // 2026-12-14 진열장·환풍기·아르고스 화면 → Blender 모델(이미 들어간 것은 건너뜀)
         }
 
         static void BuildArgosScreen(Transform g)

@@ -32,7 +32,7 @@ namespace ShadowProtocol
         public static float MusicVolume { get { Load(); return music; } set { Load(); music = value; PlayerPrefs.SetFloat("sp.music", value); Changed?.Invoke(); } }
         public static float SfxVolume { get { Load(); return sfx; } set { Load(); sfx = value; PlayerPrefs.SetFloat("sp.sfx", value); Changed?.Invoke(); } }
         public static float Fov { get { Load(); return fov; } set { Load(); fov = value; PlayerPrefs.SetFloat("sp.fov", value); Changed?.Invoke(); } }
-        /// <summary>피 표현(15세이용가 수준: 암살 순간 작은 피 튀김, 곧 사라짐). 끄면 피 없이 기절 연출만.</summary>
+        /// <summary>피 표현(19세 기준: 암살 · 전투의 피 튀김과 바닥 핏자국). 끄면 피 튀김 · 핏자국이 나오지 않는다.</summary>
         public static bool Blood { get { Load(); return blood; } set { Load(); blood = value; PlayerPrefs.SetInt("sp.blood", value ? 1 : 0); Changed?.Invoke(); } }
     }
 
@@ -56,6 +56,8 @@ namespace ShadowProtocol
         public static bool Extract;
         public static float Elapsed;
         public static int Detections, Knockouts, CombatKnockouts;
+        /// <summary>체크포인트를 지날 때의 KillLedger 값(칼로 죽인 수 · 주먹으로 기절시킨 수)</summary>
+        public static int Kills, FistKnockouts;
         public static float CombatDamage;
         public static readonly HashSet<int> SavedKeys = new HashSet<int>();
 
@@ -63,6 +65,7 @@ namespace ShadowProtocol
         {
             Has = false; Index = -1; Label = null; Throwables = 0; Extract = false;
             Elapsed = 0f; Detections = 0; Knockouts = 0; CombatKnockouts = 0; CombatDamage = 0f;
+            Kills = 0; FistKnockouts = 0;
             SavedKeys.Clear();
             PuzzleState.NewRun();
         }
@@ -78,6 +81,15 @@ namespace ShadowProtocol
         public static readonly string[] ColorHex = { "FF5A4D", "4DA6FF", "5AE07A", "FFD24D" };
         public static readonly Color[] Colors = { new Color(1f, 0.35f, 0.3f), new Color(0.3f, 0.65f, 1f), new Color(0.35f, 0.88f, 0.48f), new Color(1f, 0.82f, 0.3f) };
         public static readonly string[] Icons = { "▲", "●", "■", "★" };
+        // 2026-12-14 사용자: "소품이나 힌트얻는거 보면 지금 대충만든게임 그이상 그이하도 아니니까 신경좀써"
+        // 쪽지 카드 본문(색 순서 = 쪽지 순서). 누가 왜 적었는지 드러나는 짧은 손글씨. 줄은 \n으로 끊어 둔다(한 줄 14자 안팎)
+        public static readonly string[] NoteLines =
+        {
+            "교대 인수인계 메모.\n비번 또 잊으면 안 돼,\n보면 바로 찢을 것. -박",   // 경비실: 야간조 경비
+            "도윤이 사물함 정리하다\n나온 쪽지. 사고 난 날\n직접 적어 둔 숫자야.",       // 사물함: 한도윤 동료
+            "근무표 구석 낙서.\n지워진 '도윤 형 언제 와?'\n옆에 급히 적은 숫자.",         // 화이트보드
+            "하역 반장 메모. 사고 뒤\n위에서 숫자 바꾸래서\n나는 따로 적어 둔다.",         // 상자 메모
+        };
 
         static bool made;
         static int[] digitByColor = new int[4];

@@ -11,6 +11,9 @@ namespace ShadowProtocol
     /// 5판: 화면(밤 항구·레이저·무장 경비)의 무게에 맞춰 목표를 "아침 9시에 폐기될 사고 기록"으로 바꿨다(사용자 지시 2026-12-11).
     /// 게임 장치와 이야기를 묶는다: 적응형 경비 AI가 플레이어 행동을 배울수록 침입자를 좁혀 가고(미확인 → 내부 구조를 아는 자 → 전문 침입자),
     /// 금고에서 GHOST-7이라고 맞힌다. 그 기록을 지우지 않고 남긴 것도 아르고스였다.
+    /// 6판(2026-12-14, 사용자 "그냥 19세로 가자" · "이야기줄거리도 바꾸고"): 칼 = 죽임, 주먹 = 기절(KillLedger).
+    /// 마더는 살인을 시키지도 막지도 않고, 아르고스는 죽인 수를 그대로 기록해 판정한다.
+    /// 결말은 기록을 보낼 곳(선택 1·2) × 죽인 수(0명 = 유령, 1명 이상 = 피의 밤)로 갈린다.
     /// </summary>
     [DefaultExecutionOrder(-40)]
     public class StoryDirector : MonoBehaviour
@@ -49,7 +52,7 @@ namespace ShadowProtocol
 
         GameManager gm;
         PlayerController player;
-        int lastKo, lastDet, lastNotes;
+        int lastKills, lastKo, lastDet, lastNotes;
         GameManager.MissionPhase lastPhase;
         float chatterCool = 12f, darkStill, t;
         int chatterIdx;
@@ -74,20 +77,22 @@ namespace ShadowProtocol
             if (begun) return;
             begun = true;
             if (gm != null && !gm.StartedFromCheckpoint) { spoken.Clear(); Certainty = 61; reasons.Clear(); }
-            lastKo = gm != null ? gm.Knockouts : 0;
+            lastKills = KillLedger.Kills;
+            lastKo = KillLedger.Knockouts;
             lastDet = gm != null ? gm.Detections : 0;
             lastNotes = PuzzleState.NotesRead.Count;
             lastPhase = gm != null ? gm.Phase : GameManager.MissionPhase.Infiltrate;
-            // STORY.md 5판: 새로 시작할 때만 프롤로그 카드
+            // STORY.md 6판: 새로 시작할 때만 프롤로그 카드
             if (gm == null || !gm.StartedFromCheckpoint) StartCoroutine(Prologue());
             StartCoroutine(Lines("intro", 7.5f,
                 (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
-                (Argus + "야간 경계 시작. 침입체 정체 분석 가동. 이상 없음.", 4.5f)));
+                (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
+                (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
         }
 
         bool Once(string key) => spoken.Add(key);
 
-        /// <summary>프롤로그(STORY.md 5판): 해령항의 새벽, 3주 전의 사고. 6초 뒤 사라진다.</summary>
+        /// <summary>프롤로그(STORY.md 6판): 해령항의 새벽, 3주 전의 사고. 6초 뒤 사라진다.</summary>
         IEnumerator Prologue()
         {
             if (!Once("prologue")) yield break;
@@ -96,7 +101,8 @@ namespace ShadowProtocol
                 GameUI.Instance.ShowStoryCard("해령항, 새벽 1시 40분",
                     "바람은 잦아들었고, 부두의 크레인 경고등만 붉게 깜박인다.\n\n" +
                     "3주 전 이 시각, 7번 창고에서 한 사람이 쓰러졌다.\n" +
-                    "회사는 그를 탓하고 서류를 닫았다.\n\n" +
+                    "회사는 그를 탓하고 서류를 닫았다.\n" +
+                    "경비조는 돈을 받고 입을 닫았다.\n\n" +
                     "<color=#FFE0A0>아침 9시, 그날 밤의 기록이 지워진다.</color>", 6.5f, false);
         }
 
@@ -132,12 +138,20 @@ namespace ShadowProtocol
             float dt = Time.deltaTime;
             t += dt;
 
-            // 첫 기절: 아무도 다치게 하지 않는 이유 = 그날 밤 같은 야드에 있던 사람들
-            if (gm.Knockouts > lastKo)
+            // 칼 = 죽임(KillLedger.Kills). 마더는 시키지도 막지도 않는다 — 센 수만 말한다
+            if (KillLedger.Kills > lastKills)
             {
-                lastKo = gm.Knockouts;
-                StartCoroutine(Lines("ko1", 1.4f, (Mother + "기절만 시켰지? 잘했어. 저 사람들도 그날 밤 그 야드에 있었어.", 5f)));
-                AddCertainty(9, "경비를 해치지 않고 재움", "ko");
+                lastKills = KillLedger.Kills;
+                StartCoroutine(Lines("kill1", 1.6f, (Mother + "……칼 썼구나. 말 안 해. 네가 정한 거니까.", 4.5f)));
+                if (lastKills >= 3) StartCoroutine(Lines("kill3", 1.6f, (Mother + "셋. ……나도 세고 있어.", 3.5f)));
+                AddCertainty(9, "경비를 칼로 살해 — 급소 한 번", "kill");
+            }
+            // 주먹 = 기절(KillLedger.Knockouts). 살려 두면 깨어나 입을 연다
+            if (KillLedger.Knockouts > lastKo)
+            {
+                lastKo = KillLedger.Knockouts;
+                StartCoroutine(Lines("ko1", 1.4f, (Mother + "주먹으로 눕혔어? 깨어나면 떠들 거야. 그것도 네가 정한 거고.", 5f)));
+                AddCertainty(7, "경비를 죽이지 않고 쓰러뜨림", "ko");
             }
             // 첫 발각
             if (gm.Detections > lastDet)
@@ -182,9 +196,9 @@ namespace ShadowProtocol
         static readonly string[][] Fragments =
         {
             new[] { "11월 20일 하역 일지 — 「마감 03:00. 크레인7 안전 정지 해제 승인: ______」 서명란이 긁혀 지워져 있다." },
-            new[] { "근무 수칙 개정(11월 21일) — 「7번 야드 사고 언급 금지. 외부 문의는 홍보팀으로.」" },
+            new[] { "경비조 통지(11월 21일) — 「7번 야드 사고 언급 금지. 특별 수당 6명분 지급. 어기면 회수.」" },
             new[] { "폐기 예정 목록 — 「#0417 사고 원본 기록. 감사 보존 종료 내일 09:00, 금고에서 꺼내 물리 폐기.」" },
-            new[] { "아르고스 기록 — 「02:14 안전 정지 해제, 사유: 마감. 이후 삭제 요청 3회 — 거부.」" },
+            new[] { "아르고스 기록 — 「02:14 안전 정지 해제, 사유: 마감. 02:43 119 호출. 삭제 요청 3회 — 거부.」" },
         };
 
         void ShowFragment(int n)
@@ -198,12 +212,13 @@ namespace ShadowProtocol
         // ---------------- 경비 잡담 ----------------
         static readonly string[] ChatterLines =
         {
-            "도윤이 형, 아직 못 깨어났대.",
-            "그날 밤 나도 야드에 있었어. 크레인 소리가 평소랑 달랐는데……",
-            "금고에 종이 몇 장 넣어 놓고 레이저까지 깔았어. 뭘 그렇게 숨기는지.",
-            "사고 얘기 하지 말래. 하지 말라니까 더 생각나.",
-            "부두 앞 분식집, 새벽에도 불 켜져 있더라. 형 자리 아직 비워 둔대.",
-            "……그날 안전장치, 누가 끈 건지 다들 알잖아.",
+            // 6판: 죽일 이유(은폐에 가담, 입막음 돈)와 망설일 이유(그 돈이 간 곳, 남은 가책)를 번갈아 듣게 한다
+            "그 하역하던 사람, 아직 못 깨어났대. 3주째야.",
+            "그날 119보다 청소를 먼저 불렀잖아. 그 11분, 난 아직도 세.",
+            "입 다무는 값이 월급보다 많아. 그러니까 다들 다물지.",
+            "애 수술비가 그 돈에서 나왔어. ……나더러 어쩌라고.",
+            "금고에 종이 몇 장 넣어 놓고 우리한테 무기까지 쥐여 줬어. 뭘 숨기는지 뻔하지.",
+            "9시에 그거 태우면 끝이래. 우리도 여기서 빠지고.",
         };
 
         void Chatter(float dt)
@@ -232,10 +247,12 @@ namespace ShadowProtocol
             if (am != null) am.PlayUI(am.radioBeep, 0.3f);
             yield return new WaitForSeconds(2.5f);
             Say(Self + "……사고가 아니었네.", 3.5f);
-            Say(Mother + "그래. 사고가 아니었어.", 3.5f);
-            Say(Mother + "40년 전엔 금고 앞에서 사람 얼굴 보고 손을 거뒀어. 오늘은 그 얼굴들 때문에 열어 달라고 한 거야.", 6f);
+            Say(Mother + "그래. 사고가 아니었어. 11분 동안 치운 것도.", 4f);
+            Say(Mother + "40년 전 금고 앞에서 나는 칼을 썼어. 그래서 너한테는 시키지도, 말리지도 못해.", 6f);
             Say(Argus + "경고. 침입체 재분석. 확신도 98%.", 4.5f);
-            Say(Argus + "분류 확정 — GHOST-7. 수색조, 홀을 수색하라.", 5f);
+            Say(Argus + (KillLedger.Kills > 0
+                ? $"분류 확정 — GHOST-7. 경비 사망 {KillLedger.Kills}명 기록. 수색조, 무력 사용을 허가한다."
+                : "분류 확정 — GHOST-7. 경비 사망 0명. 수색조, 홀을 수색하라."), 5.5f);
             Say(Mother + "수색조가 홀로 온대. 오토바이 시동 걸어 놨어. 뒤돌아보지 말고 시작 지점으로 와.", 5f);
             // 레이저 칸을 빠져나올 시간을 준 뒤 출발한다
             yield return new WaitForSeconds(8f);
@@ -272,34 +289,64 @@ namespace ShadowProtocol
             GameUI.Instance.ShowStoryCard("벨로스 기밀 보관 #0417",
                 "<b>아르고스 원본 로그</b> — 11월 20일, 7번 야드\n" +
                 "02:14  크레인7 안전 정지 해제 · 사유: 하역 마감\n" +
-                "02:31  크레인7 하역 중 충돌 · 02:32 작업자 1명 부상\n" +
+                "02:31  크레인7 충돌 · 작업자 1명 중상\n" +
+                "02:43  119 호출 — 11분 지연 · 사유: 현장 정리\n" +
                 "<color=#8C99A3>보고서 기재: 「작업자 부주의」</color>\n\n" +
                 "<color=#FFE0A0>삭제 요청 3회 — 거부. 사실 기록은 삭제하지 않는다.</color>", seconds);
         }
 
         // ---------------- 결말 ----------------
+        // 6판: 기록을 보낼 곳(1 마더에게 / 2 모두에게)은 탈출 지점에서 고르고, 그 밤의 이름은 죽인 수가 정한다(0명 = 유령, 1명 이상 = 피의 밤)
         public static readonly string[] EndingTitles = { "", "돌려줄 곳으로", "모두가 보는 곳으로" };
+
+        /// <summary>이번 판에 칼로 한 명이라도 죽였는가</summary>
+        public static bool Bloody => KillLedger.Kills > 0;
+        /// <summary>죽인 수로 갈리는 결말 이름</summary>
+        public static string ToneTitle => Bloody ? "피의 밤" : "유령";
+        /// <summary>배너·기록용 전체 이름(예: "피의 밤 · 돌려줄 곳으로")</summary>
+        public static string EndingTitle(int ending) =>
+            ending >= 1 && ending < EndingTitles.Length ? ToneTitle + " · " + EndingTitles[ending] : ToneTitle;
 
         public static string EndingText(int ending)
         {
+            int k = KillLedger.Kills;
+            string head = ending >= 1 && ending < EndingTitles.Length ? "<color=#FFE0A0><b>" + EndingTitles[ending] + "</b></color>\n" : "";
             switch (ending)
             {
                 case 1:
-                    return "아침 8시, 기록은 한도윤의 가족과 변호사에게 넘어갔다.\n" +
-                           "9시, 폐기 대신 <color=#7CFFB0>재조사</color>가 시작됐다.\n" +
-                           Mother + "수고했어, 일곱째. 오늘은 그 자리에 네가 앉아.";
+                    return head + (k == 0
+                        ? "아침 8시, 기록은 한도윤의 가족과 변호사에게 넘어갔다.\n" +
+                          "9시, 폐기 대신 <color=#7CFFB0>재조사</color>가 시작됐다. 그 밤, 죽은 사람은 없다.\n" +
+                          Mother + "수고했어, 일곱째. 오늘은 그 자리에 네가 앉아."
+                        : "아침 8시, 기록은 한도윤의 가족과 변호사에게 넘어갔다.\n" +
+                          $"9시, <color=#7CFFB0>재조사</color>가 시작됐다. 같은 시각 7번 창고에서 <color=#FF6A5A>시신 {k}구</color>가 나왔다.\n" +
+                          Mother + "……손 씻고 들어와. 자리는 비워 뒀어. 묻지는 않을게.");
                 case 2:
-                    return "새벽 3시, 원본 로그가 공개됐다. 아침이 오기 전에 항구의 크레인이 멈췄고, 벨로스는 <color=#7CFFB0>재조사</color>를 발표했다.\n" +
-                           "뉴스에는 「GHOST-7」이라는 이름도 함께 실렸다.\n" +
-                           Mother + "……이제 숨을 데가 없겠네. 그래도 잘했어.";
+                    return head + (k == 0
+                        ? "새벽 3시, 원본 로그가 공개됐다. 벨로스는 <color=#7CFFB0>재조사</color>를 발표했다.\n" +
+                          "뉴스는 침입자를 「아무도 죽이지 않은 유령」이라 불렀다.\n" +
+                          Mother + "……이제 숨을 데가 없겠네. 그래도 잘했어."
+                        : "새벽 3시, 원본 로그가 공개됐다. 벨로스는 <color=#7CFFB0>재조사</color>를 발표했다.\n" +
+                          $"뉴스 첫 줄은 사고 기록이 아니었다 — <color=#FF6A5A>「7번 창고 경비 {k}명 피살」</color>.\n" +
+                          Mother + "……기록은 살았어. 너는 당분간 죽은 걸로 해.");
             }
             return "";
+        }
+
+        /// <summary>결과 화면: 아르고스의 최종 판정 한 줄(죽인 수 · 기절시킨 수 반영)</summary>
+        public static string ArgosVerdict()
+        {
+            int k = KillLedger.Kills, ko = KillLedger.Knockouts;
+            string tail = ko > 0 ? $" 기절 {ko}명." : "";
+            return k == 0
+                ? "<color=#7FD8FF>판정: 보류</color> — 침입 목적: 사실 기록 회수. 사망 0명." + tail
+                : $"<color=#FF6A5A>판정: 살인 침입자</color> — 사망 {k}명." + tail + " 이 기록도 삭제하지 않는다.";
         }
 
         /// <summary>탈출 지점 선택 직전 대사</summary>
         public static void SayChoicePrompt()
         {
-            Say(Mother + "기록은 무사하지? 이제 이걸 어디로 보낼래?", 4f);
+            Say(Mother + (Bloody ? "기록은 무사하지? ……피 얘기는 나중에 해. 이걸 어디로 보낼래?" : "기록은 무사하지? 이제 이걸 어디로 보낼래?"), 4.5f);
         }
     }
 }

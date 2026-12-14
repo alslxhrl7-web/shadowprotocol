@@ -114,7 +114,7 @@ namespace ShadowProtocol.EditorTools
             }
             MakeNote(0, "경비실 CCTV 모니터 메모", new Vector3(-11f, 1.25f, 18.75f), 180f, false);
             MakeNote(1, "사무실 사물함 안 쪽지", new Vector3(-0.42f, 1.15f, 17.2f), 270f, false);
-            MakeNote(2, "사무실 화이트보드", new Vector3(-4.8f, 1.6f, 14.52f), 0f, true);
+            MakeNote(2, "사무실 화이트보드", ShadowProtocolPuzzleProps.WhiteboardPos, 0f, true); // 2026-12-14 문짝에 가리지 않고 복도 감독관 시선이 벽에 막히는 동쪽 벽(ShadowProtocolPuzzleProps.WhiteboardPos 설명)
             MakeNote(3, ShadowProtocolLevelPatch1212.YellowNotePlace, ShadowProtocolLevelPatch1212.YellowNotePos, 180f, false); // 2026-12-12 창고 안쪽(감독관 막다른 방) → 홀 서쪽 상자
 
             // ---------- 배전반 + 덕트 환풍기 ----------
@@ -133,6 +133,7 @@ namespace ShadowProtocol.EditorTools
             var fan = fanT.gameObject.AddComponent<DuctFan>();
             fan.blades = blades;
             fan.blocker = fanCol;
+            ShadowProtocolPierProps.ApplyInterior(false); // 2026-12-14 진열장·환풍기·아르고스 화면 → Blender 모델(이미 들어간 것은 건너뜀)
 
             var br = new GameObject("BreakerPanel").transform;
             br.SetParent(root, false);
@@ -148,6 +149,7 @@ namespace ShadowProtocol.EditorTools
             bp.puzzleId = "Breaker";
             bp.puzzleLabel = "창고 배전반";
             bp.radius = 1.4f;
+            ShadowProtocolPuzzleProps.Apply(false); // 2026-12-14 상자 → Blender 모델(키패드·배전반·쪽지)
             var offLights = new List<Light>();
             var annex = GameObject.Find("Environment/AnnexLights");
             if (annex != null) foreach (var l in annex.GetComponentsInChildren<Light>()) if (l.transform.position.x > 5.5f) offLights.Add(l);

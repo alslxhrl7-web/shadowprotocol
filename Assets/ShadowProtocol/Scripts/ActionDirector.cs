@@ -125,15 +125,39 @@ namespace ShadowProtocol
             slowUntil = Mathf.Max(slowUntil, Time.unscaledTime + realSeconds);
         }
 
-        /// <summary>등 뒤 제압 연출: 슬로모션·측면 클로즈업·색감. 실제 처리(기절)는 PlayerTools가 한다.</summary>
-        public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false)
+        // ---------------- 히트스톱(2026-12-14 타격감) ----------------
+        // 맞는 순간 아주 짧게 시간을 거의 멈춘다. SlowMo는 들어가는 데 0.07초가 걸려 0.06초짜리 멈춤에는 못 쓴다 → 바로 넣고 바로 뺀다.
+        // 끝나면 그때의 느린 화면 값(없으면 1)으로 곧장 돌아간다. 일시정지·결과 화면(Playing 아님)에서는 건드리지 않는다.
+        float stopUntil, stopScale = 0.03f;
+        bool stopping;
+
+        /// <summary>맞는 순간 시간 멈춤. realSeconds = 실제 시간(초), scale = 멈춘 동안의 배율.</summary>
+        public void HitStop(float realSeconds, float scale = 0.03f)
+        {
+            if (!Playing || realSeconds <= 0f) return;
+            stopScale = Mathf.Clamp(scale, 0.001f, 1f);
+            stopUntil = Mathf.Max(stopUntil, Time.unscaledTime + realSeconds);
+            // 이번 프레임부터 바로(다음 Update를 기다리면 한 프레임 늦게 멈춘다). 되돌리는 것은 Update가 한다
+            stopping = true;
+            Time.timeScale = Mathf.Min(Time.timeScale, stopScale);
+            Time.fixedDeltaTime = baseFixedDt * Time.timeScale;
+        }
+
+        /// <summary>등 뒤 제압 연출: 슬로모션·측면 클로즈업·색감. 실제 처리(기절)는 PlayerTools가 한다.
+        /// wound = 칼이 들어갈 자리(있으면 그곳을 화면 가운데에 두고 더 가까이 잡는다).
+        /// playerAt = 찌를 때 주인공이 설 자리(지금 자리와 다르면: 달려들어 찌르는 경우 화면을 찌르는 자리에 맞춘다).
+        /// holdSeconds = 가까운 화면을 붙드는 실제 시간(0 이하면 예전 값 takedownSlowSeconds + 0.15).</summary>
+        public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false, Vector3? wound = null, Vector3? playerAt = null, float holdSeconds = 0f)
         {
             SlowMo(takedownSlowScale, takedownSlowSeconds);
-            takedownHold = takedownSlowSeconds + 0.25f;
+            float hold = holdSeconds > 0f ? holdSeconds : takedownSlowSeconds + 0.15f;
+            takedownHold = Mathf.Max(takedownSlowSeconds + 0.25f, hold + 0.1f);
+            shotValid = false;
             var c = Cam;
             if (c == null || p == null || g == null) return;
-            Vector3 mid = (p.transform.position + g.transform.position) * 0.5f + Vector3.up * 1.0f;
-            Vector3 toG = g.transform.position - p.transform.position; toG.y = 0f;
+            Vector3 pp = playerAt ?? p.transform.position;
+            Vector3 mid = (pp + g.transform.position) * 0.5f + Vector3.up * 1.0f;
+            Vector3 toG = g.transform.position - pp; toG.y = 0f;
             toG = toG.sqrMagnitude > 0.001f ? toG.normalized : p.transform.forward;
             Vector3 side = Vector3.Cross(Vector3.up, toG);
             // 1) 플레이어 어깨 뒤 낮고 가깝게(방금 지나온 쪽이라 거의 비어 있음) 2) 반대 어깨 3) 측면
@@ -145,15 +169,94 @@ namespace ShadowProtocol
                 mid - side * 2.0f - toG * 0.6f,
             };
             if (sideFirst) cands = new[] { cands[2], cands[3], cands[0], cands[1] }; // 클립 암살: 찌르는 동작이 보이게 측면 먼저
+            Vector3 look = mid + Vector3.down * 0.15f + toG * 0.3f;
+            if (wound.HasValue)
+            {
+                // 2026-12-14: 칼과 상처가 화면에 보이게 — 상처를 화면 가운데에 두고 주인공 쪽에서 잡는다
+                // 자리는 상처 기준 그대로, 보는 곳만 탈 쪽으로 조금 옮긴다(상처만 보면 탈이 화면 위 · 옆으로 잘렸다)
+                cands = StabShotCands(wound.Value, toG, side, cands);
+                look = StabLook(wound.Value, pp);
+            }
             foreach (var pos in cands)
             {
                 if (Blocked(mid, pos - mid)) continue;
-                c.CinematicShot(pos, mid + Vector3.down * 0.15f + toG * 0.3f, takedownSlowSeconds + 0.15f);
+                c.CinematicShot(pos, look, hold);
+                shotPos = pos; shotLook = look; shotValid = true;
                 return;
             }
         }
 
+        Vector3 shotPos, shotLook;
+        bool shotValid;
+
+        /// <summary>
+        /// 찌르기 화면 자리 후보(2026-12-14 사진 검수: 옆 1.6m·뒤 0.35m 자리는 경비 몸·팔이 칼과 상처를 가렸다 — 경비가 화면 쪽에 더 가까웠다).
+        /// toG = 주인공 → 경비 수평 방향, side = 주인공의 오른쪽. 모두 경비보다 주인공 쪽(−toG)에 둔다:
+        /// ① 주인공 오른쪽 어깨 너머(칼 든 손이 화면 앞) ② 오른쪽 옆(주인공 쪽으로 물러난 자리) ③ 왼쪽 옆 ④ 왼쪽 어깨 너머, 그다음 예전 후보.
+        /// </summary>
+        static Vector3[] StabShotCands(Vector3 w, Vector3 toG, Vector3 side, Vector3[] rest)
+        {
+            var S = CombatSettings.Current;
+            Vector3 up = Vector3.up * S.stabCamUp;
+            var list = new System.Collections.Generic.List<Vector3>
+            {
+                w - toG * S.stabCamBack + side * S.stabCamSide + up,
+                w + side * S.stabCamSideDistance - toG * 0.7f + Vector3.up * 0.12f,
+                w - side * S.stabCamSideDistance - toG * 0.7f + Vector3.up * 0.12f,
+                w - toG * S.stabCamBack - side * S.stabCamSide + up,
+            };
+            if (rest != null) list.AddRange(rest);
+            return list.ToArray();
+        }
+
+        /// <summary>
+        /// 찌르는 순간(2026-12-14): 가까이 잡은 화면과 색감을 realSeconds(실제 시간) 더 붙든다.
+        /// 예전엔 화면이 시작부터 0.85초만 잡혀, 느린 화면 속에서 칼이 들어가는 순간쯤 이미 평소 화면으로 돌아가고 있었다.
+        /// look = 실제 상처 자리(있으면 그곳을 본다).
+        /// </summary>
+        /// playerPos·guardPos(찌르는 순간의 실제 자리)를 주면: 잡아 둔 화면이 경비 너머 쪽이라 상처가 경비 몸에 가리면(또는 화면이 안 잡혀 있으면)
+        /// 실제 자리 기준으로 주인공 쪽 자리를 다시 고른다(찌르는 순간의 화면 전환).
+        public void HoldTakedownShot(float realSeconds, Vector3? look = null, Vector3? playerPos = null, Vector3? guardPos = null)
+        {
+            takedownHold = Mathf.Max(takedownHold, realSeconds);
+            if (Cam == null) return;
+            if (look.HasValue && playerPos.HasValue && guardPos.HasValue)
+            {
+                Vector3 w = look.Value;
+                Vector3 toG = guardPos.Value - playerPos.Value; toG.y = 0f;
+                if (toG.sqrMagnitude > 0.001f)
+                {
+                    toG.Normalize();
+                    Vector3 fromW = shotPos - w; fromW.y = 0f;
+                    // 화면이 상처에서 경비 쪽(주인공 → 경비 방향)으로 넘어가 있으면 경비 몸이 가린다
+                    bool hidden = !shotValid || (fromW.sqrMagnitude > 0.001f && Vector3.Dot(fromW.normalized, toG) > -0.15f);
+                    if (hidden)
+                    {
+                        Vector3 mid = (playerPos.Value + guardPos.Value) * 0.5f + Vector3.up * 1.0f;
+                        foreach (var pos in StabShotCands(w, toG, Vector3.Cross(Vector3.up, toG), null))
+                        {
+                            if (Blocked(mid, pos - mid)) continue;
+                            shotPos = pos; shotValid = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!shotValid) return;
+            if (look.HasValue) shotLook = playerPos.HasValue ? StabLook(look.Value, playerPos.Value) : look.Value;
+            Cam.CinematicShot(shotPos, shotLook, realSeconds);
+        }
+
         public void Impact(float amount) { if (Cam != null) Cam.Shake(amount); }
+
+        /// <summary>주먹이 맞은 순간의 가까운 강조 화면(2026-12-14). 어느 타에 낼지 · 간격은 ThirdPersonCamera.PunchShot이 정한다.</summary>
+        public void PunchShot(Vector3 hitPoint, bool heavy, bool knockout) { if (Playing && Cam != null) Cam.PunchShot(hitPoint, heavy, knockout); }
+
+        /// <summary>찌르기 화면이 보는 곳: 상처에서 주인공 얼굴(탈) 쪽으로 stabCamLookToFace만큼 옮긴 자리 — 칼 쥔 손과 탈이 한 화면에 들게(2026-12-14)</summary>
+        static Vector3 StabLook(Vector3 wound, Vector3 playerFeet)
+        {
+            return Vector3.Lerp(wound, playerFeet + Vector3.up * 1.55f, Mathf.Clamp01(CombatSettings.Current.stabCamLookToFace));
+        }
 
         static bool Blocked(Vector3 from, Vector3 delta)
         {
@@ -203,16 +306,31 @@ namespace ShadowProtocol
             if (Playing)
             {
                 float target = Time.unscaledTime < slowUntil ? slowScale : 1f;
-                // 들어갈 때는 빠르게, 나올 때는 부드럽게
-                float rate = target < Time.timeScale ? 14f : 3.5f;
-                Time.timeScale = Mathf.MoveTowards(Time.timeScale, target, rate * udt);
+                if (Time.unscaledTime < stopUntil)
+                {
+                    // 히트스톱: 바로 멈춘다(느린 화면보다 더 느릴 때만)
+                    stopping = true;
+                    Time.timeScale = Mathf.Min(stopScale, target);
+                }
+                else if (stopping)
+                {
+                    // 히트스톱 끝: 느린 화면이 걸려 있으면 그 값으로, 아니면 바로 1로(질질 끌지 않게)
+                    stopping = false;
+                    Time.timeScale = target;
+                }
+                else
+                {
+                    // 들어갈 때는 빠르게, 나올 때는 부드럽게
+                    float rate = target < Time.timeScale ? 14f : 3.5f;
+                    Time.timeScale = Mathf.MoveTowards(Time.timeScale, target, rate * udt);
+                }
                 Time.fixedDeltaTime = baseFixedDt * Time.timeScale;
                 if (Time.unscaledTime >= slowUntil) slowScale = 1f;
             }
             else
             {
                 // 일시정지·결과 화면은 GameManager가 시간을 관리한다
-                slowUntil = 0f; slowScale = 1f;
+                slowUntil = 0f; slowScale = 1f; stopUntil = 0f; stopping = false;
                 if (Time.fixedDeltaTime != baseFixedDt && Time.timeScale >= 0.999f) Time.fixedDeltaTime = baseFixedDt;
             }
 

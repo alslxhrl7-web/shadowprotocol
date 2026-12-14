@@ -198,6 +198,13 @@ namespace ShadowProtocol
                 if (Mathf.Abs(mx) + Mathf.Abs(my) > 0.01f) lastLookInput = Time.unscaledTime;
                 yaw += mx * sens;
                 pitch -= my * sens * (GameSettings.InvertY ? -1f : 1f);
+                if (combatW > 0.01f)
+                {
+                    // 전투 가까운 화면도 마우스로 돈다(평소 시점과 같은 방향 · 같은 양)
+                    var cs = CombatSettings.Current;
+                    combatOrbit = Mathf.Clamp(combatOrbit + mx * sens, -cs.combatCamOrbitMax, cs.combatCamOrbitMax);
+                    combatPitch = Mathf.Clamp(combatPitch - my * sens * (GameSettings.InvertY ? -1f : 1f), -cs.combatCamPitchMax, cs.combatCamPitchMax);
+                }
                 float wheel = Input.GetAxis("Mouse ScrollWheel");
                 if (Mathf.Abs(wheel) > 0.0001f)
                     targetDist = Mathf.Clamp(targetDist - Mathf.Sign(wheel) * zoomStep, minDistance, maxDistance);
@@ -319,12 +326,14 @@ namespace ShadowProtocol
             Quaternion finalRot = rot;
             if (raise > 0.01f)
             {
-                // 들어 올린 만큼 플레이어를 내려다본다
-                Vector3 look = (shoulder + rot * Vector3.forward * 2f) - pos;
+                // 들어 올린 만큼 플레이어를 내려다본다. 2026-12-14 직접 플레이: 어깨 2m 앞을 보면 좁은 곳에서 높이 들린 카메라가
+                // 주인공을 화면 아래 끝(머리만)으로 밀어냈다 → 피벗(가슴) 조금 앞을 본다
+                Vector3 look = (smoothPivot + rot * Vector3.forward * 0.8f) - pos;
                 if (look.sqrMagnitude > 0.01f)
                     finalRot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), Mathf.Clamp01(raise / maxRaise));
             }
             if (handheld) ApplyHandheld(dt, aiming, ref pos, ref finalRot);
+            ApplyCombat(udt, aiming, ref pos, ref finalRot);
             ApplyShake(udt, ref finalRot);
             ApplyShot(udt, ref pos, ref finalRot);
             transform.SetPositionAndRotation(pos, finalRot);
@@ -335,7 +344,8 @@ namespace ShadowProtocol
             UpdateFades(smoothPivot, pos);
 
             float camToPivot = Vector3.Distance(pos, smoothPivot);
-            if (playerFade != null && camToPivot < fadePlayerDistance) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
+            // 전투 가까운 화면에서는 일부러 가까이 간 것이므로 주인공을 흐리게 하지 않는다(강조 화면 1.15m가 fadePlayerDistance 1.3m 안)
+            if (playerFade != null && camToPivot < fadePlayerDistance && combatW < 0.5f) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
             ShowPlayer(camToPivot > hidePlayerDistance);
         }
 
@@ -345,13 +355,13 @@ namespace ShadowProtocol
         [Tooltip("이동 방향 따라가기 최대 속도(도/초)")]
         public float followRate = 45f;
         [Tooltip("등 뒤 공간이 좁을 때 열린 쪽으로 돌리는 최대 속도(도/초)")]
-        public float feelerRate = 110f;
+        public float feelerRate = 35f; // 2026-12-14 직접 플레이: 110이면 부두 컨테이너 사이에서 카메라가 반 바퀴 돌아 W 방향이 뒤집혔다
         float lastLookInput = -99f;
 
         /// <summary>
         /// 카메라 더듬이와 이동 방향 따라가기. 마우스를 움직이는 동안(0.35초)은 손대지 않아 플레이어와 싸우지 않는다.
-        /// ① 더듬이: 지난 프레임 뒤 허용 거리가 1.6m보다 짧으면 시점 ±40° 뒤쪽 공간을 재서 넓은 쪽으로 돌린다.
-        /// ② 따라가기: 마우스를 followDelay 넘게 놓고 걸으면 이동 방향 뒤로 돈다(카메라 쪽으로 걸어올 때는 하지 않음).
+        /// ① 더듬이: 지난 프레임 뒤 허용 거리가 1.6m보다 짧으면 시점 ±40° 뒤쪽 공간을 재서 넓은 쪽으로 돌린다(앞쪽 50° 안으로 걸을 때만).
+        /// ② 따라가기: 마우스를 followDelay 넘게 놓고 앞쪽(80° 안)으로 걸으면 이동 방향 뒤로 돈다(옆·카메라 쪽으로 걸을 때는 하지 않음).
         /// </summary>
         void AutoSteer(float dt, bool aiming)
         {
@@ -373,15 +383,18 @@ namespace ShadowProtocol
                 if (Mathf.Abs(diff) > 0.3f)
                 {
                     float dir = Mathf.Sign(diff);
-                    // 이동 방향과 반대로 돌리면 앞이 안 보이므로, 이동 방향 쪽이거나 어긋남이 작을 때만
-                    if (dir * off >= 0f || Mathf.Abs(off) < 50f)
+                    // 앞쪽(50° 안)으로 걸을 때만. 2026-12-14 직접 플레이: 옆(D)으로 걸을 때도 "이동 방향 쪽"이라며 돌려
+                    // 입력 방향이 같이 돌아 울타리 쪽으로 휘어 갔고 끝내 카메라가 주인공 얼굴 앞으로 왔다
+                    if (Mathf.Abs(off) < 50f)
                         yaw += dir * feelerRate * tight * Mathf.Clamp01(Mathf.Abs(diff) / 1.5f) * dt;
                 }
             }
 
-            if (Time.unscaledTime - lastLookInput > followDelay && Mathf.Abs(off) > 12f && Mathf.Abs(off) < 135f)
+            // 2026-12-14 직접 플레이: 마우스 없이 A·D(옆)를 누르고 있으면 카메라가 이동 방향 뒤로 초당 45° 돌아 입력 방향도 같이 돌았다
+            // → 지름 4m 원을 돌며 제자리(A 8초에 몇 m). 옆으로 갈수록(cos(off) → 0) 따라가기를 줄이고 90° 넘으면 하지 않는다.
+            if (Time.unscaledTime - lastLookInput > followDelay && Mathf.Abs(off) > 12f && Mathf.Abs(off) < 80f)
             {
-                float k = followRate * Mathf.Clamp01(spd / Mathf.Max(0.1f, player.walkSpeed)) * dt;
+                float k = followRate * Mathf.Cos(off * Mathf.Deg2Rad) * Mathf.Clamp01(spd / Mathf.Max(0.1f, player.walkSpeed)) * dt;
                 yaw = Mathf.MoveTowardsAngle(yaw, moveYaw, k);
             }
         }
@@ -453,6 +466,242 @@ namespace ShadowProtocol
             if (look.sqrMagnitude < 0.0001f) return;
             pos = Vector3.Lerp(pos, shotPos, w);
             rot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), w);
+        }
+
+        // ---------------- 전투 가까운 화면(2026-12-14 사용자 지시 "싸울 때는 디테일 살린 거 보이게 주인공 클로즈업해서 보여줘") ----------------
+        // 전투 중인 경비가 가까이 있으면 평소 3인칭 화면 위에 「주인공 오른쪽 비스듬한 앞에서 상반신 + 상대」 화면을 섞는다(조절 값은 CombatSettings).
+        // - 평소 시점(yaw · pitch · 충돌)은 밑에서 그대로 돌고, 이동 입력 기준도 그 yaw다(MoveBasis) → 화면이 돌아도 W 방향이 뒤집히지 않는다.
+        // - 자리는 후보(오른쪽 → 왼쪽 → 더 옆 · 먼 자리 → 어깨 뒤) 가운데 벽 · 몸에 안 가리는 첫 자리. 쓰던 자리가 잠깐 가린 것으로는 옮기지 않고,
+        //   옮길 때는 각 · 거리를 부드럽게 돌린다. 쓸 자리가 없으면 평소 화면으로 돌아간다.
+        // - 시간은 모두 실제 시간(udt): 히트스톱으로 게임 시간이 멈춰도 밀고 들어간다.
+        static ThirdPersonCamera active;
+        void OnEnable() { active = this; }
+        void OnDisable() { if (active == this) active = null; }
+
+        /// <summary>
+        /// 이동 입력 기준(PlayerController · PlayerCombat 구르기). 전투 가까운 화면이 섞인 동안은 실제 카메라 방향이 아니라
+        /// 마우스 시점(yaw)을 준다 — 화면이 주인공 앞쪽으로 돌아가도 누르고 있던 방향이 뒤틀리지 않는다. 평소에는 false(예전처럼 카메라 방향).
+        /// </summary>
+        public static bool MoveBasis(out Vector3 forward, out Vector3 right)
+        {
+            forward = Vector3.forward; right = Vector3.right;
+            var c = active;
+            if (c == null || !c.isActiveAndEnabled || c.IsTopDown || c.combatW <= 0.001f) return false;
+            Quaternion q = Quaternion.Euler(0f, c.yaw, 0f);
+            forward = q * Vector3.forward; right = q * Vector3.right;
+            return true;
+        }
+
+        /// <summary>전투 가까운 화면이 섞인 정도(0 = 평소 3인칭, 1 = 다 들어감)</summary>
+        public float CombatWeight => combatW;
+        /// <summary>주먹 강조 화면이 섞인 정도(0~1)</summary>
+        public float PunchShotWeight => punchW;
+
+        float combatW, combatOrbit, combatPitch, combatSqueeze = 1f;
+        float foeAz, foeAzVel, foeDist, foeDistVel, combatRel, combatRelVel, combatScale = 1f, combatScaleVel, combatLen, combatBadTime, combatBetterTime;
+        int combatCand = -1;
+        bool combatLive;
+        GuardCombat combatFoe;
+        Vector3 foePos, combatOff, combatLookOff;
+        float foeSeen = -99f;
+        float punchUntil, punchW, lastPunchShot = -99f, lastAnyHit = -99f;
+        Vector3 punchPoint;
+        // 자리 후보: 쪽(+ 오른쪽 / − 왼쪽), 기본 각에 더하는 각(도), 거리 배율
+        static readonly float[] candSign = { 1f, -1f, 1f, -1f, 1f, -1f };
+        static readonly float[] candAdd = { 0f, 0f, 30f, 30f, 65f, 65f };
+        static readonly float[] candScale = { 1f, 1f, 1.12f, 1.12f, 1.25f, 1.25f };
+
+        /// <summary>
+        /// 주먹이 맞은 순간(PlayerCombat.DealHit → ActionDirector.PunchShot). 처음 타 · 연타 마지막 타 · 쓰러뜨리는 타만,
+        /// punchCamInterval 간격을 두고 탈 · 주먹 · 맞은 자리가 한 화면에 드는 더 가까운 자리로 잠깐 밀고 들어간다.
+        /// </summary>
+        public void PunchShot(Vector3 hitPoint, bool heavy, bool knockout)
+        {
+            var S = CombatSettings.Current;
+            float now = Time.unscaledTime;
+            bool first = now - lastAnyHit > S.punchCamFirstGap;
+            lastAnyHit = now;
+            if (!S.punchCam || !S.combatCam || combatW < 0.6f || !combatLive) return; // 가까운 화면이 들어와 있을 때만
+            if (!(first || heavy || knockout)) return;
+            if (now - lastPunchShot < S.punchCamInterval * (knockout ? 0.5f : 1f)) return;
+            lastPunchShot = now;
+            punchPoint = hitPoint;
+            punchUntil = now + S.punchCamIn + (knockout ? S.punchCamSecondsKnockout : heavy ? S.punchCamSecondsHeavy : S.punchCamSeconds);
+        }
+
+        void ApplyCombat(float udt, bool aiming, ref Vector3 pos, ref Quaternion rot)
+        {
+            var S = CombatSettings.Current;
+            var pc = PlayerCombat.Instance;
+            bool on = S.combatCam && pc != null && pc.InCombat && !aiming && GameManager.GameplayActive;
+            if (!on && combatW <= 0f) { combatLive = false; return; }
+
+            Vector3 feet = smoothPivot - Vector3.up * pivotHeight;
+            Vector3 F = feet + Vector3.up * S.combatCamLookHeight; // 주인공 가슴~목: 카메라가 도는 중심
+            if (on)
+            {
+                // 상대: 전투 중인 가장 가까운 경비(쓰던 상대를 조금 더 붙든다)
+                GuardCombat best = null; float bd = float.MaxValue;
+                float range = combatLive ? S.combatCamExitRange : S.combatCamEnterRange;
+                foreach (var g in GuardCombat.All)
+                {
+                    if (g == null || !g.Engaged || g.Guard.IsKnockedOut) continue;
+                    Vector3 d = g.transform.position - feet;
+                    if (Mathf.Abs(d.y) > S.heightTolerance) continue;
+                    d.y = 0f;
+                    float m = d.magnitude;
+                    if (m > range) continue;
+                    if (g == combatFoe) m -= 0.6f;
+                    if (m < bd) { bd = m; best = g; }
+                }
+                if (best != null) { combatFoe = best; foePos = best.transform.position; foeSeen = Time.unscaledTime; }
+                // 상대가 쓰러진 직후에는 그 자리를 잠깐 더 잡는다(쓰러지는 모습)
+                on = best != null || (combatLive && Time.unscaledTime - foeSeen < S.combatCamLinger);
+            }
+
+            if (on)
+            {
+                bool fresh = combatW <= 0.02f; // 새로 들어가는 중: 부드럽게 돌릴 이전 값이 없다
+                Vector3 toG = foePos - feet; toG.y = 0f;
+                float gd = toG.magnitude;
+                float wantAz = gd > 0.15f ? Mathf.Atan2(toG.x, toG.z) * Mathf.Rad2Deg : (fresh ? player.transform.eulerAngles.y : foeAz);
+                if (fresh)
+                {
+                    foeAz = wantAz; foeDist = gd; foeAzVel = foeDistVel = 0f;
+                    combatOrbit = combatPitch = 0f; combatCand = -1; combatBadTime = combatBetterTime = 0f; combatSqueeze = 1f;
+                }
+                else
+                {
+                    // 구르기로 상대를 돌아 들어가면 방향이 한 번에 뒤집힌다 → 따라 도는 속도를 제한
+                    foeAz = Mathf.SmoothDampAngle(foeAz, wantAz, ref foeAzVel, S.combatCamTurnTime, S.combatCamTurnMaxSpeed, udt);
+                    foeDist = Mathf.SmoothDamp(foeDist, gd, ref foeDistVel, 0.25f, Mathf.Infinity, udt);
+                }
+                // 상대가 멀면(다가오는 중) 비스듬한 앞에서는 상대가 화면 밖으로 나간다 → 멀수록 주인공 옆 · 어깨 뒤쪽으로 돌아 둘 다 잡는다
+                float angle = S.combatCamAngle + S.combatCamFarAngle * Mathf.InverseLerp(S.combatCamFarStart, S.combatCamFarEnd, foeDist);
+
+                // 자리 고르기: 쓰던 자리가 combatCamSwitchDelay 넘게 가릴 때만 옮긴다
+                float free = combatCand >= 0 ? CombatCandidate(combatCand, S, F, angle) : -1f;
+                combatBadTime = free < 0f ? combatBadTime + udt : 0f;
+                if (combatCand < 0 || combatBadTime >= S.combatCamSwitchDelay)
+                {
+                    int pick = -1;
+                    for (int i = 0; i < candSign.Length && pick < 0; i++)
+                        if (i != combatCand && CombatCandidate(i, S, F, angle) >= 0f) pick = i;
+                    if (pick >= 0) { combatCand = pick; combatBadTime = 0f; }
+                    else if (combatCand < 0 || combatBadTime > 0.4f) { on = false; combatCand = -1; } // 쓸 자리가 없다 → 평소 화면으로
+                }
+                else if (combatCand >= 2)
+                {
+                    // 먼 자리로 밀려나 있을 때: 가까운 자리(오른쪽 · 왼쪽)가 1초 넘게 계속 비어 있으면 돌아온다
+                    int back = CombatCandidate(0, S, F, angle) >= 0f ? 0 : CombatCandidate(1, S, F, angle) >= 0f ? 1 : -1;
+                    combatBetterTime = back >= 0 ? combatBetterTime + udt : 0f;
+                    if (back >= 0 && combatBetterTime > 1f) { combatCand = back; combatBetterTime = 0f; }
+                }
+
+                if (on)
+                {
+                    float wantRel = candSign[combatCand] * (angle + candAdd[combatCand]);
+                    if (fresh) { combatRel = wantRel; combatScale = candScale[combatCand]; combatRelVel = combatScaleVel = 0f; }
+                    else
+                    {
+                        combatRel = Mathf.SmoothDampAngle(combatRel, wantRel, ref combatRelVel, S.combatCamSwitchTime, Mathf.Infinity, udt);
+                        combatScale = Mathf.SmoothDamp(combatScale, candScale[combatCand], ref combatScaleVel, S.combatCamSwitchTime, Mathf.Infinity, udt);
+                    }
+                    Vector3 v = CombatOffset(S, foeAz + combatRel + combatOrbit, combatScale);
+                    float len = v.magnitude;
+                    Vector3 dir = v / len;
+                    // 벽은 항상 실제 자리에서 다시 잰다: 막히면 바로 당기고, 풀리면 천천히 물러난다(평소 화면과 같은 규칙)
+                    float fr = CastDistance(F, dir, len);
+                    combatLen = fresh || fr < combatLen ? fr : Mathf.Lerp(combatLen, fr, 1f - Mathf.Exp(-6f * udt));
+                    combatOff = dir * Mathf.Max(combatLen, 0.3f);
+                    combatLookOff = Quaternion.Euler(0f, foeAz, 0f) * Vector3.forward * (Mathf.Min(foeDist, 2.2f) * S.combatCamLookToFoe);
+                }
+            }
+            combatLive = on;
+            // 옮겨 가는 길이 벽에 눌려 얼굴 앞까지 당겨지면 그동안은 평소 화면 쪽으로 물러난다
+            combatSqueeze = Mathf.MoveTowards(combatSqueeze, Mathf.InverseLerp(0.55f, 0.95f, combatLen), udt * 6f);
+
+            combatW = Mathf.MoveTowards(combatW, on ? 1f : 0f, udt / Mathf.Max(0.05f, on ? S.combatCamBlendIn : S.combatCamBlendOut));
+            if (combatW <= 0f) { punchW = 0f; punchUntil = 0f; combatCand = -1; return; }
+
+            // 꺼지는 동안에도 주인공을 따라가게 자리는 주인공 기준으로 들고 있다
+            Vector3 cPos = F + combatOff;
+            Vector3 lookDir = F + combatLookOff - cPos;
+            Quaternion cRot = lookDir.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(lookDir, Vector3.up) : rot;
+
+            // 주먹 강조: 탈(머리)과 맞은 자리의 가운데로, 지금 화면 방향 그대로 밀고 들어간다
+            float pWant = on && Time.unscaledTime < punchUntil ? 1f : 0f;
+            punchW = Mathf.MoveTowards(punchW, pWant, udt / Mathf.Max(0.01f, pWant > punchW ? S.punchCamIn : S.punchCamOut));
+            if (punchW > 0.001f)
+            {
+                Vector3 M = Vector3.Lerp(F + Vector3.up * 0.2f, punchPoint, 0.5f);
+                Vector3 pd = cPos - M;
+                float pl = pd.magnitude;
+                if (pl > 0.05f)
+                {
+                    pd /= pl;
+                    float pf = Mathf.Max(0.5f, CastDistance(M, pd, Mathf.Min(S.punchCamDistance, pl), 0.12f));
+                    Vector3 pp = M + pd * pf;
+                    float k = Mathf.SmoothStep(0f, 1f, punchW);
+                    cRot = Quaternion.Slerp(cRot, Quaternion.LookRotation(M - pp, Vector3.up), k);
+                    cPos = Vector3.Lerp(cPos, pp, k);
+                }
+            }
+
+            float w = Mathf.SmoothStep(0f, 1f, combatW) * combatSqueeze;
+            pos = Vector3.Lerp(pos, cPos, w);
+            rot = Quaternion.Slerp(rot, cRot, w);
+            if (w > 0.001f && w < 0.999f)
+            {
+                // 섞이는 동안 지나가는 중간 자리가 벽 속이면 그 앞으로 당긴다
+                Vector3 t = pos - F;
+                float tl = t.magnitude;
+                if (tl > 0.4f)
+                {
+                    float f2 = CastDistance(F, t / tl, tl, 0.15f);
+                    if (f2 < tl - 0.05f && f2 > 0.3f) pos = F + t / tl * f2;
+                }
+            }
+        }
+
+        /// <summary>도는 중심(주인공 가슴)에서 카메라까지: 방위 az(도, 월드), 거리 배율. 마우스 위아래(combatPitch)는 높이로.</summary>
+        Vector3 CombatOffset(CombatSettings S, float az, float scale)
+        {
+            float d = Mathf.Max(0.5f, S.combatCamDistance * scale);
+            float h = Mathf.Max(0.35f - S.combatCamLookHeight, S.combatCamHeight + d * Mathf.Sin(combatPitch * Mathf.Deg2Rad)); // 바닥 밑으로는 안 간다
+            return Quaternion.Euler(0f, az, 0f) * Vector3.forward * d + Vector3.up * h;
+        }
+
+        /// <summary>후보 자리 i를 쓸 수 있나: 벽까지 빈 길이(m)를 돌려준다. 벽에 너무 당겨지거나, 상대가 벽 뒤로 가리거나, 몸이 가리면 −1.</summary>
+        float CombatCandidate(int i, CombatSettings S, Vector3 F, float angle)
+        {
+            Vector3 v = CombatOffset(S, foeAz + candSign[i] * (angle + candAdd[i]) + combatOrbit, candScale[i]);
+            float len = v.magnitude;
+            Vector3 dir = v / len;
+            float free = CastDistance(F, dir, len);
+            if (free < Mathf.Min(S.combatCamMinDistance, len - 0.05f)) return -1f;
+            Vector3 c = F + dir * free;
+            Vector3 chest = foePos + Vector3.up * 1.3f, tc = c - chest;
+            float tl = tc.magnitude;
+            if (tl > 0.2f && CastDistance(chest, tc / tl, tl, losRadius) < tl - 0.1f) return -1f; // 상대가 벽 · 기둥 뒤
+            Vector3 p = player.transform.position;
+            if (SegmentGapXZ(p, c, chest) < 0.3f) return -1f; // 주인공 몸이 상대를 가린다
+            foreach (var g in GuardCombat.All)
+            {
+                if (g == null || g.Guard.IsKnockedOut) continue;
+                Vector3 gp = g.transform.position;
+                if (Mathf.Abs(gp.y - p.y) > 1.5f) continue;
+                if (SegmentGapXZ(gp, c, F) < 0.36f) return -1f; // 경비 몸이 주인공을 가린다(카메라가 경비 몸속인 경우 포함)
+            }
+            return free;
+        }
+
+        /// <summary>위에서 봤을 때 점 q와 선분 a → b 사이 거리(m). b 쪽 끝 15%는 뺀다(b에 서 있는 대상 자신 · 바로 붙은 상대는 가림이 아니다).</summary>
+        static float SegmentGapXZ(Vector3 q, Vector3 a, Vector3 b)
+        {
+            Vector2 A = new Vector2(a.x, a.z), ab = new Vector2(b.x - a.x, b.z - a.z), aq = new Vector2(q.x - a.x, q.z - a.z);
+            float t = Mathf.Clamp(Vector2.Dot(aq, ab) / Mathf.Max(1e-4f, ab.sqrMagnitude), 0f, 0.85f);
+            return (ab * t - aq).magnitude;
         }
 
         [Header("핸드헬드(사실감)")]

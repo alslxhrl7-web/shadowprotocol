@@ -70,6 +70,9 @@ namespace ShadowProtocol.EditorTools
                 case "set":
                     SetField(arg);
                     break;
+                case "move": // move 경로 x y z yaw: 씬 물체 옮기고 씬 저장(2026-12-14 직접 플레이에서 찾은 막힌 골목)
+                    MoveObject(arg);
+                    break;
                 case "ghost7":
                     Log(ShadowProtocolGhost7.Import().Replace("\n", " | "));
                     break;
@@ -116,6 +119,21 @@ namespace ShadowProtocol.EditorTools
                 }
             }
             return $"무늬 없는 밝은 큰 면 {n}개: " + sb;
+        }
+
+        static void MoveObject(string arg)
+        {
+            var p = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length != 5) { Log("move 형식: move 경로 x y z yaw"); return; }
+            var go = GameObject.Find(p[0]);
+            if (go == null) { Log("없음: " + p[0]); return; }
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            Vector3 before = go.transform.position;
+            Undo.RecordObject(go.transform, "move");
+            go.transform.SetPositionAndRotation(new Vector3(float.Parse(p[1], inv), float.Parse(p[2], inv), float.Parse(p[3], inv)), Quaternion.Euler(0f, float.Parse(p[4], inv), 0f));
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(go.scene);
+            UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+            Log($"move {p[0]}: {before} → {go.transform.position}, 씬 저장");
         }
 
         static void SetField(string arg)

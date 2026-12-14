@@ -134,9 +134,14 @@ namespace ShadowProtocol
                 Knockouts = CheckpointData.Knockouts;
                 CombatKnockouts = CheckpointData.CombatKnockouts;
                 CombatDamage = CheckpointData.CombatDamage;
+                // 죽인 수 · 기절시킨 수는 체크포인트를 지날 때의 값으로 되돌린다(그 뒤에 한 일은 없던 일)
+                KillLedger.Reset();
+                for (int i = 0; i < CheckpointData.Kills; i++) KillLedger.Kill();
+                for (int i = 0; i < CheckpointData.FistKnockouts; i++) KillLedger.KnockOut();
                 if (tools != null) tools.Throwables = CheckpointData.Throwables;
                 ShowBanner("체크포인트에서 재시작: " + CheckpointData.Label, 3f);
             }
+            else KillLedger.Reset(); // 새 작전(브리핑의 작전 개시 · 처음부터 다시 · 타이틀에서 다시): 장부를 비운다
             PlayerBehaviorLog.Attempts++;
             SetFlow(FlowState.Playing);
             var tpc = FindAnyObjectByType<ThirdPersonCamera>();
@@ -259,6 +264,7 @@ namespace ShadowProtocol
         }
 
         // 결말 선택(2026-12-11, STORY.md 5판): 탈출 지점에서 기록을 마더에게 맡길지(1) 모두에게 공개할지(2) 고른다
+        // 6판(2026-12-14): 여기에 죽인 수가 얹힌다 — KillLedger.Kills 0명이면 「유령」, 1명 이상이면 「피의 밤」(StoryDirector.ToneTitle)
         /// <summary>0 = 아직 없음, 1 = 돌려줄 곳으로(마더에게 맡긴다), 2 = 모두가 보는 곳으로(모두에게 공개한다)</summary>
         public int Ending { get; private set; }
         public bool ChoiceOpen { get; private set; }
@@ -284,7 +290,7 @@ namespace ShadowProtocol
             if (!ChoiceOpen || result != Result.Playing) return;
             ChoiceOpen = false;
             Ending = Mathf.Clamp(ending, 1, 2);
-            Debug.Log($"[ShadowProtocol] 결말 선택: {Ending} ({StoryDirector.EndingTitles[Ending]})");
+            Debug.Log($"[ShadowProtocol] 결말 선택: {Ending} ({StoryDirector.EndingTitle(Ending)}) 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts}");
             Win();
         }
 
@@ -295,12 +301,12 @@ namespace ShadowProtocol
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             resultTimer = resultDelay * 0.75f;
-            ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitles[Ending] : "임무 성공", resultDelay);
+            ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitle(Ending) : "임무 성공", resultDelay);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.winSting, 0.9f);
             if (Ending > 0) VarcoSound.PlayUI("bike_leave", 0.8f);
             if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
-            Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 기절 {Knockouts}, 전투 {CombatKnockouts})");
+            Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 암살 {Knockouts}, 전투 {CombatKnockouts}, 죽임 {KillLedger.Kills}, 기절 {KillLedger.Knockouts})");
         }
 
         public void ShowBanner(string text, float seconds)
@@ -394,6 +400,8 @@ namespace ShadowProtocol
             CheckpointData.Knockouts = Knockouts;
             CheckpointData.CombatKnockouts = CombatKnockouts;
             CheckpointData.CombatDamage = CombatDamage;
+            CheckpointData.Kills = KillLedger.Kills;
+            CheckpointData.FistKnockouts = KillLedger.Knockouts;
             CheckpointData.SavedKeys.Add(key);
             ShowBanner("체크포인트 저장: " + label, 2.5f);
             var am = AudioManager.Instance;

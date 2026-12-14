@@ -145,7 +145,7 @@ namespace ShadowProtocol
             if (Dragging != null) Prompt = "[F] 내려놓기";
             else if (TakedownTarget != null) Prompt = "[E] 암살";
             else if (AirTarget != null) Prompt = "[E] 공중 암살";
-            else if (DragCandidate != null) Prompt = "[F] 기절한 경비 끌기";
+            else if (DragCandidate != null) Prompt = "[F] 쓰러진 경비 끌기";
             else
             {
                 var pi = PuzzleInteractable.Nearest(transform.position);
@@ -453,22 +453,72 @@ namespace ShadowProtocol
                 float dur = AirDuration(-(g.transform.position.y - transform.position.y));
                 g.FallDelay = Mathf.Max(0f, dur - ShadowProtocolAssassinTiming.GuardFallToChestDown);
                 SetGuardAnimSpeed(g, Mathf.Max(1f, ShadowProtocolAssassinTiming.GuardFallToChestDown / dur));
-                g.KnockOut(); StartCoroutine(AirAssassinRoutine(g, dur));
+                g.Kill(); StartCoroutine(AirAssassinRoutine(g, dur));
             }
             else if (HasAssassinClip())
             {
                 g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f // 찔린 뒤 잠깐 붙잡혀 있다가 쓰러짐
                     : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
-                g.KnockOut();
+                g.Kill();
                 // 2026-12-13: 등 뒤 판정을 2.4m로 넓혔다. 찌르기 클립은 약 1.5m 안에서 한 걸음에 붙는다 → 그보다 멀면 먼저 소리 없이 달려 붙는다
                 if (f.magnitude > ApproachStart) StartCoroutine(ApproachThenStab(g));
                 else StartCoroutine(GroundAssassinRoutine(g));
             }
-            else { g.FallDelay = TakedownDashTime + 0.06f; g.KnockOut(); StartCoroutine(TakedownRoutine(g)); }
+            else { g.FallDelay = TakedownDashTime + 0.06f; g.Kill(); StartCoroutine(TakedownRoutine(g)); }
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
             if (GameManager.Instance != null) GameManager.Instance.RegisterKnockout();
+            KillLedger.Kill(); // 2026-12-14: 칼 = 죽임(등 뒤 E·공중 암살). 위에서 g.Kill()로 죽은 경비 표시(IsDead)
             Debug.Log($"[ShadowProtocol] 제압: {g.name} ({g.transform.position.x:0.0}, {g.transform.position.z:0.0})");
             TakedownTarget = null;
+            return true;
+        }
+
+        // ---------------- 전투 마무리 찌르기(2026-12-14, 전투 중 E: PlayerCombat이 부른다) ----------------
+        // 경비가 비틀거리거나 체력이 낮을 때 칼을 뽑아 옆구리를 찌른다(칼 = 죽임).
+        // 정면에서 찌르면 앞으로 쓰러지는 경비가 주인공과 겹친다 → 가까운 쪽 옆구리로 파고든다(경비는 주인공 앞을 가로질러 쓰러진다).
+        static readonly float[] FinisherSides = { 70f, -70f, 35f, -35f, 0f, 110f, -110f };
+
+        /// <summary>경비 기준 찌를 자리 방향(경비 → 주인공이 설 곳): 주인공에게 가까운 옆구리부터, 벽·상자와 겹치지 않는 곳</summary>
+        Vector3 FinisherDir(GuardAI g, float dist)
+        {
+            Transform gt = g.transform;
+            Vector3 toMe = transform.position - gt.position; toMe.y = 0f;
+            toMe = toMe.sqrMagnitude > 0.001f ? toMe.normalized : gt.forward;
+            float near = Vector3.Dot(toMe, gt.right) >= 0f ? 1f : -1f; // 주인공이 경비의 오른쪽에 있으면 오른 옆구리
+            float r = cc != null ? cc.radius : 0.3f, half = cc != null ? Mathf.Max(0f, cc.height * 0.5f - r) : 0.6f;
+            Vector3 center = cc != null ? cc.center : Vector3.up * 0.9f;
+            foreach (float a in FinisherSides)
+            {
+                Vector3 d = Quaternion.AngleAxis(a * near, Vector3.up) * gt.forward;
+                Vector3 c = gt.position + d * dist + center + Vector3.up * 0.05f;
+                bool free = true;
+                foreach (var col in Physics.OverlapCapsule(c + Vector3.up * half, c - Vector3.up * half, r, ~0, QueryTriggerInteraction.Ignore))
+                    if (!IsCharacter(col)) { free = false; break; }
+                if (free && SegmentClear(transform.position + Vector3.up * 0.9f, gt.position + d * dist + Vector3.up * 0.9f)) return d;
+            }
+            return toMe;
+        }
+
+        /// <summary>전투 마무리 찌르기. 시작했으면 true(그동안 InTakedown, 조작 잠김·무적).</summary>
+        public bool CombatFinisher(GuardCombat gc)
+        {
+            if (gc == null || InTakedown || Dragging != null) return false;
+            GuardAI g = gc.Guard;
+            if (g == null || g.IsKnockedOut) return false;
+            bool clip = HasAssassinClip();
+            float dist = !clip ? 0.42f : hasStandStab ? ShadowProtocolStandStabTiming.GuardDistance : 0.55f;
+            Vector3 side = FinisherDir(g, dist);
+            // 판정(죽음)은 바로, 쓰러지는 모습은 찌르는 순간에(등 뒤 암살과 같은 방식)
+            g.FallDelay = !clip ? TakedownDashTime + 0.06f
+                : hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f
+                : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
+            gc.MarkKilled();
+            g.Kill();
+            StartCoroutine(clip ? GroundAssassinRoutine(g, side) : TakedownRoutine(g, side));
+            NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
+            KillLedger.Kill();
+            if (GameManager.Instance != null) GameManager.Instance.RegisterCombatKnockout(); // 전투로 쓰러뜨린 수(감점)는 그대로 센다
+            Debug.Log($"[ShadowProtocol] 마무리 찌르기: {g.name} ({g.transform.position.x:0.0}, {g.transform.position.z:0.0})");
             return true;
         }
 
@@ -505,7 +555,7 @@ namespace ShadowProtocol
         /// 암살 연출(어쌔신 크리드 참고): 슬로모션·측면 클로즈업 속에서 경비 등 뒤로 짧게 돌진 →
         /// 내려치는 순간 타격음·화면 흔들림, 경비가 쓰러진다. 그동안 조작은 잠근다.
         /// </summary>
-        System.Collections.IEnumerator TakedownRoutine(GuardAI g)
+        System.Collections.IEnumerator TakedownRoutine(GuardAI g, Vector3? side = null)
         {
             InTakedown = true;
             bool prevInput = player.InputEnabled;
@@ -516,7 +566,7 @@ namespace ShadowProtocol
 
             var cc = player.GetComponent<CharacterController>();
             Vector3 start = transform.position;
-            Vector3 gb = g.transform.position - g.transform.forward * 0.42f; // 경비 등 바로 뒤(손이 입·목에 닿는 거리)
+            Vector3 gb = g.transform.position + (side ?? -g.transform.forward) * 0.42f; // 경비 등 바로 뒤(손이 입·목에 닿는 거리). 마무리 찌르기는 옆구리 쪽
             gb.y = start.y;
             float t = 0f;
             while (t < TakedownDashTime && g != null)
@@ -535,6 +585,7 @@ namespace ShadowProtocol
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
             ActionDirector.Instance.Impact(1f);
+            ActionDirector.Instance.HitStop(CombatSettings.Current.stabHitStop, CombatSettings.Current.hitStopScale);
 
             yield return new WaitForSeconds(0.22f);
             // 쓰러지는 몸에 겹치지 않게 반 걸음 물러난다
@@ -561,18 +612,50 @@ namespace ShadowProtocol
         /// 등 뒤 암살(클립): 로봇의 "뛰어올라 찌르기"를 짧은 도약(58프레임)부터 재생하며 경비 등 뒤로 뛰어들어,
         /// 75프레임에 경비를 바닥으로 누르며 찌른다. 쓰러지는 모습도 그 순간에 시작.
         /// </summary>
-        System.Collections.IEnumerator GroundAssassinRoutine(GuardAI g)
+        // ---------------- 칼끝 맞춤(2026-12-14 "빈 공간을 찌르지 않게") ----------------
+        /// <summary>서서 찌르기 클립에서 찌르는 순간 칼끝이 주인공 발밑에서 앞으로 나간 거리(m). 처음 찌를 때 재고(그 전엔 NaN), 다음부터 설 자리를 이 값으로 정한다.</summary>
+        static float stabReach = float.NaN;
+
+        /// <summary>from 쪽에서 본 경비 몸통 겉면 반지름(m): 앞뒤는 얇고 옆은 넓다(CombatSettings.stabTorsoRadiusFront·Side).
+        /// 2026-12-14 사진 검수: 0.11/0.17은 장갑 입은 경비 겉면보다 작아, "칼끝 7cm 안"으로 맞추면 18cm 칼날이 통째로 묻히고 주먹이 허리띠에 닿았다</summary>
+        static float TorsoRadius(GuardAI g, Vector3 seenFrom)
         {
+            var S = CombatSettings.Current;
+            seenFrom.y = 0f;
+            return Mathf.Lerp(S.stabTorsoRadiusFront, S.stabTorsoRadiusSide, seenFrom.sqrMagnitude > 1e-6f ? Mathf.Abs(Vector3.Dot(seenFrom.normalized, g.transform.right)) : 0f);
+        }
+
+        /// <summary>서서 찌르기에서 경비 중심까지 설 거리: 잰 칼끝 거리가 있으면 칼끝이 몸통 표면 안 stabDepth에 오게, 없으면 클립 기준값</summary>
+        static float StandStabDistance(GuardAI g, Vector3 seenFrom)
+        {
+            float d0 = ShadowProtocolStandStabTiming.GuardDistance;
+            if (float.IsNaN(stabReach)) return d0;
+            return Mathf.Clamp(stabReach + TorsoRadius(g, seenFrom) - CombatSettings.Current.stabDepth, d0 - 0.2f, d0 + 0.25f);
+        }
+
+        /// <summary>경비 몸통 중심(가슴 뼈, 높이는 y에 맞춤)</summary>
+        static Vector3 TorsoCenter(GuardAI g, float y)
+        {
+            Vector3 c = g.Combat != null ? g.Combat.AimCenter(false) : g.transform.position;
+            c.y = y;
+            return c;
+        }
+
+        /// side = 경비 기준 주인공이 설 쪽(없으면 등 뒤). 전투 마무리 찌르기는 옆구리 쪽을 준다.
+        System.Collections.IEnumerator GroundAssassinRoutine(GuardAI g, Vector3? side = null)
+        {
+            Vector3 sideDir = side ?? -g.transform.forward;
             if (hasStandStab)
             {
                 // 서서 찌르기(2026-12-03): 처음부터 재생, 한 걸음 들어가며(클립 0~8) 경비 중심 0.67m 뒤로 붙고 13프레임에 찌른다
-                Vector3 at = g.transform.position - g.transform.forward * ShadowProtocolStandStabTiming.GuardDistance;
+                // 2026-12-14: 한 번 찌르고 나면 잰 칼끝 거리(stabReach)로 설 자리를 정해 칼끝이 몸통 안 stabDepth에 온다(첫 번째는 찌르는 순간 맞춤)
+                Vector3 at = g.transform.position + sideDir * StandStabDistance(g, sideDir);
                 return AssassinRoutine(g, HAssassinGround, ShadowProtocolStandStabTiming.Speed, ShadowProtocolStandStabTiming.ToImpact, ShadowProtocolStandStabTiming.ToExit, at, 0f, 0f);
             }
             float s = ShadowProtocolAssassinTiming.Speed;
             float impact = ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, s);
             float exit = ShadowProtocolAssassinTiming.ToExit(ShadowProtocolAssassinTiming.GroundStartFrame, s);
-            Vector3 dest = g.transform.position - g.transform.forward * 0.55f;
+            Vector3 dest = g.transform.position + sideDir * 0.55f;
             return AssassinRoutine(g, HAssassinGround, s, impact, exit, dest, 0f, ShadowProtocolAssassinTiming.ToProps(ShadowProtocolAssassinTiming.GroundStartFrame, s));
         }
 
@@ -636,7 +719,20 @@ namespace ShadowProtocol
             player.InputEnabled = false;
             player.MotionLocked = true;
             if (pose != null) { pose.overlaySuppressed = trigger != 0; pose.clipTakedown = trigger != 0 && trigger == HAssassinGround; } // 클립이 자세를 맡는다(없으면 절차적 팔). clipTakedown: 지상만 발 고정을 천천히 놓음
-            ActionDirector.Instance.Takedown(player, g, trigger != 0);
+            // 2026-12-14: 서서 찌르기는 칼이 들어갈 자리(몸통, 찌르는 쪽 표면)를 화면 가운데에 두고, 찌를 때 설 자리 기준으로 측면을 잡는다
+            bool standStab = trigger != 0 && trigger == HAssassinGround && hasStandStab && hop <= 0f;
+            if (standStab)
+            {
+                Vector3 fromG = dest - g.transform.position; fromG.y = 0f;
+                // 2026-12-14 사진 검수: 칼끝 높이는 옆구리(경비 발밑 + stabHeight). 자세 코드가 찌르는 순간 칼끝을 이 높이에, 칼날을 몸통 쪽으로 맞춘다
+                Vector3 stabCenter = TorsoCenter(g, g.transform.position.y + CombatSettings.Current.stabHeight);
+                Vector3 woundGuess = stabCenter + (fromG.sqrMagnitude > 0.001f ? fromG.normalized * TorsoRadius(g, fromG) : Vector3.zero);
+                if (pose != null) pose.BeginStabAim(stabCenter, impact);
+                // 가까운 화면은 찌르는 순간까지 붙든다(느린 화면 속이라 실제 시간으로는 impact ÷ 배율쯤 — 예전 0.85초는 찌르기 전에 끝나 평소 화면으로 돌아갔다가 다시 잡혔다)
+                var ad = ActionDirector.Instance;
+                ad.Takedown(player, g, true, woundGuess, dest, impact / Mathf.Max(0.1f, ad.takedownSlowScale) + 0.4f);
+            }
+            else ActionDirector.Instance.Takedown(player, g, trigger != 0);
             if (trigger != 0 && assassinAnim != null)
             {
                 assassinAnim.SetFloat(HAssassinSpeed, speed);
@@ -701,19 +797,82 @@ namespace ShadowProtocol
             }
             if (assassinEase && assassinAnim != null) { assassinAnim.speed = 1f; assassinEase = false; }
             transform.position = dest;
-            if (cc != null) cc.enabled = ccWas;
             if (propsAt >= 0f) ShowStabProps(true);
+
+            // ---- 2026-12-14 찌르는 느낌: 칼끝을 몸에 맞춘다 ----
+            // 서서 찌르기: 찌르는 순간 칼끝이 몸통 표면에서 stabDepth 안쪽에 오도록 주인공을 앞뒤(와 조금 좌우)로 옮긴다(세 프레임에 나눠, 최대 stabAlignMax).
+            // 잰 칼끝 거리는 기억해 다음부터는 처음부터 맞는 자리에 선다.
+            var CS = CombatSettings.Current;
+            Vector3 knifeTip = Vector3.zero, bladeDir = transform.forward;
+            bool haveTip = g != null && stabProps != null && stabProps.Shown && stabProps.KnifeTip(out knifeTip, out bladeDir);
+            if (haveTip && standStab)
+            {
+                Vector3 fwd = transform.forward; fwd.y = 0f; fwd.Normalize();
+                Vector3 rightDir = Vector3.Cross(Vector3.up, fwd);
+                Vector3 reach = knifeTip - transform.position; reach.y = 0f;
+                float reachF = Vector3.Dot(reach, fwd);
+                if (reachF > 0.2f && reachF < 1.2f) stabReach = reachF; // 말이 되는 값만 기억
+                Vector3 to = TorsoCenter(g, knifeTip.y) - knifeTip;
+                if (to.magnitude < 0.7f)
+                {
+                    float radius = TorsoRadius(g, -fwd);
+                    float gapF = Mathf.Clamp(Vector3.Dot(to, fwd) - (radius - CS.stabDepth), -CS.stabAlignMax, CS.stabAlignMax);
+                    float lat = Vector3.Dot(to, rightDir);
+                    float gapR = Mathf.Abs(lat) > 0.06f ? Mathf.Clamp(lat - Mathf.Sign(lat) * 0.06f, -0.12f, 0.12f) : 0f; // 칼끝이 몸통 가운데 6cm 안이면 그대로
+                    Vector3 shift = fwd * gapF + rightDir * gapR;
+                    if (shift.magnitude > 0.015f)
+                    {
+                        Vector3 p0 = transform.position;
+                        const float alignTime = 0.05f;
+                        for (float at = 0f; at < alignTime && g != null; )
+                        {
+                            at += Time.unscaledDeltaTime; // 느린 화면 속이라 실제 시간으로(약 세 프레임)
+                            transform.position = p0 + shift * Mathf.Clamp01(at / alignTime);
+                            yield return null;
+                        }
+                        transform.position = p0 + shift;
+                        dest = transform.position;
+                        stabProps.KnifeTip(out knifeTip, out bladeDir);
+                    }
+                }
+            }
+            if (cc != null) cc.enabled = ccWas;
 
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
-            ActionDirector.Instance.Impact(hop > 0f ? 1.3f : 1f);
+            ActionDirector.Instance.Impact(hop > 0f ? 1.3f : CS.shakeStab);
+            // 상처 자리: 칼끝(몸통 밖이면 몸통 표면으로 당김). 칼이 없으면 오른손
+            Vector3 wound = Vector3.zero;
+            bool haveWound = false;
+            if (g != null && haveTip)
+            {
+                wound = knifeTip;
+                if (hop <= 0f)
+                {
+                    Vector3 c = TorsoCenter(g, knifeTip.y), off = knifeTip - c;
+                    float r = TorsoRadius(g, off);
+                    if (off.magnitude > r) wound = c + off.normalized * r;
+                }
+                haveWound = true;
+            }
+            // 찌르는 순간: 긴 시간 멈춤 → 느린 화면, 가까운 화면을 상처에 붙들고, 경비는 상처를 움켜쥔다
+            ActionDirector.Instance.HitStop(CS.stabHitStop, CS.hitStopScale);
+            ActionDirector.Instance.SlowMo(CS.stabSlowScale, CS.stabHitStop + CS.stabSlowSeconds);
+            if (standStab && haveWound && g != null) ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, wound, transform.position, g.transform.position);
+            else ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, haveWound && hop <= 0f ? wound : (Vector3?)null);
+            if (g != null && hop <= 0f)
+            {
+                var gPose = g.Combat != null ? g.Combat.Pose : g.GetComponentInChildren<CharacterProceduralPose>();
+                if (gPose != null) gPose.Wound(haveWound ? wound : g.transform.position + Vector3.up * 1.1f, transform.forward);
+            }
             if (g != null)
             {
                 // 칼끝(로봇 오른손: 75프레임에 상대를 바닥에 누르고 찌르는 자리) 조금 위에서 작은 피 튀김(설정에서 끌 수 있음).
                 // 카메라 쪽 위로 튀게 해 로봇 몸에 가리지 않게 한다.
                 Transform hand = assassinAnim != null && assassinAnim.isHuman ? assassinAnim.GetBoneTransform(HumanBodyBones.RightHand) : null;
                 Vector3 at = (hand != null ? hand.position : g.transform.position + Vector3.up * 1.0f) + Vector3.up * (hop > 0f ? 0.25f : 0.03f); // 공중: 바닥에 누른 자리 조금 위, 지상: 등 가슴 높이 칼끝
+                if (haveWound) at = wound + Vector3.up * (hop > 0f ? 0.2f : 0.02f); // 2026-12-14: 실제 칼끝·상처 자리에서
                 Vector3 toCam = Camera.main != null ? Camera.main.transform.position - at : -transform.forward;
                 toCam.y = 0f;
                 BloodFx.Spray(at, toCam.normalized * 0.6f + Vector3.up);
@@ -722,7 +881,7 @@ namespace ShadowProtocol
             float rest = Mathf.Max(0.2f, exit - impact);
             yield return new WaitForSeconds(rest);
             ShowStabProps(false);
-            if (pose != null) { pose.overlaySuppressed = false; pose.clipTakedown = false; }
+            if (pose != null) { pose.overlaySuppressed = false; pose.clipTakedown = false; pose.EndStabAim(); }
             player.MotionLocked = false;
             player.ResetMotion();
             if (GameManager.GameplayActive) player.InputEnabled = prevInput;

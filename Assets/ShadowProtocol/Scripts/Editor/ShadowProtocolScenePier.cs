@@ -55,6 +55,7 @@ namespace ShadowProtocol.EditorTools
             PierYard(g, col);
             PierBike(g);
             PierLights(g, col);
+            ShadowProtocolPierProps.Apply(false); // 2026-12-14 오토바이·사다리·철문 → Blender 모델
             PierMoveStart();
             PierNavMesh();
             Debug.Log("[ShadowProtocol] 부두: 안벽·바다·화물선·크레인·야적 컨테이너·출입문·오토바이, 시작·탈출 지점 이동, 길찾기 다시 구움");
@@ -261,6 +262,24 @@ namespace ShadowProtocol.EditorTools
             var warn = SPP.LitMat("PierWarnYellow", new Color(0.62f, 0.47f, 0.06f), 0.1f, 0.35f);
             PierBox(gate, "GateHeader", new Vector3(-40.4f, 2.62f, (GateZ0 + GateZ1) * 0.5f), new Vector3(0.1f, 0.1f, GateZ1 - GateZ0 + 0.2f), steel, true);
             PierBox(gate, "GateSign", new Vector3(-40.47f, 2.35f, (GateZ0 + GateZ1) * 0.5f), new Vector3(0.03f, 0.32f, 1.6f), warn, true);
+            EnsureGateHeaderCollider();
+        }
+
+        /// <summary>문틀 위 가로대·표지에 충돌체를 단다(키 2.19m부터라 사람은 안 닿는다).
+        /// 2026-12-14 직접 플레이: 문을 지날 때 양옆 경계벽에 막힌 카메라가 위로 들리며 충돌체 없는 표지 바로 뒤로 들어가
+        /// 화면이 "관계자 외 출입금지" 판으로 가득 차고 주인공이 안 보였다 → 카메라가 가로대 아래에 머물게 한다</summary>
+        public static string EnsureGateHeaderCollider()
+        {
+            var gate = GameObject.Find("ScenePolish/Pier/Gate");
+            if (gate == null) return "문 없음";
+            var t = gate.transform.Find("GateHeaderCol");
+            if (t == null) { t = new GameObject("GateHeaderCol").transform; t.SetParent(gate.transform, false); }
+            t.position = new Vector3(-40.42f, 2.45f, (GateZ0 + GateZ1) * 0.5f);
+            t.rotation = Quaternion.identity; t.localScale = Vector3.one;
+            var bc = t.GetComponent<BoxCollider>(); if (bc == null) bc = t.gameObject.AddComponent<BoxCollider>(); // 편집기의 가짜 null 때문에 ?? 를 쓰지 않는다
+            bc.center = Vector3.zero; bc.size = new Vector3(0.3f, 0.52f, GateZ1 - GateZ0 + 0.2f);
+            EditorUtility.SetDirty(t.gameObject);
+            return $"문 가로대 충돌체 {t.position} 크기 {bc.size}";
         }
 
         // ---------------------------------------------------------------- 부두 바닥·안벽
@@ -826,7 +845,8 @@ namespace ShadowProtocol.EditorTools
             PlaceProp(col, "pallets", "Pier_Pallets", new Vector3(-52.6f, 0f, 11.6f), 20f, true, null, 0f);
             PlaceProp(col, "drums", "Pier_Drums", new Vector3(-58.4f, 0f, -4.6f), 0f, true, null, 0f);
             PlaceProp(col, "tarp", "Pier_Tarp", new Vector3(-45.8f, 0f, 15.6f), 0f, true, null, 0f);
-            PlaceProp(col, "pallets", "Pier_Pallets2", new Vector3(-46.2f, 0f, -16.6f), 90f, true, null, 0f);
+            // 2026-12-14 직접 플레이: (-46.2, -16.6)이면 남쪽 벽과 가운데 더미 사이 1.7m 골목 입구를 막아 틈 0.6m — 지나갈 듯 보여 끼었다 → 남쪽 벽 앞으로
+            PlaceProp(col, "pallets", "Pier_Pallets2", new Vector3(-49.4f, 0f, -17.15f), 0f, true, null, 0f);
         }
 
         // ---------------------------------------------------------------- 마더의 오토바이(탈출 지점)·안벽 사다리

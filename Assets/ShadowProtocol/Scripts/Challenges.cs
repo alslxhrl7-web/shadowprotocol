@@ -9,6 +9,8 @@ namespace ShadowProtocol
     /// 잠입 액션 장르의 숙련 과제처럼 서로 부딪히는 목표(아무도 안 쓰러뜨리기 ↔ 사냥꾼, 쪽지 다 읽기 ↔ 기준 시간)를 둬서
     /// 한 번에 다 깰 수 없게 했다. 승리 순간 <see cref="Record"/>가 한 번 판정·저장하고, 결과 화면·타이틀은 읽기만 한다.
     /// 자동 시험(배치 모드·-autotest)에서는 판정·표시는 하되 저장하지 않는다(사용자 기록을 더럽히지 않게).
+    /// 2026-12-14(이야기 6판, 칼 = 죽임 · 주먹 = 기절): 「빈 칼집」(아무도 죽이지 않기) · 「두 개의 밤」(유령 · 피의 밤 결말 모두)을 뒤에 붙였다.
+    /// 저장된 비트 순서를 지키려고 앞의 일곱 개는 자리를 그대로 두고 이름 · 설명만 고쳤다(결말 이름 「유령」과 겹치던 첫 과제는 「발자국 없음」으로).
     /// </summary>
     public static class Challenges
     {
@@ -16,16 +18,18 @@ namespace ShadowProtocol
 
         public static readonly Def[] All =
         {
-            new Def { name = "유령", desc = "한 번도 들키지 않고 탈출" },
-            new Def { name = "그림자", desc = "아무도 쓰러뜨리지 않고 탈출" },
+            new Def { name = "발자국 없음", desc = "한 번도 들키지 않고 탈출" },
+            new Def { name = "그림자", desc = "아무도 죽이지도 기절시키지도 않고 탈출" },
             new Def { name = "번개 손", desc = "3분 30초 안에 탈출" },
             new Def { name = "기록 수집가", desc = "쪽지를 모두 읽고 탈출" },
             new Def { name = "휘파람 연주자", desc = "휘파람으로 경비를 2번 불러내기" },
-            new Def { name = "사냥꾼", desc = "경비 4명을 몰래 제압" },
-            new Def { name = "두 개의 결말", desc = "두 결말을 모두 보기" },
+            new Def { name = "사냥꾼", desc = "경비 4명을 등 뒤에서 암살" },
+            new Def { name = "두 개의 결말", desc = "기록을 보낼 두 곳을 모두 보기" },
+            new Def { name = "빈 칼집", desc = "아무도 죽이지 않고 탈출" },
+            new Def { name = "두 개의 밤", desc = "유령 결말과 피의 밤 결말을 모두 보기" },
         };
 
-        const string KeyMask = "sp.ach", KeyBestTime = "sp.best.time", KeyBestGrade = "sp.best.grade", KeyEndings = "sp.endings";
+        const string KeyMask = "sp.ach", KeyBestTime = "sp.best.time", KeyBestGrade = "sp.best.grade", KeyEndings = "sp.endings", KeyTones = "sp.tones";
         static readonly string[] GradeOrder = { "C", "B", "A", "S" };
 
         /// <summary>이번 판에 달성한 과제(비트)</summary>
@@ -52,15 +56,19 @@ namespace ShadowProtocol
             if (gm == null) return;
             int notesTotal = UnityEngine.Object.FindObjectsByType<CodeNote>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
             int endings = PlayerPrefs.GetInt(KeyEndings, 0) | (gm.Ending > 0 ? 1 << gm.Ending : 0);
+            // 그 밤의 이름(죽인 수): 비트 1 = 유령(0명), 비트 2 = 피의 밤(1명 이상). 결말을 고르고 끝낸 판만 센다
+            int tones = PlayerPrefs.GetInt(KeyTones, 0) | (gm.Ending > 0 ? (KillLedger.Kills == 0 ? 1 : 2) : 0);
             bool[] done =
             {
                 gm.Detections == 0,
-                gm.Knockouts == 0 && gm.CombatKnockouts == 0,
+                gm.Knockouts == 0 && gm.CombatKnockouts == 0 && KillLedger.Kills == 0 && KillLedger.Knockouts == 0,
                 gm.Elapsed <= gm.parTime,
                 notesTotal > 0 && PuzzleState.NotesRead.Count >= notesTotal,
                 WhistleLures >= 2,
                 gm.Knockouts >= 4,
                 (endings & 6) == 6,
+                KillLedger.Kills == 0,
+                (tones & 3) == 3,
             };
             int run = 0;
             for (int i = 0; i < done.Length; i++) if (done[i]) run |= 1 << i;
@@ -73,10 +81,11 @@ namespace ShadowProtocol
             int g = Array.IndexOf(GradeOrder, gm.Grade);
             NewBestGrade = g > PlayerPrefs.GetInt(KeyBestGrade, -1);
 
-            Debug.Log($"[Challenges] 이번 판 {Count(run)}/{All.Length}(새로 {Count(NewMask)}) 쪽지 {PuzzleState.NotesRead.Count}/{notesTotal} 휘파람 유인 {WhistleLures} 결말 비트 {endings}");
+            Debug.Log($"[Challenges] 이번 판 {Count(run)}/{All.Length}(새로 {Count(NewMask)}) 쪽지 {PuzzleState.NotesRead.Count}/{notesTotal} 휘파람 유인 {WhistleLures} 결말 비트 {endings} 밤 비트 {tones} 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts}");
             if (Testing) return;
             PlayerPrefs.SetInt(KeyMask, saved | run);
             PlayerPrefs.SetInt(KeyEndings, endings);
+            PlayerPrefs.SetInt(KeyTones, tones);
             if (NewBestTime) PlayerPrefs.SetFloat(KeyBestTime, gm.Elapsed);
             if (NewBestGrade) PlayerPrefs.SetInt(KeyBestGrade, g);
             PlayerPrefs.Save();

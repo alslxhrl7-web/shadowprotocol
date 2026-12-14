@@ -9,7 +9,7 @@ namespace ShadowProtocol
     /// Humanoid면 Animator.GetBoneTransform, 아니면 본 이름으로 찾는다.
     /// 모델 루트(캐릭터 오브젝트의 자식)에 붙인다.
     /// </summary>
-    public class CharacterProceduralPose : MonoBehaviour
+    public partial class CharacterProceduralPose : MonoBehaviour
     {
         [Tooltip("이동 속도를 잴 대상. 비우면 부모")]
         public Transform mover;
@@ -299,6 +299,7 @@ namespace ShadowProtocol
             if (head != null) { guardHeadCorr = Quaternion.Slerp(guardHeadCorr, head.localRotation * Quaternion.Inverse(headIn), kc); head.localRotation = guardHeadCorr * headIn; }
             if (neck != null) { guardNeckCorr = Quaternion.Slerp(guardNeckCorr, neck.localRotation * Quaternion.Inverse(neckIn), kc); neck.localRotation = guardNeckCorr * neckIn; }
             ClampMuscles(footLimits);
+            ApplyWoundClutch(dt); // 2026-12-14: 찔린 경비가 상처를 움켜쥔다
             GuardDragLift(dt); // 끌려가는 상체 들기는 범위 보정 뒤(바깥 힘 — 범위 보정이 척추 굽힘을 되돌려 목이 손에 못 미쳤다, 끌기 1차 8cm)
             bool down = guard != null && guard.IsKnockedOut;
             bool fight = !down && guardCombat != null && guardCombat.Engaged;
@@ -853,15 +854,16 @@ namespace ShadowProtocol
         }
 
         /// <summary>위팔을 정면 평면에 투영해 몸 아래 방향과의 각이 상한을 넘으면 넘는 만큼만 몸 쪽으로(앞뒤 흔들림은 그대로)</summary>
-        void ClampArmSpread(Vector3 fwd, float max, float w = 1f)
+        float armClampNow = -1f; // 이번 프레임 팔 벌림 상한(마무리에서 다시 지킨다), -1 = 안 함
+        void ClampArmSpread(Vector3 fwd, float max, float w = 1f, float fadeLo = 0.15f, float fadeHi = 0.35f, float rightScale = 1f)
         {
             if (hips == null || chest == null || max <= 0f || w <= 0.001f) return;
             Vector3 down = (hips.position - chest.position).normalized;
-            ClampArm(lUpperArm, lLowerArm, fwd, down, max, w);
-            ClampArm(rUpperArm, rLowerArm, fwd, down, max, w);
+            ClampArm(lUpperArm, lLowerArm, fwd, down, max, w, fadeLo, fadeHi);
+            if (w * rightScale > 0.001f) ClampArm(rUpperArm, rLowerArm, fwd, down, max, w * rightScale, fadeLo, fadeHi); // rightScale: 주먹을 뻗는 동안 오른팔은 뺀다
         }
 
-        static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max, float w = 1f)
+        static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max, float w = 1f, float fadeLo = 0.15f, float fadeHi = 0.35f)
         {
             if (upper == null || lower == null) return;
             Vector3 full = lower.position - upper.position;
@@ -869,8 +871,8 @@ namespace ShadowProtocol
             // 팔이 앞뒤로 많이 나가 있으면 정면 각이 의미 없다. 2026-12-13: 예전엔 비율 0.25에서 딱 끊어 뛰며 팔을 뒤로 50° 흔들 때
             // 경계를 넘나드는 한 프레임만 상한이 꺼져 팔이 13° 튀었다(사람처럼 F623) → 0.15~0.35에서 서서히 뺀다
             float ratio = fr.sqrMagnitude / Mathf.Max(1e-8f, full.sqrMagnitude);
-            if (ratio < 0.15f) return;
-            float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.35f, ratio));
+            if (ratio < fadeLo) return;
+            float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeLo, fadeHi, ratio));
             float a = Vector3.Angle(fr, down);
             if (a <= max) return;
             Vector3 to = Vector3.RotateTowards(fr.normalized, down, (a - max) * Mathf.Deg2Rad, 0f);
@@ -994,10 +996,71 @@ namespace ShadowProtocol
         public float pivotSwingClearance = 0.05f; // 제자리 돌기 중 옮겨 딛는 발 최소 높이
         /// <summary>제자리 돌기 중 디딘 발을 놓는 몸 회전(도) — 다른 발이 디뎌 있을 때만</summary>
         public float pivotYawRelease = 60f;
+        // 2026-12-14 제자리 180° 돌기 준비 걸음 — 경사로 시험 [오르막 달리기] F415~418 무릎 교차 0.15·0.28·0.32·0.26을 없앴다.
+        // 진단(프레임별 발 기록): 돌기 클립 자체는 한 번도 엇갈리지 않는다(클립 원래 무릎 교차값 −0.5 ~ −1.2). 엇갈림은 발 고정이 만들었다.
+        //  · 180° 돌기 클립은 한 발(축발: 오른쪽으로 돌면 왼발, 왼쪽으로 돌면 오른발)을 몸 바로 아래 제자리에 둔 채 몸이 126° 돌 때까지
+        //    딛고 있고, 다른 발만 한 번 휘돌아 옮긴다(Turn180R 왼발목은 세계 좌표에서 3cm도 안 움직임, 몸이 그 위로 9.5cm 옮겨 옴).
+        //  · 그런데 실제 축발은 "멈출 때 디딘 자리"에 고정돼 있다. 경사로에서는 내리막을 걷다 멈춰 왼발 고정 자리가 클립 축발 자리보다
+        //    25cm(돌기 클립으로 다 섞인 뒤 30cm) 뒤, 오른발은 15cm 앞이었다. 몸이 오른쪽으로 돌면 뒤에 붙잡힌 왼발은 몸 기준 오른쪽으로
+        //    넘어가(83°에서 왼발목이 몸 중심 오른쪽 25cm, 오른발목은 왼쪽 8cm) 두 다리가 X자가 됐다.
+        //    평지에서 멈췄다 도는 경우도 같은 꼴이라(축발이 뒤·바깥으로 13~26cm) 교차값이 −0.09 ~ +0.02까지 올라와 있었다(판정 0.15 바로 아래).
+        //  · 12-13의 60° 규칙(pivotYawRelease)은 "다른 발이 디뎌 있을 때"만 놓는데, 그때 다른 발은 클립이 휘돌리는 중이라 못 놓았고,
+        //    그 조건을 빼면(실패한 시도) 두 발이 함께 떠 「서 있는데 발이 뜸」이 생겼다. 돌고 난 뒤 놓는 것으로는 늦다.
+        // → 사람이 발을 엇갈려 선 채 뒤돌 때처럼, 돌기 전 준비 구간(Turn180R은 첫 0.13초 동안 몸을 돌리지 않는다)에 축발을 클립 자리(몸 아래)로
+        //   한 걸음 옮겨 딛고(다른 발이 바닥에 다 내려앉아 있을 때만, 먼저 들고 옮기는 호), 그 발이 디디면 도는 쪽 발도 몸 회전에 실려
+        //   축발 쪽으로 넘어갈 자리일 때 놓아 클립의 휘돌기로 이어지게 한다. 항상 한 발은 디뎌 있다.
+        // 놓을지는 거리가 아니라 "몸이 도는 동안 그 발이 반대쪽 다리 쪽으로 넘어갈 거리"로 정한다(PivotCross): 축발이 앞에 있거나
+        // (경사로 [내리막 달리기] 출발: 16cm 앞 — 몸이 돌면 바깥으로 벌어질 뿐) 도는 발이 뒤에 있으면(사람처럼 조작 [뒤돌아 남쪽 걷기]: 22cm 뒤)
+        // 엇갈리지 않으므로 옮겨 딛지 않는다. 거리만으로 놓았더니(1차 시도) 그런 발까지 한 걸음씩 더 떼어, [내리막 달리기] 출발은
+        // 교차 최대가 −0.54 → −0.15로 오히려 나빠졌다.
+        // 결과(돌기별 무릎 교차 최대, 0.15를 넘으면 이상): 경사로 [오르막 달리기] +0.32 → −0.26, 사람처럼 조작 [뒤돌아 남쪽 걷기] +0.02 → −0.62,
+        // 웅크려 걷기 시험의 선 채 돌기 +0.00 → −0.23 · −0.09 → −0.31. 옮겨 딛지 않는 돌기(경사로 −0.69 · −0.54 등)는 그대로.
+        // 값은 상수: 공개 필드로 두면 씬에 저장된 값이 스크립트 기본값을 가려 시험한 값과 달라질 수 있다.
+        /// <summary>제자리 돌기 준비 걸음: 붙잡힌 발이 몸 회전에 실려 반대쪽 다리 쪽으로 이만큼(m) 넘게 넘어갈 것 같으면 미리 옮겨 딛는다.
+        /// 실측 넘어갈 거리 — 옮겨 디뎌야 했던 발: 경사로 축발 0.23→0.32·도는 발 0.15~0.17, 조작 축발 0.05→0.25(클립이 섞이는 0.12초 동안 커짐),
+        /// 웅크려 걷기 시험 축발 0.13→0.17 / 그럴 필요가 없던 발: 0.06 이하</summary>
+        const float pivotRestepCross = 0.10f;
+        /// <summary>축발 준비 걸음을 뗄 수 있는 시간(돌기 시작부터, 초). 걸음 0.2초가 클립이 다른 발을 드는 때(시작 0.38초 뒤)보다 먼저 끝나야 한다</summary>
+        const float pivotRestepWindow = 0.14f;
+        static readonly int HTurn180R = Animator.StringToHash("Turn180R"), HTurn180L = Animator.StringToHash("Turn180L");
+        bool pivotWas; float pivotT; int pivotAxisSide; // 지난 프레임 제자리 돌기 중이었나 · 돌기 시작 뒤 시간 · 축발(−1 왼발, +1 오른발, 0 모름)
+
+        /// <summary>
+        /// 지금 재생(또는 섞여 들어오는) 제자리 180° 돌기 클립의 축발: −1 왼발(Turn180R), +1 오른발(Turn180L), 0 모름.
+        /// 2026-12-14 기록으로 확인: Turn180R은 오른발만 휘돌고(몸 55~126°) 왼발은 제자리, Turn180L은 그 반대(왼발이 87°부터 휘돎).
+        /// 90° 돌기(Turn90R/L)는 클립이 첫 프레임부터 돌아(0.2초에 38°) 준비 걸음을 뗄 틈이 없고 축발을 확인할 시험이 없어 넣지 않았다.
+        /// 입력 방향으로 고르면 정반대(180°) 입력에서 부호가 흔들려 CharacterAnimDriver가 고른 클립과 어긋날 수 있어 애니메이터 상태를 읽는다.
+        /// </summary>
+        int PivotAxisSide()
+        {
+            if (animator == null || !animator.isActiveAndEnabled) return 0;
+            int h = (animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0)).shortNameHash;
+            return h == HTurn180R ? -1 : h == HTurn180L ? 1 : 0;
+        }
+
+        /// <summary>
+        /// 2026-12-14: 고정된 발이 지금 자리에 붙잡힌 채 몸이 돌면 반대쪽 다리 쪽으로 얼마나(m) 넘어가는가(+면 넘어감).
+        /// 고정 자리와 클립 발 자리의 수평 차이를 몸 기준 바깥쪽(out)·앞(fwd) 성분으로 나누면, 몸이 φ만큼 돈 뒤 안쪽으로 들어온 거리는
+        ///   축발: −fwd·sinφ − out·cosφ (뒤에 있을수록 넘어감) / 도는 발: +fwd·sinφ − out·cosφ (앞에 있을수록 넘어감)
+        /// — 왼쪽·오른쪽 돌기 모두 같은 식(거울). φ는 그 발이 붙잡혀 있는 동안 몸이 도는 각: 축발은 다른 발이 다시 디딜 때까지(126°) 가운데
+        /// 가장 많이 넘어가는 110° 근처, 도는 발은 클립이 들 때까지(Turn180R 55°, Turn180L 87°)라 60°로 본다.
+        /// </summary>
+        float PivotCross(FootLock f, bool axis)
+        {
+            if (f == null || !f.locked || f.foot == null) return 0f;
+            Vector3 d = f.lockPos - f.foot.position; d.y = 0f;
+            float outw = Vector3.Dot(d, mover.right) * (f == lLock ? -1f : 1f), fwd = Vector3.Dot(d, mover.forward);
+            return axis ? -0.940f * fwd + 0.342f * outw   // sin110° = 0.940, −cos110° = 0.342
+                        : 0.866f * fwd - 0.5f * outw;      // sin60° = 0.866, cos60° = 0.5
+        }
         [Tooltip("디딘 발이 몸과 달리 수평으로 붙잡혀 있을 수 있는 최대 각(도). 넘으면 발이 같이 돈다(2026-12-08 4차)")]
         public float footLockMaxYaw = 20f;
         [Tooltip("발 방향이 클립 발 방향에서 벗어날 수 있는 최대 각(도, 경사·발끝 맞춤 포함)")]
         public float footMaxDeviation = 35f;
+
+        /// <summary>시험 진단용(2026-12-14): 두 발 고정 상태·디딘 뒤 몸이 돈 각</summary>
+        public string FeetDebug => lLock == null || rLock == null ? "" :
+            $"왼발 {(lLock.locked ? "고정" : "풀림")} w{lLock.w:F2} 돈각 {Mathf.Abs(Mathf.DeltaAngle(lLock.lockYaw, mover.eulerAngles.y)):F0}° / 오른발 {(rLock.locked ? "고정" : "풀림")} w{rLock.w:F2} 돈각 {Mathf.Abs(Mathf.DeltaAngle(rLock.lockYaw, mover.eulerAngles.y)):F0}°";
 
         class FootLock
         {
@@ -1010,6 +1073,7 @@ namespace ShadowProtocol
             public float lastKnee, prevKnee; // 지난·그 전 프레임 최종 자세의 무릎 안쪽 각(°, 180 = 곧음). 끌기 놓기 판정용
             public bool stepArc; // 바닥에 있는 채로 놓았으면 짧게 들어 옮겨 딛는다
             public bool liftFirst; // 2026-12-11: 몸이 돌아(yawErr) 바닥에 디딘 채 놓음 → 먼저 들고 옮긴다(stepLiftFirst)
+            public bool pivotStepped; // 2026-12-14: 이번 제자리 돌기에서 준비 걸음(pivotRestepCross)을 이미 뗐다 — 돌기마다 발당 한 번만
             public bool hasPrev;
             public float w;
             // 2026-12-08 5차: 발끝(앞꿈치) 고정점·마지막에 보인 발끝·이번 프레임 붙잡기 세기·닿으려면 골반을 내려야 하는 높이(m)
@@ -1138,6 +1202,16 @@ namespace ShadowProtocol
             float flatRef = transform.position.y - hipDrop - reachDrop; // 디딘 다리 닿기로 내린 만큼도 클립 발이 같이 내려갔다(5차)
             float vBody = player.PlanarVelocity.magnitude;
             float gBody = lockAllowed ? 0f : GroundY(mover.position, fallback); // 고정이 꺼진 동안 옆 턱 판정 기준(몸 아래 바닥)
+            // 2026-12-14 제자리 180° 돌기 준비 걸음(pivotRestepCross 설명 참고): 돌기가 시작되면 축발을 알아 두고, 두 발이 지금 자리에 붙잡힌 채
+            // 몸이 돌면 반대쪽 다리 쪽으로 넘어갈 거리를 미리 잰다(아래 놓기 조건에서 발 순서와 상관없이 쓰려고 — 이 시점의 발 뼈는 아직 클립 자세)
+            bool pivoting = lockAllowed && player.ExternalTurn == 1;
+            if (pivoting && !pivotWas) { pivotT = 0f; pivotAxisSide = 0; lLock.pivotStepped = rLock.pivotStepped = false; }
+            else if (pivoting) pivotT += dt;
+            pivotWas = pivoting;
+            if (pivoting && pivotAxisSide == 0) pivotAxisSide = PivotAxisSide(); // 돌기 첫 프레임엔 아직 섞기 전이라 모름 → 다음 프레임에 잡힌다
+            FootLock pivotAxis = !pivoting ? null : pivotAxisSide < 0 ? lLock : pivotAxisSide > 0 ? rLock : null;
+            float lPivotCross = pivotAxis != null ? PivotCross(lLock, pivotAxis == lLock) : 0f;
+            float rPivotCross = pivotAxis != null ? PivotCross(rLock, pivotAxis == rLock) : 0f;
             foreach (var f in new[] { lLock, rLock })
             {
                 Vector3 clipPos = f.foot.position;
@@ -1185,6 +1259,19 @@ namespace ShadowProtocol
                 if (clipSwing) f.armed = true;
                 var other = f == lLock ? rLock : lLock;
                 float yawErr = Mathf.Abs(Mathf.DeltaAngle(f.lockYaw, mover.eulerAngles.y));
+                // 2026-12-14 제자리 180° 돌기 준비 걸음: 몸 회전에 실려 반대쪽 다리 쪽으로 pivotRestepCross 넘게 넘어갈 발을 놓아 클립 자리로 옮겨 딛는다.
+                //  · 다른 발이 디뎌 있을 때만. 두 발을 함께 놓으면 둘 다 떠 「서 있는데 발이 뜸」(12-13 조작 F496~501, 오늘 실패한 시도)
+                //  · 축발 먼저: 다른 발이 바닥에 다 내려앉아 있고(plantK 끝) 돌기 시작 pivotRestepWindow초 안일 때만 — 그래야 0.2초 걸음이
+                //    클립이 다른 발을 들기 전에 끝난다
+                //  · 도는 쪽 발은 축발이 제자리를 잡은 뒤(축발이 넘어갈 거리가 pivotRestepCross 안): 놓으면 클립이 곧 드는 휘돌기로 이어진다
+                //    (경사로에서 15cm 앞에 붙잡힌 오른발은 놓지 않으면 몸이 55° 돌 때까지 남아 발목이 왼발 앞을 9cm 가로지른다).
+                //    축발이 반쯤 내려앉으면(다시 디딘 다음 프레임, 발끝 높이 2cm) 놓는다: 같은 프레임에 놓으면 두 발 최저 높이가 2.9cm(판정 3cm,
+                //    1차 시도 F406)였고, 다 내려앉기를 기다리면 그 0.04초에 몸이 10° 더 돌아 교차 최대가 −0.26 → −0.16으로 나빠졌다(2차 시도)
+                bool pivotRestep = false;
+                if (pivotAxis != null && f.locked && !f.pivotStepped && !clipSwing && other.locked && other.w > 0.9f
+                    && (f == lLock ? lPivotCross : rPivotCross) > pivotRestepCross)
+                    pivotRestep = f == pivotAxis ? other.plantK > 0.99f && pivotT < pivotRestepWindow
+                                                 : other.plantK > 0.49f && (f == lLock ? rPivotCross : lPivotCross) <= pivotRestepCross;
                 if (allow)
                 {
                     // 옮겨 딛는 중(호)에는 다시 고정하지 않는다 — 딛기를 끝까지 보여 준다
@@ -1222,6 +1309,8 @@ namespace ShadowProtocol
                              // 2026-12-13: 제자리 돌기 중에는 몸이 60° 넘게 돌고 다른 발이 확실히 디뎌 있을 때만 놓는다
                              // (안 놓으면 경사로 180° 돌기에서 디딘 발이 방향을 못 따라가 무릎 교차 0.71, 경사로 F415~419)
                              || (clipDrivesFeet && yawErr > pivotYawRelease && other.locked && other.w > 0.9f)
+                             // 2026-12-14: 제자리 180° 돌기 준비 걸음(위 pivotRestep) — 돌기 전에 클립 발 자리로 옮겨 딛는다
+                             || pivotRestep
                              // 7차: 디딘 자리가 바닥 속(경사에서 웅크려 4cm 넘게 묻힘 0.06초) — 다른 발이 디뎌 있으면 놓아 클립 자리로 옮겨 딛는다
                              || (f.buriedT > 0.06f && other.locked && other.w > 0.9f)
                              // 7차: 뒤에 디딘 다리를 끝까지 펴도 못 닿고(지난 프레임 5mm 넘게 모자람) 클립 뒤꿈치가 들리는 중이면 놓는다.
@@ -1239,7 +1328,9 @@ namespace ShadowProtocol
                         f.locked = false;
                         f.buriedT = 0f; f.overReach = 0f;
                         f.stepArc = !clipSwing; // 바닥에 있는 채로 놓음 → 들어 옮김
-                        f.liftFirst = f.stepArc && yawErr > 40f;
+                        // 2026-12-14: 준비 걸음도 먼저 들고 옮긴다(몸이 서 있어 시험의 미끄러짐 판정은 안 걸리지만, 바닥에 붙은 채 15~32cm를 끌면 안 된다)
+                        f.liftFirst = f.stepArc && (yawErr > 40f || pivotRestep);
+                        if (pivotRestep) f.pivotStepped = true;
                         if (f.stepArc) f.armed = true; // 옮겨 딛은 뒤 클립 발이 바닥에 있으면 다시 고정
                     }
                 }
@@ -1965,11 +2056,14 @@ namespace ShadowProtocol
 
         void AssistPose(float dt)
         {
+            armClampNow = -1f; // 뛰어넘기·암살 클립 중엔 마무리 팔 상한도 끈다
+            punchArmW = 0f; // 주먹 뻗기는 ApplyPunch가 든 프레임에만
             CaptureClipLegs();
             CaptureRaw();
             Vector3 up = Vector3.up;
             Vector3 fwd = mover.forward;
             Vector3 right = mover.right;
+            ApplyHitKick(dt); // 2026-12-14 타격감: 맞은 방향으로 머리·상체가 젖혀짐(주인공·경비 공통, CharacterProceduralPose.Combat.cs)
             if (overlaySuppressed) // 파쿠르·암살 클립 재생 중: 클립 그대로(바닥 아래 발만 올림)
             {
                 if (slideUpright > 0.001f)
@@ -1982,7 +2076,11 @@ namespace ShadowProtocol
                     slideArmHold = true;
                 }
                 else if (slideArmHold && player != null) ClampArmSpread(mover.forward, Mathf.Lerp(armSpreadMax, crouchArmSpreadMax, crouch)); // 클립 마지막 프레임(세우기 0)
-                if (player != null) { ApplyVaultFix(dt); FinishPlayerPose(dt, false); }
+                if (player != null)
+                {
+                    if (clipTakedown) ApplyStabPose(dt, fwd, right); // 2026-12-14: 지상 찌르기 클립 중에만 — 서 있는 보정을 천천히 빼고 칼끝 높이·칼날 방향을 맞춘다
+                    ApplyVaultFix(dt); FinishPlayerPose(dt, false);
+                }
                 else { FinishGuardPose(dt); FeetPass(dt, false); } // 적 NPC: 암살·쓰러짐 클립 중에도 손가락·범위
                 return;
             }
@@ -1994,10 +2092,13 @@ namespace ShadowProtocol
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
                 if (crouch < 0.99f && !parkour && assassinT < 0f) { ApplyStandStride(1f - crouch); ApplyStandingStyle(right, 1f - crouch); }
-                if (!parkour && assassinT < 0f) ClampArmSpread(fwd, ApplySituationArms(dt, right));
+                armClampNow = -1f;
+                if (!parkour && assassinT < 0f) { armClampNow = ApplySituationArms(dt, right); ClampArmSpread(fwd, armClampNow); }
+                ApplyCrouchRestHand(dt, fwd, right, !parkour && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging);
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
                 ApplyCombatPose(dt, fwd, right);
+                ApplyPunch(fwd, right); // 2026-12-14: 허리·어깨를 싣고 주먹을 겨냥점까지 뻗는다
                 ApplyDragPose(dt, fwd, right);
                 ApplyVaultFix(dt); // 뛰어넘기가 끝난 뒤 클립→이동 동작 전환 동안 보정을 천천히 뺀다
             }
@@ -2073,6 +2174,54 @@ namespace ShadowProtocol
                 ApplyRaw(dt, locomotion);
             }
             else FinishGuardPose(dt);
+        }
+
+        // ---------------- 앉아 대기: 왼손을 무릎에(2026-12-14) ----------------
+        // 사용자 "앉을때 왜 손한쪽이 올라가있니?" — VARCO 「앉아 대기」(ghost7@CrouchKneelIdle) 원본이 클립 내내 왼손을 골반보다 23cm 높고
+        // 41cm 앞에 들고 있다(오른손은 옆에 내림, 앉아 걷기·서서 대기 클립은 양손 모두 내림 — Blender로 잰 값).
+        // 클립 파일은 그대로 두고, 앉아 멈춰 있는 동안만 왼팔을 두 관절 IK로 내려 손목을 왼쪽 무릎 위에 얹는다. 움직이면 0.25초에 걸쳐 클립 팔로 돌아간다.
+        [Header("앉아 대기 왼손(2026-12-14)")]
+        [Tooltip("무릎 뼈 위치에서 손목까지 위로 올리는 높이(m) — 무릎뼈·손 두께만큼 띄워 손이 다리 속으로 들어가지 않게")]
+        public float restHandAboveKnee = 0.11f;
+        [Tooltip("손목을 무릎보다 뒤(몸 쪽)로 두는 거리(m) — 손가락이 무릎을 덮도록")]
+        public float restHandBehindKnee = 0.05f;
+        [Tooltip("이 속도(m/s)보다 느리면 손을 무릎에 얹기 시작, 두 배면 완전히 뗀다")]
+        public float restHandSpeed = 0.25f;
+        float restHandW;
+        Transform lMiddle1;
+        bool lMiddleSearched;
+
+        void ApplyCrouchRestHand(float dt, Vector3 fwd, Vector3 right, bool allowed)
+        {
+            if (player == null || lUpperArm == null || lLowerArm == null || lHand == null || lLowerLeg == null) return;
+            float v = player.PlanarVelocity.magnitude;
+            float want = allowed && player.IsCrouching ? crouch * Mathf.InverseLerp(restHandSpeed * 2f, restHandSpeed, v) : 0f;
+            // 내릴 때는 천천히(0.4초), 들 때는 빠르게(0.25초) — 출발하면 팔이 바로 걷기 흔들기로 돌아가게
+            restHandW = Mathf.MoveTowards(restHandW, want, dt / (want > restHandW ? 0.4f : 0.25f));
+            if (restHandW < 0.001f) return;
+            float w = restHandW * restHandW * (3f - 2f * restHandW);
+            Vector3 up = Vector3.up;
+            Vector3 knee = lLowerLeg.position;
+            Vector3 wrist = knee + up * restHandAboveKnee - fwd * restHandBehindKnee + right * 0.02f; // 무릎 안쪽 위
+            // 팔꿈치는 바깥·뒤·아래로(무릎에 손을 얹은 사람 팔)
+            // 팔꿈치는 아래·조금 뒤로(2026-12-14 시험: 바깥 0.35m로 밀면 위팔이 옆으로 48° 벌어져 「팔 벌어짐」 239프레임)
+            Vector3 pole = lLowerArm.position - up * 0.35f - fwd * 0.1f - right * 0.06f;
+            Quaternion handBefore = lHand.rotation;
+            TwoBoneIK(lUpperArm, lLowerArm, lHand, wrist, pole, w);
+            // 손바닥이 무릎을 덮도록 손가락 방향을 앞·아래로
+            if (!lMiddleSearched)
+            {
+                lMiddleSearched = true;
+                if (animator != null && animator.isHuman) lMiddle1 = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+                if (lMiddle1 == null) foreach (var t in lHand.GetComponentsInChildren<Transform>()) if (t.name.Contains("Middle1")) { lMiddle1 = t; break; }
+            }
+            lHand.rotation = handBefore;
+            if (lMiddle1 != null)
+            {
+                Vector3 cur = lMiddle1.position - lHand.position;
+                Vector3 wantDir = (fwd * 0.75f - up * 0.65f).normalized;
+                lHand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(cur, wantDir), w) * lHand.rotation;
+            }
         }
 
         // 주인공 시선(2026-12-11): 얼굴이 가면에 가려 표정이 없으니 "무엇을 의식하는지"를 고개로 보여 준다.
@@ -2188,7 +2337,15 @@ namespace ShadowProtocol
             if (!lockAllowed) SpillThighToPelvis();
             FixMeasuredLimits(dt);
             PopFilterLate();
+            // 2026-12-14: 튐 거르기·발 처리 뒤 팔이 상한보다 6~8° 더 벌어진 채 남았고(달리기 비율 0.4~0.5에서 32~34°), 앞 보정은 비율 0.15~0.35에서
+            // 서서히 빠져 팔을 뒤로 흔든 비율 0.25~0.30 프레임엔 절반만 들었다(옆으로 37~41°, 조작 19단계 F626·F632).
+            // → 마무리에서 5° 넉넉한 상한을 비율 0.10~0.25에서 다 넣어 한 번 더. 앞 보정(26°)을 0.25부터 다 넣으면 뒤로 흔든 손이 허벅지 바깥에 붙어
+            //   손 파고듦이 4→17프레임으로 늘었다. 웅크렸을 땐 넣지 않는다(웅크려 걷기 손 파고듦 7→51프레임, 그 시험엔 팔 벌어짐이 원래 없었다).
+            // 2026-12-14 사진 검수 2차: 주먹을 뻗는 오른팔은 뺀다(위로 뻗은 팔을 옆으로 벌린 팔로 보고 아래로 접었다 — CharacterProceduralPose.Combat.cs punchArmW)
+            if (armClampNow > 0f) ClampArmSpread(mover.forward, armClampNow + 5f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
             RestoreClipLegsWhenTumbling();
+            ApplyPlayerFists(dt); // 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
+            RecordPunchGap(); // 주먹이 겨냥점에 왔는지(PlayerCombat의 맞음 확인용)
             PopRecordFinal();
         }
         /// <summary>

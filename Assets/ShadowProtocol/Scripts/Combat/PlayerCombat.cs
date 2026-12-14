@@ -27,6 +27,28 @@ namespace ShadowProtocol
         // 봇·시험용 가상 입력(UseVirtualInput일 때 한 번 쓰고 지운다. 막기는 유지)
         [System.NonSerialized] public bool VirtualAttack, VirtualDodge, VirtualBlock;
 
+        // ---------------- 2026-12-14 타격감·마무리 찌르기 ----------------
+        /// <summary>마무리 찌르기(칼 = 죽임) 키: 전투 중 경비가 비틀거리거나 체력이 낮을 때. 전투 중에는 E의 다른 쓰임(등 뒤 제압·장치)이 쉬므로 겹치지 않는다.</summary>
+        public const KeyCode FinisherKey = KeyCode.E;
+        /// <summary>지금 E로 찌를 수 있는 경비(없으면 null). HUD 안내("E 찌르기")를 띄울 때 쓴다.</summary>
+        public GuardCombat FinisherTarget { get; private set; }
+        /// <summary>주먹이 겨냥점으로 뻗은 정도(0~1): 타격 직전에 오르고 맞힌 뒤 punchRetract초에 걸쳐 내려간다(CharacterProceduralPose.ApplyPunch)</summary>
+        public float StrikeWeight { get; private set; }
+        /// <summary>주먹 겨냥점(월드): 맞히기 전에는 상대 턱·명치 표면을 따라가고, 맞힌 뒤에는 맞은 자리에 멈춘다</summary>
+        public Vector3 StrikePoint { get; private set; }
+        /// <summary>봇·시험용 가상 입력: 마무리 찌르기</summary>
+        [System.NonSerialized] public bool VirtualFinisher;
+        CharacterProceduralPose pose;
+        bool strikeHead;
+        // 2026-12-14 사진 검수 2차: 팔이 처진 채 맞은 것으로 처리된 타가 있었다 → 타격 시각에 겨냥점을 붙들고 팔을 다 뻗게 한 뒤(hitPending),
+        // 다음 프레임에 자세 코드가 잰 손목 ↔ 겨냥점 거리(PunchGap)가 punchHitTolerance 안일 때만 맞힌다.
+        bool hitPending;
+        GuardCombat hitTarget;
+        /// <summary>팔이 겨냥점에 닿지 않아 맞지 않은 것으로 처리한 타 수(시험 기록용)</summary>
+        public int Whiffs { get; private set; }
+        /// <summary>마지막 타의 손목 ↔ 겨냥점 거리(m, 확인하지 못했으면 −1). 시험 기록용</summary>
+        public float LastPunchGap { get; private set; } = -1f;
+
         static CombatSettings S => CombatSettings.Current;
 
         PlayerController player;
@@ -58,6 +80,7 @@ namespace ShadowProtocol
             drv = GetComponentInChildren<CharacterAnimDriver>();
             anim = new CombatAnim(drv != null ? drv.Animator : GetComponentInChildren<Animator>());
             props = GetComponentInChildren<StabProps>();
+            pose = GetComponentInChildren<CharacterProceduralPose>();
             cam = Camera.main;
         }
 
@@ -65,7 +88,7 @@ namespace ShadowProtocol
 
         void Update()
         {
-            if (!GameManager.GameplayActive || Health <= 0f) return;
+            if (!GameManager.GameplayActive || Health <= 0f) { if (Health <= 0f) StrikeWeight = 0f; return; }
             float dt = Time.deltaTime;
             foreach (var g in GuardCombat.All) if (g.Engaged) { lastEngaged = Time.time; break; }
             bool fighting = Time.time - lastEngaged < (InCombat ? S.combatExitDelay : 0.01f);
@@ -73,16 +96,22 @@ namespace ShadowProtocol
 
             if (!InCombat)
             {
+                FinisherTarget = null;
+                StrikeWeight = 0f;
                 if (Time.time - lastHurt > S.regenDelay) Health = Mathf.Min(S.playerHealth, Health + S.regenPerSecond * dt);
                 return;
             }
-            if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) return; // 남이 몸을 움직이는 중
+            if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; return; } // 남이 몸을 움직이는 중
 
             bool virt = player.UseVirtualInput, can = player.InputEnabled;
             bool atk = can && (virt ? VirtualAttack : Input.GetMouseButtonDown(0));
             bool dodge = can && (virt ? VirtualDodge : Input.GetKeyDown(KeyCode.Space));
             bool block = can && (virt ? VirtualBlock : Input.GetMouseButton(1));
-            VirtualAttack = VirtualDodge = false;
+            bool fin = can && (virt ? VirtualFinisher : Input.GetKeyDown(FinisherKey));
+            VirtualAttack = VirtualDodge = VirtualFinisher = false;
+            // 마무리 찌르기: 주먹이 닿기 전(뻗는 중)에는 안 된다. 닿은 뒤 남은 동작은 끊고 바로 찌른다
+            FinisherTarget = FindFinisher();
+            if (fin && FinisherTarget != null && !Dodging && (!Attacking || hitDone) && StartFinisher(FinisherTarget)) return;
 
             comboTimer -= dt;
             dodgeCooldown -= dt;
@@ -91,13 +120,60 @@ namespace ShadowProtocol
             else if (atk && !Dodging && !Blocking) PressAttack();
             UpdateAttack(dt);
             UpdateDodge(dt);
+            UpdateStrike(dt);
+        }
+
+        /// <summary>찌를 수 있는 경비: 비틀거리거나 체력이 낮고, 앞쪽 finisherAngle 안·finisherRange 안·벽 너머가 아닌 가장 가까운 경비</summary>
+        GuardCombat FindFinisher()
+        {
+            if (tools == null) return null;
+            GuardCombat best = null;
+            float bd = S.finisherRange;
+            foreach (var g in GuardCombat.All)
+            {
+                if (!g.Finishable) continue;
+                Vector3 d = g.transform.position - transform.position;
+                if (Mathf.Abs(d.y) > S.heightTolerance) continue;
+                d.y = 0f;
+                float m = d.magnitude;
+                if (m > bd || (m > 0.3f && Vector3.Angle(transform.forward, d) > S.finisherAngle)) continue;
+                if (!CombatAnim.Clear(transform, g.transform)) continue;
+                best = g; bd = m;
+            }
+            return best;
+        }
+
+        bool StartFinisher(GuardCombat g)
+        {
+            CancelAttack();
+            SetBlocking(false);
+            StrikeWeight = 0f;
+            if (!tools.CombatFinisher(g)) return false; // 몸은 PlayerTools의 찌르기 연출이 맡는다(그동안 InTakedown)
+            FinisherTarget = null;
+            return true;
+        }
+
+        /// <summary>주먹 뻗기 가중치·겨냥점. 공격이 끊기거나 끝나도 뚝 떨어지지 않고 punchRetract초에 걸쳐 거둔다.</summary>
+        void UpdateStrike(float dt)
+        {
+            if (hitPending) { StrikeWeight = 1f; return; } // 맞음 확인을 기다리는 프레임: 겨냥점을 붙든 채 다 뻗는다
+            float w = Mathf.MoveTowards(StrikeWeight, 0f, dt / Mathf.Max(0.02f, S.punchRetract));
+            if (Attacking && !hitDone && attackTarget != null && !attackTarget.Guard.IsKnockedOut)
+            {
+                int i = ComboIndex;
+                float t = S.comboDuration[i] - attackTimer, hitTime = S.comboHitTime[i], a = hitTime * Mathf.Clamp01(S.punchReachStart);
+                w = Mathf.Max(w, Mathf.Clamp01((t - a) / Mathf.Max(0.01f, hitTime - a)));
+                StrikePoint = attackTarget.AimSurface(strikeHead, transform.position + Vector3.up * 1.4f);
+            }
+            StrikeWeight = w;
         }
 
         void SetCombat(bool on)
         {
             InCombat = on;
             if (on && tools != null && tools.Dragging != null) tools.ToggleDrag();
-            if (props != null) props.Show(on);
+            // 2026-12-14 주먹 = 기절, 칼 = 죽임: 전투는 맨주먹이다. 칼은 마무리 찌르기 동안만 PlayerTools가 꺼낸다(예전엔 전투 내내 칼을 들었다)
+            if (on && props != null && !(tools != null && tools.InTakedown)) props.Show(false);
             if (!on) { SetBlocking(false); attackTimer = dodgeTimer = 0f; ReleaseMotion(); player.FaceDirection = null; }
             var gm = GameManager.Instance;
             if (gm != null) gm.ShowBanner(on ? "발각! 전투 돌입  좌클릭 공격 · Space 구르기 · 우클릭 막기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
@@ -118,9 +194,11 @@ namespace ShadowProtocol
         {
             ComboIndex = index;
             attackTimer = S.comboDuration[index];
-            hitDone = queued = false;
+            hitDone = queued = hitPending = false;
+            hitTarget = null;
             LockMotion();
-            VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, 0.55f, 1f, 9f, 0.1f);
+            VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, 0.3f, 1f, 7f, 0.12f); // 주먹이 바람을 가르는 소리(칼 소리를 작게)
+            strikeHead = S.punchTarget == null || S.punchTarget.Length == 0 || S.punchTarget[Mathf.Clamp(index, 0, S.punchTarget.Length - 1)] == 0;
             var t = attackTarget = Target(S.lockOnRange);
             if (t != null) Face(t.transform.position - transform.position);
             anim.SetFloat(CombatAnim.AttackSpeed, S.comboImpactFrame[index] / 30f / Mathf.Max(0.05f, S.comboHitTime[index])); // 칼이 닿는 프레임을 판정 시각에 맞춘다
@@ -134,8 +212,28 @@ namespace ShadowProtocol
             attackTimer -= dt;
             int i = ComboIndex;
             float t = S.comboDuration[i] - attackTimer, hitTime = S.comboHitTime[i];
-            if (t < hitTime) { Move(transform.forward * (S.comboLunge[i] / hitTime * dt)); KeepApart(S.attackContactDistance); }
-            if (!hitDone && (t >= hitTime || attackTimer <= 0f)) { hitDone = true; DealHit(); KeepApart(S.attackStopDistance); } // 프레임 시간과 상관없이 한 번은 친다. 맞는 순간 밀려난다
+            if (t < hitTime && !hitPending) { Move(transform.forward * (S.comboLunge[i] / hitTime * dt)); KeepApart(S.punchContactDistance); }
+            if (hitPending)
+            {
+                // 지난 프레임에 팔을 다 뻗게 했다 → 손목이 겨냥점에 왔으면 맞힌다
+                hitPending = false; hitDone = true;
+                if (PunchReached()) { DealHit(hitTarget); KeepApart(S.punchStopDistance); } // 맞는 순간 밀려난다
+                else Whiffs++;
+                hitTarget = null;
+            }
+            else if (!hitDone && (t >= hitTime || attackTimer <= 0f)) // 프레임 시간과 상관없이 한 번은 친다
+            {
+                hitTarget = FindHitTarget();
+                if (hitTarget == null) hitDone = true; // 닿을 거리·각도에 아무도 없다
+                else if (S.punchHitTolerance <= 0f || pose == null) { hitDone = true; DealHit(hitTarget); KeepApart(S.punchStopDistance); hitTarget = null; } // 확인 없이(예전 방식)
+                else
+                {
+                    hitPending = true;
+                    StrikePoint = hitTarget.AimSurface(strikeHead, transform.position + Vector3.up * 1.4f); // 손목이 멈출 자리를 붙든다
+                    StrikeWeight = 1f;
+                    attackTimer = Mathf.Max(attackTimer, 1e-4f); // 확인할 다음 프레임까지 공격을 끝내지 않는다
+                }
+            }
             if (attackTimer > 0f) return;
             ReleaseMotion();
             comboTimer = S.comboWindow;
@@ -158,10 +256,23 @@ namespace ShadowProtocol
             attackTimer = 0f;
             queued = false;
             comboTimer = 0f;
+            hitPending = false; hitTarget = null;
             ReleaseMotion();
         }
 
-        void DealHit()
+        /// <summary>팔을 뻗었나: 지난 프레임 마무리 자세에서 손목이 겨냥점의 punchHitTolerance 안에 왔는가.
+        /// 자세 코드가 지난 프레임에 돌지 않았거나(화면 밖) 주먹 뻗기가 들지 않는 상태(웅크림 등)면 확인할 수 없으므로 맞은 것으로 친다.</summary>
+        bool PunchReached()
+        {
+            LastPunchGap = -1f;
+            if (hitTarget == null || hitTarget.Guard.IsKnockedOut) return false;
+            if (pose == null || pose.PunchGapFrame < Time.frameCount - 1 || pose.PunchAimWeight < 0.5f) return true;
+            LastPunchGap = pose.PunchGap;
+            return pose.PunchGap <= S.punchHitTolerance;
+        }
+
+        /// <summary>이번 타가 닿을 경비: attackRange·attackArc 안, 벽 너머가 아닌 가장 가까운 경비</summary>
+        GuardCombat FindHitTarget()
         {
             GuardCombat best = null;
             float bestD = float.MaxValue;
@@ -176,12 +287,27 @@ namespace ShadowProtocol
                 if (!CombatAnim.Clear(transform, g.transform)) continue; // 벽 너머
                 best = g; bestD = m;
             }
+            return best;
+        }
+
+        void DealHit(GuardCombat best)
+        {
             if (best == null) return;
-            bool down = best.TakeHit(S.comboDamage[ComboIndex]);
+            // 2026-12-14 타격감: 주먹이 실제로 닿은 자리(턱·명치 표면)에서 피·소리, 맞은 방향으로 젖혀짐, 시간 멈춤
+            bool heavy = ComboIndex >= LastIndex;
+            Vector3 wristPoint = best.AimSurface(strikeHead, transform.position + Vector3.up * 1.4f); // 손목이 멈추는 자리
+            Vector3 hitPoint = Vector3.Lerp(wristPoint, best.AimCenter(strikeHead), 0.45f); // 주먹 끝이 닿은 살갗(피·소리)
+            bool down = best.TakeHit(S.comboDamage[ComboIndex], hitPoint, strikeHead, heavy ? S.guardKickHeavy : S.guardKickLight);
+            StrikePoint = wristPoint;
+            StrikeWeight = 1f;
+            var fx = ActionDirector.Instance;
+            fx.HitStop(down ? S.hitStopKnockout : heavy ? S.hitStopHeavy : S.hitStopLight, S.hitStopScale);
+            if (down) fx.SlowMo(S.knockoutSlowScale, S.hitStopKnockout + S.knockoutSlowSeconds); // 마지막 타: 멈춘 뒤 느린 화면으로 쓰러지는 모습
             var am = AudioManager.Instance;
-            if (!VarcoSound.PlayAt("hit_impact", best.transform.position + Vector3.up, down ? 1f : 0.75f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
+            if (!VarcoSound.PlayAt("hit_impact", hitPoint, down ? 1f : 0.75f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
             if (down) VarcoSound.PlayAtDelayed("body_fall", best.transform.position, 0.55f, 0.8f, 1f, 12f);
             ActionDirector.Instance.Impact(down ? S.shakeKill : S.shakeHit);
+            fx.PunchShot(hitPoint, heavy, down); // 가까운 강조 화면(처음 타 · 마지막 타 · 쓰러뜨리는 타만, 간격 제한은 카메라가 한다)
         }
 
         // ---------------- 회피 ----------------
@@ -206,6 +332,7 @@ namespace ShadowProtocol
             if (cam == null) cam = Camera.main;
             if (cam == null) return new Vector3(i.x, 0f, i.y);
             Vector3 f = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized, r = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
+            if (ThirdPersonCamera.MoveBasis(out Vector3 bf, out Vector3 br)) { f = bf; r = br; } // 전투 가까운 화면 중에는 마우스 시점 기준(걷기와 같은 규칙)
             return f * i.y + r * i.x;
         }
 
@@ -247,6 +374,7 @@ namespace ShadowProtocol
         public void TakeHit(GuardCombat from, float damage)
         {
             if (Health <= 0f || Invulnerable) return;
+            if (tools != null && tools.InTakedown) return; // 찌르는 연출 중에는 맞지 않는다(조작이 잠겨 있다)
             Vector3 d = from.transform.position - transform.position;
             d.y = 0f;
             HitsTaken++;
@@ -259,15 +387,26 @@ namespace ShadowProtocol
                     Parries++;
                     parryLockUntil = 0f; // 성공하면 벌칙 없음
                     ActionDirector.Instance.Impact(S.shakeParry);
+                    ActionDirector.Instance.HitStop(S.hitStopParry, S.hitStopScale);
                     if (GameManager.Instance != null) GameManager.Instance.ShowBanner("반격!", 1f);
                     return;
                 }
                 damage *= S.blockDamageScale;
             }
-            else { CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun); } // 맞으면 공격이 끊기고 잠깐 경직
+            else
+            {
+                CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun); // 맞으면 공격이 끊기고 잠깐 경직
+                // 막지 못한 타격만 피가 튄다(막기·반격 성공 때는 안 튐). 때린 경비 반대쪽 + 위로
+                Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
+                BloodFx.Hit(transform.position + Vector3.up * 1.25f + away * 0.12f, away + Vector3.up * 0.45f);
+            }
             Health = Mathf.Max(0f, Health - damage);
             lastHurt = Time.time;
             ActionDirector.Instance.Impact(S.shakeHurt);
+            // 2026-12-14: 맞은 쪽(주인공)도 반응 — 때린 경비 반대쪽으로 머리·상체가 움찔, 막지 못했으면 짧게 멈춤
+            bool guarded = Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle;
+            if (pose != null) pose.HitKick(-d, guarded ? S.playerKickBlocked : S.playerKick);
+            if (!guarded) ActionDirector.Instance.HitStop(S.hitStopHurt, S.hitStopScale);
             var gm = GameManager.Instance;
             if (gm == null) return;
             gm.RegisterCombatDamage(damage);

@@ -173,6 +173,8 @@ namespace ShadowProtocol
             {
                 forward = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
                 right = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
+                // 2026-12-14 전투 가까운 화면: 화면이 주인공 앞쪽으로 돌아가 있는 동안은 마우스 시점(yaw) 기준으로 움직인다(W 방향이 뒤집히지 않게)
+                if (ThirdPersonCamera.MoveBasis(out Vector3 bf, out Vector3 br)) { forward = bf; right = br; }
             }
 
             Vector3 dir = forward * input.y + right * input.x;

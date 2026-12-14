@@ -564,7 +564,7 @@ namespace ShadowProtocol.EditorTools
                 Spawn(og, "ArchiveBox", c2.transform.position + Vector3.up * 1.32f + c2.transform.forward * -0.2f, c2.transform.rotation * Quaternion.Euler(0, 90, 0));
                 Spawn(og, "ArchiveBox", c2.transform.position + Vector3.up * 1.57f + c2.transform.forward * -0.22f, c2.transform.rotation * Quaternion.Euler(0, 84, 0));
             }
-            Paper(og, "Poster_Safety", mSafety, new Vector3(-0.9f, 1.55f, 15.1f), S, new Vector2(0.45f, 0.64f));
+            Paper(og, "Poster_Safety", mSafety, new Vector3(ShadowProtocolPuzzleProps.PosterMovedX, 1.55f, 15.1f), S, new Vector2(0.45f, 0.64f)); // 2026-12-14 자리(-0.9)에 화이트보드 쪽지
             Spawn(og, "TrashBin", new Vector3(-4.6f, 0f, 19.27f), Quaternion.identity, true);
             OnWall(og, "LightSwitch", new Vector3(-1.36f, 1.2f, 15.1f), S);
             OnWall(og, "Outlet", new Vector3(-4.8f, 0.32f, 18.9f), N);

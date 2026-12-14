@@ -14,6 +14,14 @@ namespace ShadowProtocol
         public Renderer barRenderer;
         public float barWidth = 1f;
 
+        [Header("쓰러진 몸 아래 피 웅덩이(지름 m, 무작위 범위)")]
+        public Vector2 deadPoolSize = new Vector2(0.9f, 1.3f);   // 칼로 죽음
+        public Vector2 knockoutPoolSize = new Vector2(0.3f, 0.4f); // 주먹 기절(입·코에서 흐른 정도)
+        public float poolGrowTime = 3.5f;                          // 0에서 다 번질 때까지(초)
+        public float poolHipHeight = 0.45f;                        // 골반이 발밑에서 이 높이 안으로 내려와야 「누웠다」고 본다(m)
+        bool smallPoolDone, bigPoolDone;
+        Vector3 lastHip; bool hipSeen;
+
         Transform hips;
         Camera cam;
         static PlayerTools tools;
@@ -35,31 +43,14 @@ namespace ShadowProtocol
             if (guard == null) return;
             if (cam == null) cam = Camera.main;
 
-            if (guard.IsKnockedOut && Time.time < guard.KnockedOutTime + guard.FallDelay + 1.2f)
+            if (guard.IsKnockedOut)
             {
-                // 암살 연출: 타격 순간과 그 뒤 잠시(찌른 채 누르고 있는 동안)는 표시를 숨긴다
+                // 쓰러진 경비(기절·죽음): 머리 위 표시는 아무것도 띄우지 않는다.
+                // 2026-12-14 사용자 지시 "zzz표현도 없애 그냥 피좀 나와서 19받는걸로": Zz·회색 구슬을 없애고 몸 아래 피 웅덩이로 보인다.
                 if (label != null) label.text = "";
                 if (orb != null) orb.enabled = false;
                 if (bar != null) bar.gameObject.SetActive(false);
-                return;
-            }
-            if (guard.IsKnockedOut)
-            {
-                // 기절: 회색 구슬 + Zz
-                Color ko = new Color(0.55f, 0.58f, 0.65f);
-                if (label != null)
-                {
-                    label.text = "Zz";
-                    label.color = ko;
-                    label.transform.localScale = labelBaseScale * 0.6f;
-                    // 쓰러진 몸(골반) 바로 위에 표시
-                    if (hips == null) { var an = guard.GetComponentInChildren<Animator>(); if (an != null && an.isHuman) hips = an.GetBoneTransform(HumanBodyBones.Hips); }
-                    label.transform.position = (hips != null ? hips.position : guard.transform.position) + Vector3.up * 0.75f;
-                    if (cam != null) label.transform.rotation = cam.transform.rotation;
-                }
-                if (orb != null) orb.enabled = false;
-                if (orbMat != null) { SPRender.SetColor(orbMat, ko); SPRender.SetEmission(orbMat, ko * 0.3f); }
-                if (bar != null) bar.gameObject.SetActive(false);
+                UpdateBloodPool();
                 return;
             }
 
@@ -122,6 +113,34 @@ namespace ShadowProtocol
                     SPRender.SetEmission(barMat, c);
                 }
             }
+        }
+
+        /// <summary>몸이 바닥에 누운 뒤 골반 아래에 웅덩이를 한 번 만든다.
+        /// KnockedOutTime + FallDelay는 쓰러지기 「시작」하는 때다(칼 암살은 그때 아직 서 있고, 눕기까지 1초쯤 더 걸리며 그동안 몸이 옮겨진다).
+        /// 그래서 골반이 발밑에서 poolHipHeight 안으로 내려오고 거의 멈출 때까지 기다린다. 다 누운 때(Settled)가 되면 조건 없이 만든다.
+        /// 주먹 기절 = 작은 웅덩이, 칼 죽음 = 큰 웅덩이. 기절한 뒤 찔려 죽으면 그 자리에 큰 웅덩이를 하나 더 만든다.
+        /// 끌어 옮겨도 새로 만들지 않는다(웅덩이는 원래 자리에 남는다). 「피 표현」이 꺼져 있으면 BloodFx가 아무것도 만들지 않는다.</summary>
+        void UpdateBloodPool()
+        {
+            if (Time.time < guard.KnockedOutTime + guard.FallDelay) return;
+            bool dead = guard.IsDead;
+            if (dead ? bigPoolDone : smallPoolDone) return;
+
+            if (hips == null) { var an = guard.GetComponentInChildren<Animator>(); if (an != null && an.isHuman) hips = an.GetBoneTransform(HumanBodyBones.Hips); }
+            if (!guard.Settled)
+            {
+                if (hips == null) return; // 뼈가 없으면 다 누운 때까지 기다린다
+                Vector3 hp = hips.position;
+                float speed = hipSeen ? (hp - lastHip).magnitude / Mathf.Max(Time.deltaTime, 0.0001f) : float.MaxValue;
+                lastHip = hp; hipSeen = true;
+                if (hp.y - guard.transform.position.y > poolHipHeight || speed > 0.35f) return; // 아직 쓰러지는 중
+            }
+            Vector3 at = hips != null ? hips.position : guard.transform.position + Vector3.up * 0.2f;
+            Vector2 r = dead ? deadPoolSize : knockoutPoolSize;
+            BloodFx.Pool(at, Random.Range(r.x, r.y), dead ? poolGrowTime : poolGrowTime * 0.8f);
+            // 바닥을 못 찾았거나 피 표현이 꺼져 있어도 다시 시도하지 않는다(매 프레임 레이캐스트 방지). 이유는 BloodFx가 로그에 남긴다
+            smallPoolDone = true;
+            if (dead) bigPoolDone = true;
         }
     }
 }
