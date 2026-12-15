@@ -146,11 +146,12 @@ namespace ShadowProtocol
                 if (lastKills >= 3) StartCoroutine(Lines("kill3", 1.6f, (Mother + "셋. ……나도 세고 있어.", 3.5f)));
                 AddCertainty(9, "경비를 칼로 살해 — 급소 한 번", "kill");
             }
-            // 주먹 = 기절(KillLedger.Knockouts). 살려 두면 깨어나 입을 연다
+            // 주먹 = 기절(KillLedger.Knockouts). 기절한 경비는 이 판 안에서 다시 일어나지 않는다(깨어나는 기능 없음 — GuardAI.IsDead 주석).
+            // 그래서 대사는 깨어남을 예고하지 않는다. 칼과의 차이는 마더가 세지 않는 것 · 아르고스 판정 · 결말 장면(구급차가 오는가)으로 드러난다
             if (KillLedger.Knockouts > lastKo)
             {
                 lastKo = KillLedger.Knockouts;
-                StartCoroutine(Lines("ko1", 1.4f, (Mother + "주먹으로 눕혔어? 깨어나면 떠들 거야. 그것도 네가 정한 거고.", 5f)));
+                StartCoroutine(Lines("ko1", 1.4f, (Mother + "주먹으로 눕혔어? 숨은 붙어 있네. ……그건 안 셀게.", 5f)));
                 AddCertainty(7, "경비를 죽이지 않고 쓰러뜨림", "ko");
             }
             // 첫 발각
@@ -296,6 +297,7 @@ namespace ShadowProtocol
         }
 
         // ---------------- 결말 ----------------
+        // 2026-12-15: 결과 화면 전에 보여 주는 결말 장면은 Story/EndingCinematics.cs(GameManager.ChooseEnding이 부른다). 여기 문구는 결과 화면용
         // 6판: 기록을 보낼 곳(1 마더에게 / 2 모두에게)은 탈출 지점에서 고르고, 그 밤의 이름은 죽인 수가 정한다(0명 = 유령, 1명 이상 = 피의 밤)
         public static readonly string[] EndingTitles = { "", "돌려줄 곳으로", "모두가 보는 곳으로" };
 

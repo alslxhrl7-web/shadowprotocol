@@ -139,7 +139,7 @@ namespace ShadowProtocol.EditorTools
 
         /// <summary>
         /// 실내 소품(2026-12-14): 목표 진열장(Goal_DataCore/VaultCase + Recipe_Mother), 덕트 환풍기(DuctFan), 아르고스 벽 화면(ArgosScreen).
-        /// - 레시피 통은 진열장이 아니라 목표 물체 자식(Recipe_Mother)이라 그 아래에 넣는다. 유리는 기존 투명 재질을 쓴다.
+        /// - 기록 보관물은 진열장이 아니라 목표 물체 자식(Recipe_Mother — 옛 판 이름 그대로, FBX 물체 이름과 같다)이라 그 아래에 넣는다. 유리는 기존 투명 재질을 쓴다.
         /// - 환풍기 날개는 코드가 돌리는 옛 Blades 아래에 넣는다(회전축 로컬 X 그대로).
         /// - 화면은 모델 원점 = 옛 Bezel 자리·방향. 숫자·상태가 바뀌는 코드 화면 쿼드는 그대로 두고 모델의 Screen 면은 끈다.
         /// </summary>
@@ -164,7 +164,7 @@ namespace ShadowProtocol.EditorTools
                             mats[i] = mats[i] != null && mats[i].name.Contains("Glass") && !mats[i].name.Contains("Frame") && glassMat != null ? glassMat : body;
                         r.sharedMaterials = mats;
                     }
-                    // 레시피 통: 목표 물체의 Recipe_Mother 아래로(코드와 같은 자리·방향)
+                    // 기록 보관물: 목표 물체의 Recipe_Mother 아래로(코드와 같은 자리·방향)
                     var recipe = m.Find("Recipe_Mother");
                     var oldRecipe = goal.transform.Find("Recipe_Mother");
                     int offR = 0;

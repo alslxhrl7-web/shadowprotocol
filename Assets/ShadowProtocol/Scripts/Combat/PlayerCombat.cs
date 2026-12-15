@@ -19,6 +19,9 @@ namespace ShadowProtocol
         public bool Attacking => attackTimer > 0f;
         public bool Dodging => dodgeTimer > 0f;
         public bool Invulnerable => dodgeTimer > S.dodgeDuration - S.dodgeInvulnerable;
+        /// <summary>방금 맞아서(막은 것 포함) 잠깐 다시 맞지 않는 중인가(2026-12-15, CombatSettings.hurtInvulnerable)</summary>
+        public bool HurtSafe => Time.time < hurtSafeUntil;
+        float hurtSafeUntil;
         public int ComboIndex { get; private set; }
         /// <summary>반격 성공 횟수 / 실제로 맞은 횟수(막은 것 포함)</summary>
         public int Parries { get; private set; }
@@ -375,6 +378,8 @@ namespace ShadowProtocol
         {
             if (Health <= 0f || Invulnerable) return;
             if (tools != null && tools.InTakedown) return; // 찌르는 연출 중에는 맞지 않는다(조작이 잠겨 있다)
+            if (HurtSafe) return; // 2026-12-15: 방금 맞았다 → 연타로 몰아 맞지 않게 잠깐 무적
+            hurtSafeUntil = Time.time + S.hurtInvulnerable; // 막기 · 반격 성공도 포함(여럿이 한꺼번에 칠 때)
             Vector3 d = from.transform.position - transform.position;
             d.y = 0f;
             HitsTaken++;

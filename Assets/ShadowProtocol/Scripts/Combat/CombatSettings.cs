@@ -40,7 +40,7 @@ namespace ShadowProtocol
         [Tooltip("타별: 한 타 전체 시간(초) ≈ 클립 길이/재생 배율(20·16·33프레임). 1·2타 클립 끝은 다음 타의 시작 자세라 바로 이어진다")]
         public float[] comboDuration = { 0.42f, 0.37f, 0.85f }; // 1타 19/30÷1.48=0.43, 2타 15/30÷1.31=0.38 바로 앞에서 다음 타(끝 자세 = 다음 시작 자세)
         [Tooltip("막지 못하고 맞은 뒤 공격할 수 없는 시간(초): 피격 동작이 보이게")]
-        public float hitStun = 0.4f;
+        public float hitStun = 0.3f; // 2026-12-15 쉬움 조정: 0.4 → 0.3
         [Tooltip("한 타가 끝난 뒤 다음 타를 이어 갈 수 있는 시간(초)")]
         public float comboWindow = 0.4f;
         [Tooltip("3타(마지막 타) 뒤 다시 공격할 수 없는 시간(초): 경비가 반격할 틈")]
@@ -62,22 +62,27 @@ namespace ShadowProtocol
         public float dodgeDistance = 3.2f;
         public float dodgeDuration = 0.55f;
         [Tooltip("구르기 시작부터 피해를 받지 않는 시간(초)")]
-        public float dodgeInvulnerable = 0.4f;
-        public float dodgeCooldown = 0.25f;
+        public float dodgeInvulnerable = 0.5f; // 2026-12-15: 0.4 → 0.5(구르기 0.55초 거의 전부)
+        public float dodgeCooldown = 0.15f; // 2026-12-15: 0.25 → 0.15
         [Tooltip("구르는 동안 바닥에 붙이는 아래 속도(m/s)")]
         public float dodgeGroundStick = 2f;
 
         [Header("막기·반격")]
         [Tooltip("앞에서 오는 공격을 막으면 피해 배율")]
-        public float blockDamageScale = 0.25f;
+        public float blockDamageScale = 0.15f; // 2026-12-15: 0.25 → 0.15
         [Tooltip("막을 수 있는 앞쪽 각도(도, 한쪽)")]
-        public float blockAngle = 75f;
+        public float blockAngle = 100f; // 2026-12-15: 75 → 100(옆에서 오는 주먹도 막힌다)
         [Tooltip("막기를 누른 직후 이 시간(초) 안에 맞으면 반격: 피해 없음, 경비가 크게 비틀거린다")]
-        public float parryWindow = 0.2f;
+        public float parryWindow = 0.3f; // 2026-12-15: 0.2 → 0.3
         [Tooltip("반격이 빗나간 막기 뒤 이 시간(초) 동안은 다시 눌러도 반격이 안 된다(우클릭 연타 방지)")]
-        public float parryWhiffPenalty = 0.5f;
+        public float parryWhiffPenalty = 0.35f; // 2026-12-15: 0.5 → 0.35
         public float parryStagger = 1.5f;
         public float blockMoveScale = 0.45f;
+
+        // ---------------- 2026-12-15 사용자 지시 "맨손 전투가 너무 어렵다"(경비 1명에게 5초 만에 쓰러짐, 자동 시험 체력 100 → 4) ----------------
+        [Header("피격 뒤 무적")]
+        [Tooltip("맞은(막은 것 포함) 뒤 이 시간(초) 동안은 다시 맞지 않는다: 연타로 몰아 맞아 죽지 않게. 0이면 끔")]
+        public float hurtInvulnerable = 0.8f;
 
         [Header("화면 흔들림")]
         public float shakeHit = 0.4f, shakeKill = 1f, shakeHurt = 0.5f, shakeParry = 0.6f;
@@ -97,7 +102,7 @@ namespace ShadowProtocol
         [Tooltip("주먹은 칼보다 짧다: 내딛는 동안 상대와 유지하는 거리 / 맞은 뒤 밀어내는 거리(m). 칼일 때 값은 attackContactDistance·attackStopDistance")]
         public float punchContactDistance = 0.86f, punchStopDistance = 1.02f;
         [Tooltip("타별 겨냥 부위: 0 = 얼굴(턱), 1 = 몸통(명치)")]
-        public int[] punchTarget = { 0, 1, 0 };
+        public int[] punchTarget = { 0, 1, 1 }; // 2026-12-15: 3타 머리→몸통(머리 3타는 손목이 겨냥점에서 0.39~0.58m 떨어져 매번 헛쳐 피해가 절반만 들어갔다)
         [Tooltip("타격 시각의 이 비율부터 주먹이 겨냥점으로 뻗기 시작한다(0~1). 그 전은 클립의 준비 동작")]
         public float punchReachStart = 0.45f;
         [Tooltip("맞힌 뒤 주먹을 거두는 시간(초)")]
@@ -190,6 +195,30 @@ namespace ShadowProtocol
         [Tooltip("찌르기 화면이 보는 곳: 0 = 상처, 1 = 주인공 얼굴(탈). 사이 값이면 그만큼 탈 쪽으로 옮겨 칼 쥔 손과 탈이 한 화면에 든다")]
         [Range(0f, 1f)] public float stabCamLookToFace = 0.25f;
 
+        // 2026-12-15 사용자 지시 "찌르기 · 등 뒤 암살 순간에 주인공 얼굴(하회탈)이 안 보인다": 어깨 너머 자리(위 stabCamBack · Side)는 뒤통수만 보였다
+        // → 주인공 얼굴 앞쪽 비스듬한 자리(경비 옆)에서 탈 3/4 · 칼 쥔 손 · 경비 옆구리를 한 화면에. 위 어깨 너머 · 옆 자리는 앞쪽 자리가 다 막혔을 때만 쓴다
+        [Header("찌르기: 탈이 보이는 앞쪽 화면")]
+        [Tooltip("끄면 예전 어깨 너머 화면")]
+        public bool stabFaceCam = true;
+        [Tooltip("카메라가 서는 방향: 주인공 정면(주인공 → 경비 방향)에서 옆으로 돈 각(도). 30~60. 작으면 탈이 정면에 가깝지만 경비 몸이 가린다")]
+        public float stabFaceCamAngle = 50f;
+        [Tooltip("주인공 얼굴에서 카메라까지 수평 거리(m). 1.2~1.8")]
+        public float stabFaceCamDistance = 1.45f;
+        [Tooltip("벽에 막혀 당길 때 이보다 가까운 자리는 쓰지 않는다(m)")]
+        public float stabFaceCamMinDistance = 1.2f;
+        [Tooltip("카메라 높이: 주인공 얼굴 높이에서(m). 음수면 조금 아래에서 올려다봐 칼 쥔 손이 화면 가운데에 가깝다")]
+        public float stabFaceCamUp = -0.12f;
+        [Tooltip("주인공 얼굴 높이: 발밑에서(m)")]
+        public float stabFaceHeight = 1.55f;
+        [Tooltip("보는 곳: 0 = 상처, 1 = 주인공 얼굴. 0.5면 탈과 칼 쥔 손의 가운데")]
+        [Range(0f, 1f)] public float stabFaceCamLookToFace = 0.5f;
+        [Tooltip("먼저 설 쪽: +1 = 주인공 오른쪽 앞(칼 든 손 쪽), −1 = 왼쪽 앞. 가리면 반대쪽으로")]
+        public float stabFaceCamSide = 1f;
+        [Tooltip("카메라 → 탈 / 카메라 → 칼 쥔 손 선이 경비 몸 중심에서 이 거리(m) 안을 지나면 가린 것으로 본다")]
+        public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.24f;
+        [Tooltip("찌르는 순간 자리를 고쳐 잡을 때 옮겨 가는 시간(초, 실제 시간) / 끝난 뒤 원래 화면으로 돌아가는 시간(초, 실제 시간)")]
+        public float stabFaceCamMoveTime = 0.12f, stabFaceCamReturnTime = 0.6f;
+
         // ---------------- 2026-12-14 사용자 지시 "싸울 때는 디테일 살린 거 보이게 주인공 클로즈업해서 보여줘" ----------------
         [Header("전투 가까운 화면(주인공 상반신 + 상대 경비)")]
         [Tooltip("끄면 전투 중에도 평소 3인칭 화면 그대로")]
@@ -238,15 +267,15 @@ namespace ShadowProtocol
 
         [Header("경비")]
         public float guardHealth = 200f; // 150이면 선공 연타 한 번 반에 끝나 반격을 한 번밖에 안 받았다(2026-12-07 검수)
-        public float guardDamage = 32f;
+        public float guardDamage = 18f; // 2026-12-15: 32 → 18(네 대에 쓰러짐 → 여섯 대)
         public float guardAttackRange = 1.6f;
         [Tooltip("추격 중 이 거리 안에 들면 근접전에 들어간다(m). 멈출 거리를 남겨 둔다")]
         public float guardEngageDistance = 2.6f;
         [Tooltip("이 거리 배율 안이면 멈춰 선다(공격 거리 × 값)")]
         public float guardHoldRangeScale = 0.85f;
         [Tooltip("타격 순간 닿는 거리 배율(공격 거리 × 값)과 각도(도)")]
-        public float guardHitReachScale = 1.15f;
-        public float guardHitAngle = 60f;
+        public float guardHitReachScale = 1.05f; // 2026-12-15: 1.15 → 1.05(예고를 보고 물러서면 빗나간다)
+        public float guardHitAngle = 50f; // 2026-12-15: 60 → 50
         public float guardTurnRate = 10f;
         [Tooltip("예고 동작 시간(초): 머리 위 !!가 깜박이는 동안 막기·회피할 수 있다. 예고 중에는 맞아도 끊기지 않는다")]
         public float guardWindup = 0.65f;
@@ -254,19 +283,23 @@ namespace ShadowProtocol
         public float guardImpactFrame = 14f;
         public float guardRecover = 0.6f;
         [Tooltip("전투 시작 뒤 첫 공격까지(초)")]
-        public float guardFirstAttackDelay = 0.3f;
+        public float guardFirstAttackDelay = 0.9f; // 2026-12-15: 0.3 → 0.9(붙자마자 맞지 않게. 첫 타격까지 0.9 + guardWindup)
         [Tooltip("같은 경비가 다시 공격하기까지 최소 간격(초)")]
-        public float guardAttackInterval = 0.9f;
+        public float guardAttackInterval = 1.3f; // 2026-12-15: 0.9 → 1.3
         [Tooltip("비틀거림이 끝난 뒤 다시 공격하기까지(초, 짧게)")]
-        public float guardAttackIntervalAfterStagger = 0.25f;
+        public float guardAttackIntervalAfterStagger = 0.6f; // 2026-12-15: 0.25 → 0.6
         [Tooltip("동시에 예고 동작에 들어가는 경비 수(2명 이상이면 위험)")]
         public int maxSimultaneousAttackers = 1;
         [Tooltip("한 경비의 공격이 끝난 뒤 다른 경비가 예고에 들어가기까지(초): 여럿이어도 한 명씩")]
-        public float attackerHandoffDelay = 0.3f;
+        public float attackerHandoffDelay = 0.9f; // 2026-12-15: 0.3 → 0.9(두 명이어도 타격 사이 최소 0.9 + guardWindup)
+        [Tooltip("전투 중인 경비가 이 수 이상이면 「떼」: 동시에 예고하는 수와 교대 간격이 아래 값으로 바뀐다(3명 이상이면 도망치는 게 맞게)")]
+        public int crowdFrom = 3;
+        public int crowdSimultaneousAttackers = 2;
+        public float crowdHandoffDelay = 0.3f;
         [Tooltip("버티는 힘: 쌓인 피해가 이만큼 넘어야 비틀거린다(예고 중에는 안 비틀거림). 60이면 3연타의 3타에서 비틀거린다. 공격을 시작하면 0으로")]
         public float guardPoise = 60f;
         [Tooltip("비틀거릴 만큼은 아닌 한 대에 움찔하는 동안 공격하지 않는 시간(초)")]
-        public float guardFlinch = 0.35f;
+        public float guardFlinch = 0.55f; // 2026-12-15: 0.35 → 0.55(연타 사이 0.4초보다 길어, 때리는 동안은 경비가 예고에 못 들어간다)
         [Tooltip("비틀거리는 시간(초)")]
         public float guardStagger = 0.6f;
         [Tooltip("전투가 시작되면 이 반경(m) 안에서 보이는 경비가 합류한다")]

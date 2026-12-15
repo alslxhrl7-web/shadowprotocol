@@ -11,7 +11,8 @@ namespace ShadowProtocol.EditorTools
     /// - 달: SkyMoon 판(가산·안개 끔). 카메라 그리기 거리 100 → 340m(먼 탑이 잘려 하늘에 삼각형으로 보였다).
     /// - 바닥 데칼(HDRP Decal Projector): 기름·때·금·타이어 자국, 차선, 하역문 빗금, 홀 구역 글자, 시작 지점 「하역장 2」 표시(짙은 사각 매트 대신).
     /// - 벽: 외벽 창고 번호 「07」(데칼), 회사 간판, 비상구·서버실 표지(발광 판). 벽 면은 레이캐스트로 찾는다(레벨 치수가 바뀌어도 붙는다).
-    /// - 서버실 목표: 돌던 초록 큐브 대신 유리 진열장 속 봉인 보관함·기록 카드(이야기 5판, 3·4판은 레시피 통·카드 — 모양은 같고 텍스처만 바뀜). GoalZone.visual을 레시피로 바꿔 회수하면 레시피만 사라진다.
+    /// - 서버실 목표: 돌던 초록 큐브 대신 유리 진열장 속 봉인 보관함·기록 카드(이야기 6판 「벨로스 기밀 보관 #0417 — 아르고스 원본 로그」). GoalZone.visual을 기록 보관물로 바꿔 회수하면 그것만 사라진다.
+    ///   물체·재질 이름(Recipe_Mother, RecipeTin 등)은 3·4판 때 이름 그대로 둔다 — FBX(VaultCase) 속 물체 이름과 씬·ShadowProtocolPierProps가 이 이름으로 찾는다.
     /// 텍스처: Tools/gen_polish_decals.py(Noto Sans KR, OFL)가 만든 Textures/Polish/Decals/*.png.
     /// </summary>
     public static class ShadowProtocolScenePolishProps
@@ -328,7 +329,7 @@ namespace ShadowProtocol.EditorTools
             Debug.Log($"[ShadowProtocol] 벽 표지 {g.childCount}개");
         }
 
-        // ---------------------------------------------------------------- 서버실 레시피 진열장
+        // ---------------------------------------------------------------- 서버실 기록 진열장
         static void BuildVaultCase()
         {
             var goal = GameObject.Find("Goal_DataCore");
@@ -351,11 +352,10 @@ namespace ShadowProtocol.EditorTools
 
             var steel = ShadowProtocolScenePolish.LitMat("CaseSteel", new Color(0.05f, 0.055f, 0.06f), 0.8f, 0.55f);
             var velvet = ShadowProtocolScenePolish.LitMat("CaseVelvet", new Color(0.018f, 0.024f, 0.06f), 0f, 0.15f); // 짙은 남색: 금빛이 드러나게
-            // 이야기 3판: 빨간 양철 소스통 + 손글씨 레시피 카드(텍스처는 Tools/gen_interior_textures.py)
+            // 봉인 보관함(빨간 금속 통) + 아르고스 원본 로그 출력지(텍스처는 Tools/gen_interior_textures.py). 실제 화면에는 ShadowProtocolPierProps가 넣는 VaultCase 모델이 보이고 이 도형들은 꺼진다
             var tin = ShadowProtocolScenePolish.LitMat("RecipeTin", new Color(0.62f, 0.07f, 0.04f), 0.55f, 0.62f);
             var tinRim = ShadowProtocolScenePolish.LitMat("RecipeTinRim", new Color(0.78f, 0.74f, 0.66f), 1f, 0.7f);
             var paperBack = ShadowProtocolScenePolish.LitMat("RecipePaper", new Color(0.86f, 0.8f, 0.64f), 0f, 0.2f);
-            var chili = ShadowProtocolScenePolish.LitMat("RecipeChili", new Color(0.55f, 0.04f, 0.02f), 0f, 0.75f);
             var cardMat = InteriorSign("RecipeCard", "recipe_card.png", 0.15f); // 1.2는 진열장 위 조명과 겹쳐 하얗게 날아갔다
             var tinLabel = InteriorSign("RecipeTinLabel", "recipe_tin_label.png", 0.25f);
             // 미색 종이(반사율 약 0.85)가 위 조명을 향해 젖혀져 있어 주변보다 몇 배 밝게 하얗게 보였다 → 바탕 색 배율로 낮춘다
@@ -392,7 +392,7 @@ namespace ShadowProtocol.EditorTools
             plate.transform.localScale = new Vector3(0.42f, 0.13f, 1f);
             plate.GetComponent<MeshRenderer>().sharedMaterial = SignMat("SignCase", "sign_case.png", 4f);
 
-            // 레시피(회수하면 사라지는 GoalZone.visual): 진열대 위에서 천천히 돈다
+            // 기록 보관물(회수하면 사라지는 GoalZone.visual): 진열대 위에서 천천히 돈다
             var oldRecipe = goal.transform.Find("Recipe_Mother");
             if (oldRecipe != null) Object.DestroyImmediate(oldRecipe.gameObject);
             var crown = new GameObject("Recipe_Mother").transform;
@@ -410,7 +410,7 @@ namespace ShadowProtocol.EditorTools
             label.transform.localPosition = new Vector3(0f, 0.045f, -0.0712f);
             label.transform.localScale = new Vector3(0.2f, 0.075f, 1f);
             label.GetComponent<MeshRenderer>().sharedMaterial = tinLabel;
-            // 레시피 카드: 통에 꽂혀 뒤로 15° 젖힘(앞면 = 로컬 -Z 쪽 쿼드, 뒤는 종이 판)
+            // 기록 카드: 보관함에 꽂혀 뒤로 15° 젖힘(앞면 = 로컬 -Z 쪽 쿼드, 뒤는 종이 판)
             var cardRoot = new GameObject("RecipeCard").transform;
             cardRoot.SetParent(crown, false);
             cardRoot.localPosition = new Vector3(0f, 0.16f, 0.005f);
@@ -422,18 +422,14 @@ namespace ShadowProtocol.EditorTools
             face.transform.SetParent(cardRoot, false);
             face.transform.localScale = new Vector3(0.2f, 0.1333f, 1f);
             face.GetComponent<MeshRenderer>().sharedMaterial = cardMat;
-            // 말린 고추 두 개(쿠션 위)
-            var c1 = Part(crown, "Chili", PrimitiveType.Capsule, new Vector3(0.14f, 0.012f, -0.09f), new Vector3(0.022f, 0.045f, 0.022f), chili, false);
-            c1.transform.localRotation = Quaternion.Euler(0f, 35f, 90f);
-            var c2 = Part(crown, "Chili", PrimitiveType.Capsule, new Vector3(-0.15f, 0.012f, -0.07f), new Vector3(0.02f, 0.04f, 0.02f), chili, false);
-            c2.transform.localRotation = Quaternion.Euler(0f, -50f, 90f);
+            // (3·4판의 말린 고추 두 개는 2026-12-15 뺐다 — 6판 금고에는 기록만 있다)
             if (gz != null)
             {
-                Undo.RecordObject(gz, "Recipe visual");
+                Undo.RecordObject(gz, "Record visual");
                 gz.visual = crown;
                 gz.spinSpeed = 10f;
                 gz.bobHeight = 0f;
-                // 진열장 천장 안쪽 조명: 레시피를 위에서 따뜻하게 비춘다(레이저의 붉은 빛보다 밝게)
+                // 진열장 천장 안쪽 조명: 기록 보관물을 위에서 따뜻하게 비춘다(레이저의 붉은 빛보다 밝게)
                 if (gz.glow != null)
                 {
                     // 종이 카드는 금관(금속)보다 빛을 많이 되돌려 2.5에서는 하얗게 날아갔다 → 0.6, 앞쪽에서 비스듬히
@@ -444,7 +440,7 @@ namespace ShadowProtocol.EditorTools
                 }
                 EditorUtility.SetDirty(gz);
             }
-            Debug.Log("[ShadowProtocol] 서버실 목표: 레시피 진열장");
+            Debug.Log("[ShadowProtocol] 서버실 목표: 기록 진열장");
         }
 
         static GameObject Part(Transform parent, string name, PrimitiveType t, Vector3 lp, Vector3 ls, Material m, bool keepCollider)

@@ -1,0 +1,296 @@
+fileFormatVersion: 2
+guid: 993cd1e73e0e2274ea12bcd68710ebe3
+ModelImporter:
+  serializedVersion: 24600
+  internalIDToNameTable: []
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Alu
+    second: {fileID: 2100000, guid: 871de6df3ddf2c74a935b945d1133d8f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Amber
+    second: {fileID: 2100000, guid: 177a21aa013a0f047a2c2c377a400f6c, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Body
+    second: {fileID: 2100000, guid: 00b9be520ba8f5748845018ec9cb920a, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_BodyBag
+    second: {fileID: 2100000, guid: 5ab06087721b23446a1cb28e6e510406, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_BodyPlain
+    second: {fileID: 2100000, guid: 731ce2e669f720b4ca5ec962374b0d87, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Cabinet
+    second: {fileID: 2100000, guid: 5d6656d6d50e117498648c4f0121cbbd, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_CabinetGlass
+    second: {fileID: 2100000, guid: 144110a44e810014e882d69df017c42d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Checker
+    second: {fileID: 2100000, guid: 1f0b53f99f2bb38489e65d58a9733eb1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Decal
+    second: {fileID: 2100000, guid: a63f7f16fae5f8b409d2b728f6ced992, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Floor
+    second: {fileID: 2100000, guid: ae61427348c5d554a87e70381ef78892, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Glass
+    second: {fileID: 2100000, guid: 0d8d8987a8d92a84bb2f50a4ca8af9ef, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_GlassFrosted
+    second: {fileID: 2100000, guid: 5663c6094eb52574287c8853fea17f5d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Headlight
+    second: {fileID: 2100000, guid: f2c0c7c3f0815044db2c395c5f7b7e06, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Interior
+    second: {fileID: 2100000, guid: ce2de857aa490c34db7e9992843a71ae, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_LED
+    second: {fileID: 2100000, guid: 836032087ac58dc40832f554cc1a04e4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_LensRearBlue
+    second: {fileID: 2100000, guid: 7f5a46238d4f69246b2a9f10e15b87f1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_LensRearRed
+    second: {fileID: 2100000, guid: e7afc1ea669385b4e9c1710dc8c71d15, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_LensRoofBlue
+    second: {fileID: 2100000, guid: ae8c77eb9d081954199a77d5d02b7708, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_LensRoofRed
+    second: {fileID: 2100000, guid: 7c9e7d20dd63bcf4ea6bcdb1a475cadc, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Mattress
+    second: {fileID: 2100000, guid: a74f9027f9665b84d9914eefd1f19dcf, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_O2
+    second: {fileID: 2100000, guid: be9869778a36a424bb02bc5afebaf5aa, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_O2Green
+    second: {fileID: 2100000, guid: 30c31cc6b6da61b40bf49d55234f08f8, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Orange
+    second: {fileID: 2100000, guid: eeb63ea53736574428c431efb9ad2ea3, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_RedStripe
+    second: {fileID: 2100000, guid: 00b8ca7f6b9b63c4a99d6d781cc30ed5, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Rubber
+    second: {fileID: 2100000, guid: b310f8d3d1872ba4da09ac6af4bc6ee1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Screen
+    second: {fileID: 2100000, guid: 19276bbce6c452f4b84d994708c0156a, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Seat
+    second: {fileID: 2100000, guid: d83813eabc200434ba40a57147f202ed, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Steel
+    second: {fileID: 2100000, guid: 96d3def5fb20a0848b3498aa0d8fd491, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Strap
+    second: {fileID: 2100000, guid: e40ed7ae636bcc94fa3802fefe71a225, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Tag
+    second: {fileID: 2100000, guid: 17e1b9a0658cdc34ea7428a4eee433b4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_TailLight
+    second: {fileID: 2100000, guid: 60d707a1a13f81e45b620a3b1dba3845, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Trim
+    second: {fileID: 2100000, guid: 7e6c3740fc6a24440a95ce5f69837288, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Under
+    second: {fileID: 2100000, guid: 366c345243979f646b17480883a84494, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Webbing
+    second: {fileID: 2100000, guid: 1ff90bc832284e943883ffae867e5ea2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Wheel
+    second: {fileID: 2100000, guid: 9fbe8b46ede343d4b8a921f1f3790fe4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Amb_Zipper
+    second: {fileID: 2100000, guid: acfb51c107f910c4f919a0465a7a7d89, type: 2}
+  materials:
+    materialImportMode: 1
+    materialName: 0
+    materialSearch: 1
+    materialLocation: 1
+    searchTexturesGlobally: 0
+  animations:
+    legacyGenerateAnimations: 4
+    bakeSimulation: 0
+    resampleCurves: 1
+    optimizeGameObjects: 0
+    removeConstantScaleCurves: 0
+    motionNodeName: 
+    animationImportErrors: 
+    animationImportWarnings: 
+    animationRetargetingWarnings: 
+    animationDoRetargetingWarnings: 0
+    importAnimatedCustomProperties: 0
+    importConstraints: 0
+    animationCompression: 1
+    animationRotationError: 0.5
+    animationPositionError: 0.5
+    animationScaleError: 0.5
+    animationWrapMode: 0
+    extraExposedTransformPaths: []
+    extraUserProperties: []
+    clipAnimations: []
+    isReadable: 0
+  meshes:
+    lODScreenPercentages: []
+    globalScale: 1
+    meshCompression: 0
+    addColliders: 0
+    useSRGBMaterialColor: 1
+    sortHierarchyByName: 1
+    preBakeConvexCollisionMesh: 0
+    preBakeTriangleCollisionMesh: 0
+    importPhysicalCameras: 1
+    importVisibility: 0
+    importBlendShapes: 0
+    importCameras: 0
+    importLights: 0
+    nodeNameCollisionStrategy: 1
+    fileIdsGeneration: 2
+    swapUVChannels: 0
+    generateSecondaryUV: 0
+    useFileUnits: 1
+    keepQuads: 0
+    weldVertices: 1
+    bakeAxisConversion: 0
+    preserveHierarchy: 0
+    skinWeightsMode: 0
+    maxBonesPerVertex: 4
+    minBoneWeight: 0.001
+    optimizeBones: 1
+    generateMeshLods: 0
+    meshLodGenerationFlags: 0
+    maximumMeshLod: -1
+    importUVs: -1
+    importVertexColors: 1
+    meshOptimizationFlags: -1
+    indexFormat: 0
+    secondaryUVAngleDistortion: 8
+    secondaryUVAreaDistortion: 15.000001
+    secondaryUVHardAngle: 88
+    secondaryUVMarginMethod: 1
+    secondaryUVMinLightmapResolution: 40
+    secondaryUVMinObjectScale: 1
+    secondaryUVPackMargin: 4
+    useFileScale: 1
+    strictVertexDataChecks: 0
+  tangentSpace:
+    normalSmoothAngle: 60
+    normalImportMode: 0
+    tangentImportMode: 3
+    normalCalculationMode: 4
+    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0
+    blendShapeNormalImportMode: 1
+    normalSmoothingSource: 0
+    calculateBlendshapeNormalsDeltaFromImportedNormals: 0
+  referencedClips: []
+  importAnimation: 0
+  humanDescription:
+    serializedVersion: 3
+    human: []
+    skeleton: []
+    armTwist: 0.5
+    foreArmTwist: 0.5
+    upperLegTwist: 0.5
+    legTwist: 0.5
+    armStretch: 0.05
+    legStretch: 0.05
+    feetSpacing: 0
+    globalScale: 1
+    rootMotionBoneName: 
+    hasTranslationDoF: 0
+    hasExtraRoot: 0
+    skeletonHasParents: 1
+  lastHumanDescriptionAvatarSource: {instanceID: 0}
+  autoGenerateAvatarMappingIfUnspecified: 1
+  animationType: 0
+  humanoidOversampling: 1
+  avatarSetup: 0
+  addHumanoidExtraRootOnlyWhenUsingAvatar: 1
+  importBlendShapeDeformPercent: 1
+  remapMaterialsIfMaterialImportModeIsNone: 0
+  additionalBone: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

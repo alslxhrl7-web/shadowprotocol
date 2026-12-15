@@ -114,7 +114,11 @@ namespace ShadowProtocol.EditorTools
             }),
             // 2026-12-14: 소품·힌트 물건을 한 장씩 찍는다(Captures/props/)
             Probe("쪽지 카드 사진", () => ShadowProtocolNoteShot.Begin(), () => ShadowProtocolNoteShot.Step(), () => ShadowProtocolNoteShot.Report),
+            // 2026-12-15 결말 장면 4종(유령 · 피의 밤 × 마더 · 공개)을 차례로 재생하며 Captures/endings/ 에 사진을 남긴다
+            Probe("결말 장면 사진", () => ShadowProtocolEndingShots.Begin(), () => ShadowProtocolEndingShots.Step(), () => ShadowProtocolEndingShots.Report),
             Probe("소품 사진", () => { propShotsReport = ShadowProtocolPropShots.Run(); }, () => false, () => propShotsReport),
+            // 2026-12-15 배경 교체 확인: Captures/cmd/bgshots.txt(없으면 기본 자리)에서 게임 조명 그대로 찍는다(Captures/bgshots/)
+            Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             // 2026-12-14 전투 손맛 확인: 게임 화면·옆 가까이 사진(Captures/combat_shots/)
             Probe("전투 사진 주먹", () => { ShadowProtocolCombatProbe.UseFinisher = false; ShadowProtocolCombatShots.Begin("punch"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolCombatProbe.Report; }),
@@ -122,7 +126,13 @@ namespace ShadowProtocol.EditorTools
             Probe("암살 사진", () => { ShadowProtocolCombatShots.Begin("assassin"); ShadowProtocolAssassinProbe.Ground("Guard_West"); }, () => ShadowProtocolAssassinProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
             // 피 웅덩이: 암살 뒤 게임 시간 6초(실제 시간 최대 300초) 더 찍어 몸 아래 웅덩이가 번지는지 본다(2026-12-14)
             Probe("피 웅덩이 사진", () => { poolUntil = -1f; poolRealCap = -1; ShadowProtocolCombatShots.Begin("pool"); ShadowProtocolAssassinProbe.Ground("Guard_West"); },
-                () => { if (ShadowProtocolAssassinProbe.Running) return true; if (EditorApplication.isPaused) EditorApplication.isPaused = false; if (poolUntil < 0f) { poolUntil = Time.time + 6f; poolRealCap = EditorApplication.timeSinceStartup + 300; } return Time.time < poolUntil && EditorApplication.timeSinceStartup < poolRealCap; },
+                () => {
+                    if (ShadowProtocolAssassinProbe.Running) return true;
+                    if (poolUntil < 0f) { poolUntil = Time.time + 6f; poolRealCap = EditorApplication.timeSinceStartup + 300; }
+                    // 2026-12-15: 화면이 꺼져 있으면 일시정지를 풀어도 게임 시간이 안 흐른다 → 암살 시험처럼 프레임을 직접 넘긴다
+                    if (!EditorApplication.isPaused) EditorApplication.isPaused = true;
+                    for (int s = 0; s < 4 && Time.time < poolUntil; s++) EditorApplication.Step();
+                    return Time.time < poolUntil && EditorApplication.timeSinceStartup < poolRealCap; },
                 () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
             Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),

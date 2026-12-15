@@ -859,7 +859,8 @@ namespace ShadowProtocol
             // 찌르는 순간: 긴 시간 멈춤 → 느린 화면, 가까운 화면을 상처에 붙들고, 경비는 상처를 움켜쥔다
             ActionDirector.Instance.HitStop(CS.stabHitStop, CS.hitStopScale);
             ActionDirector.Instance.SlowMo(CS.stabSlowScale, CS.stabHitStop + CS.stabSlowSeconds);
-            if (standStab && haveWound && g != null) ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, wound, transform.position, g.transform.position);
+            // 2026-12-15: 전투 마무리 찌르기(E)도 탈이 보이는 앞쪽 자리를 고른다 — 예전엔 등 뒤 암살(standStab)만 골라 마무리 찌르기는 늘 어깨 뒤(뒤통수) 화면이었다
+            if ((standStab || hop <= 0f) && haveWound && g != null) ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, wound, transform.position, g.transform.position);
             else ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, haveWound && hop <= 0f ? wound : (Vector3?)null);
             if (g != null && hop <= 0f)
             {

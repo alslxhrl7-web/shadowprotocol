@@ -176,6 +176,8 @@ namespace ShadowProtocol
                 // 자리는 상처 기준 그대로, 보는 곳만 탈 쪽으로 조금 옮긴다(상처만 보면 탈이 화면 위 · 옆으로 잘렸다)
                 cands = StabShotCands(wound.Value, toG, side, cands);
                 look = StabLook(wound.Value, pp);
+                // 2026-12-15: 탈이 보이는 앞쪽 비스듬한 자리를 처음부터 잡는다(찌르는 순간 HoldTakedownShot이 실제 자리로 다시 맞춘다)
+                if (TryFaceShot(wound.Value, pp, toG, g, 0, hold)) return;
             }
             foreach (var pos in cands)
             {
@@ -188,6 +190,63 @@ namespace ShadowProtocol
 
         Vector3 shotPos, shotLook;
         bool shotValid;
+
+        // ---------------- 2026-12-15 찌르기: 탈이 보이는 앞쪽 화면 ----------------
+        // 사용자 지시 "찌르기 · 등 뒤 암살 순간에 주인공 얼굴(하회탈)이 안 보인다": 오른쪽 어깨 너머 자리는 주인공 뒤통수만 보였다.
+        // 주인공 얼굴에서 정면(toG)을 stabFaceCamAngle만큼 옆으로 돌린 방향, stabFaceCamDistance 떨어진 자리(경비 옆)에 서서
+        // 탈과 상처 사이를 본다 → 탈 3/4 · 칼 쥔 손 · 경비 옆구리가 한 화면. 경비 몸 · 벽 · 소품이 가리면 반대쪽, 그다음 더 옆 · 가까운 자리.
+        int faceSide; // 지금 잡은 앞쪽 자리의 쪽(+1 오른쪽 / −1 왼쪽, 0 = 앞쪽 자리 아님)
+
+        /// <summary>앞쪽 자리를 골라 샷을 건다. preferSide(±1)가 있으면 그쪽부터(찌르는 순간 쪽이 바뀌어 화면이 가로지르지 않게). 못 고르면 false.</summary>
+        bool TryFaceShot(Vector3 wound, Vector3 playerFeet, Vector3 toG, GuardAI target, int preferSide, float seconds)
+        {
+            var S = CombatSettings.Current;
+            var c = Cam;
+            if (!S.stabFaceCam || c == null) return false;
+            Vector3 face = playerFeet + Vector3.up * S.stabFaceHeight;
+            Vector3 right = Vector3.Cross(Vector3.up, toG);
+            Vector3 hand = wound - toG * 0.14f; // 칼 쥔 손(상처에서 주인공 쪽으로 칼날 길이 절반쯤)
+            float first = preferSide != 0 ? preferSide : (S.stabFaceCamSide < 0f ? -1f : 1f);
+            float ang0 = Mathf.Clamp(S.stabFaceCamAngle, 20f, 80f), d0 = Mathf.Max(S.stabFaceCamMinDistance, S.stabFaceCamDistance);
+            // 기본 자리 → 반대쪽 → 더 옆(+12°)·가까운 자리(양쪽) → 더 옆(+24°)
+            for (int i = 0; i < 8; i++) // 2026-12-15: 6 → 8(울타리·선반 앞에서 모두 막혀 어깨 뒤로 떨어지던 경우, +36°까지 더 돈다)
+            {
+                float sign = i % 2 == 0 ? first : -first;
+                float ang = Mathf.Min(80f, ang0 + 12f * (i / 2));
+                float dist = i < 2 ? d0 : Mathf.Max(S.stabFaceCamMinDistance, d0 * 0.88f);
+                float rad = ang * Mathf.Deg2Rad;
+                Vector3 pos = face + (toG * Mathf.Cos(rad) + right * (sign * Mathf.Sin(rad))) * dist + Vector3.up * S.stabFaceCamUp;
+                if (BodyHides(pos, face, S.stabFaceCamBodyRadius, target, true) || BodyHides(pos, hand, S.stabFaceCamHandRadius, target, false)) continue; // 경비 몸
+                if (Blocked(face, pos - face)) continue; // 벽 · 소품
+                Vector3 look = Vector3.Lerp(wound, face, Mathf.Clamp01(S.stabFaceCamLookToFace));
+                c.CinematicShot(pos, look, seconds, S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
+                shotPos = pos; shotLook = look; shotValid = true; faceSide = sign > 0f ? 1 : -1;
+                return true;
+            }
+            faceSide = 0;
+            Debug.Log("[ActionDirector] 찌르기 앞쪽 화면 자리를 못 찾음(모두 가림) → 예전 자리");
+            return false;
+        }
+
+        /// <summary>카메라(cam) → 볼 곳(to) 선이 서 있는 경비 몸(수직 기둥, 반지름 radius)을 지나는가(위에서 본 평면 거리).
+        /// toIsFar = 볼 곳이 경비 몸에서 떨어져 있다(탈): 선 전체를 본다. 아니면(칼 쥔 손: 찔리는 경비 몸에 붙어 있다) 찔리는 경비는 손 앞 0.3m를 빼고 본다.</summary>
+        static bool BodyHides(Vector3 cam, Vector3 to, float radius, GuardAI target, bool toIsFar)
+        {
+            Vector2 a = new Vector2(cam.x, cam.z), b = new Vector2(to.x, to.z), ab = b - a;
+            float len = ab.magnitude;
+            if (len < 0.05f) return false;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || (g.IsKnockedOut && g != target)) continue; // 쓰러져 누운 경비는 낮아서 가리지 않는다(찔리는 경비는 판정이 먼저 나므로 그대로 본다)
+                Vector3 gp = g.transform.position;
+                if (Mathf.Abs(gp.y - to.y) > 2.2f) continue;
+                Vector2 p = new Vector2(gp.x, gp.z);
+                float end = !toIsFar && g == target ? Mathf.Max(0f, len - 0.3f) : len;
+                float t = Mathf.Clamp(Vector2.Dot(p - a, ab / len), 0f, end);
+                if ((a + ab / len * t - p).magnitude < radius) return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// 찌르기 화면 자리 후보(2026-12-14 사진 검수: 옆 1.6m·뒤 0.35m 자리는 경비 몸·팔이 칼과 상처를 가렸다 — 경비가 화면 쪽에 더 가까웠다).
@@ -227,6 +286,15 @@ namespace ShadowProtocol
                 if (toG.sqrMagnitude > 0.001f)
                 {
                     toG.Normalize();
+                    // 2026-12-15: 찌르는 순간의 실제 자리로 앞쪽 화면을 다시 맞춘다(같은 쪽 먼저, 가리면 반대쪽). 못 잡으면 아래 예전 자리
+                    GuardAI tg = null; float bd = 0.6f * 0.6f;
+                    foreach (var ga in GuardAI.All)
+                    {
+                        if (ga == null) continue;
+                        float d2 = (ga.transform.position - guardPos.Value).sqrMagnitude;
+                        if (d2 < bd) { bd = d2; tg = ga; }
+                    }
+                    if (TryFaceShot(w, playerPos.Value, toG, tg, faceSide, realSeconds)) return;
                     Vector3 fromW = shotPos - w; fromW.y = 0f;
                     // 화면이 상처에서 경비 쪽(주인공 → 경비 방향)으로 넘어가 있으면 경비 몸이 가린다
                     bool hidden = !shotValid || (fromW.sqrMagnitude > 0.001f && Vector3.Dot(fromW.normalized, toG) > -0.15f);

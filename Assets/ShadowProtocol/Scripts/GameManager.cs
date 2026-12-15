@@ -181,7 +181,8 @@ namespace ShadowProtocol
                             else Pause();
                         }
                     }
-                    if (Input.GetKeyDown(KeyCode.R)) Restart();
+                    // 결말 장면 중에는 아무 키나 길게 누르면 건너뛰기라, R로 다시 시작하지 않는다
+                    if (Input.GetKeyDown(KeyCode.R) && !EndingCinematics.Playing) Restart();
                     break;
                 case FlowState.Paused:
                     if (pauseKey) Resume();
@@ -291,7 +292,24 @@ namespace ShadowProtocol
             ChoiceOpen = false;
             Ending = Mathf.Clamp(ending, 1, 2);
             Debug.Log($"[ShadowProtocol] 결말 선택: {Ending} ({StoryDirector.EndingTitle(Ending)}) 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts}");
+            // 결말 장면(2026-12-15, Story/EndingCinematics.cs): 결과 화면 전에 20~40초 장면을 보여 준다. 자동 시험에서는 재생하지 않는다(false)
+            endingScene = EndingCinematics.Play(Ending, ShowResultAfterEnding);
             Win();
+        }
+
+        /// <summary>결말 장면이 재생 중이라 결과 화면을 미뤄 둔 상태</summary>
+        bool endingScene;
+
+        /// <summary>결말 장면이 끝났거나 건너뛰었을 때: 미뤄 둔 성공 소리를 내고 결과 화면으로</summary>
+        void ShowResultAfterEnding()
+        {
+            if (!endingScene) return;
+            endingScene = false;
+            if (result != Result.Won) return;
+            var am = AudioManager.Instance;
+            if (am != null) am.PlayUI(am.winSting, 0.9f);
+            if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 1.2f, 0.7f);
+            SetFlow(FlowState.Result);
         }
 
         void Win()
@@ -300,12 +318,20 @@ namespace ShadowProtocol
             Challenges.Record(this);
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
-            resultTimer = resultDelay * 0.75f;
-            ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitle(Ending) : "임무 성공", resultDelay);
-            var am = AudioManager.Instance;
-            if (am != null) am.PlayUI(am.winSting, 0.9f);
-            if (Ending > 0) VarcoSound.PlayUI("bike_leave", 0.8f);
-            if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
+            if (endingScene)
+            {
+                // 배너 · 성공 소리 · 오토바이 소리는 결말 장면이 맡는다. 결과 화면은 장면이 끝나면 연다(ShowResultAfterEnding)
+                resultTimer = -1f;
+            }
+            else
+            {
+                resultTimer = resultDelay * 0.75f;
+                ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitle(Ending) : "임무 성공", resultDelay);
+                var am = AudioManager.Instance;
+                if (am != null) am.PlayUI(am.winSting, 0.9f);
+                if (Ending > 0) VarcoSound.PlayUI("bike_leave", 0.8f);
+                if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
+            }
             Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 암살 {Knockouts}, 전투 {CombatKnockouts}, 죽임 {KillLedger.Kills}, 기절 {KillLedger.Knockouts})");
         }
 

@@ -345,7 +345,7 @@ namespace ShadowProtocol
 
             float camToPivot = Vector3.Distance(pos, smoothPivot);
             // 전투 가까운 화면에서는 일부러 가까이 간 것이므로 주인공을 흐리게 하지 않는다(강조 화면 1.15m가 fadePlayerDistance 1.3m 안)
-            if (playerFade != null && camToPivot < fadePlayerDistance && combatW < 0.5f) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
+            if (playerFade != null && camToPivot < fadePlayerDistance && combatW < 0.5f && shotWeight < 0.5f) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
             ShowPlayer(camToPivot > hidePlayerDistance);
         }
 
@@ -425,12 +425,19 @@ namespace ShadowProtocol
         public void Shake(float amount) { shake = Mathf.Max(shake, amount); }
 
         /// <summary>잠깐 지정한 자리에서 지정한 곳을 보는 샷(암살 측면 클로즈업)</summary>
-        public void CinematicShot(Vector3 pos, Vector3 lookAt, float realSeconds)
+        /// moveSeconds: 이미 샷이 잡혀 있을 때 새 자리로 옮겨 가는 시간(실제 시간, 0이면 예전처럼 바로). returnSeconds: 끝난 뒤 원래 화면으로 돌아가는 시간(0이면 예전 값 0.4초).
+        public void CinematicShot(Vector3 pos, Vector3 lookAt, float realSeconds, float moveSeconds = 0f, float returnSeconds = 0f)
         {
             shotPos = pos;
             shotLook = lookAt;
             shotUntil = Time.unscaledTime + realSeconds;
+            shotMoveTime = moveSeconds;
+            shotOutRate = returnSeconds > 0.01f ? 1f / returnSeconds : 2.5f;
+            // 새로 잡는 샷이거나 옮겨 가는 시간이 없으면 바로 그 자리(2026-12-15: 찌르는 순간 자리를 고쳐 잡아도 화면이 튀지 않게 부드럽게 옮긴다)
+            if (shotWeight <= 0.01f || moveSeconds <= 0f) { shotPosCur = pos; shotLookCur = lookAt; shotPosVel = shotLookVel = Vector3.zero; }
         }
+        Vector3 shotPosCur, shotLookCur, shotPosVel, shotLookVel;
+        float shotMoveTime, shotOutRate = 2.5f;
 
         void UpdateFocus(float udt)
         {
@@ -459,12 +466,18 @@ namespace ShadowProtocol
         void ApplyShot(float udt, ref Vector3 pos, ref Quaternion rot)
         {
             float want = Time.unscaledTime < shotUntil ? 1f : 0f;
-            shotWeight = Mathf.MoveTowards(shotWeight, want, udt * (want > shotWeight ? 7f : 2.5f));
+            shotWeight = Mathf.MoveTowards(shotWeight, want, udt * (want > shotWeight ? 7f : shotOutRate));
             if (shotWeight <= 0.001f) return;
             float w = Mathf.SmoothStep(0f, 1f, shotWeight);
-            Vector3 look = shotLook - shotPos;
+            if (shotMoveTime > 0f && udt > 0f)
+            {
+                shotPosCur = Vector3.SmoothDamp(shotPosCur, shotPos, ref shotPosVel, shotMoveTime, Mathf.Infinity, udt);
+                shotLookCur = Vector3.SmoothDamp(shotLookCur, shotLook, ref shotLookVel, shotMoveTime, Mathf.Infinity, udt);
+            }
+            else if (shotMoveTime <= 0f) { shotPosCur = shotPos; shotLookCur = shotLook; }
+            Vector3 look = shotLookCur - shotPosCur;
             if (look.sqrMagnitude < 0.0001f) return;
-            pos = Vector3.Lerp(pos, shotPos, w);
+            pos = Vector3.Lerp(pos, shotPosCur, w);
             rot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), w);
         }
 

@@ -1,16 +1,16 @@
 # 실내 다듬기 텍스처 생성 (2026-12-11, 사용자 "실내 소품 다듬기")
 # 사용: python Tools/gen_interior_textures.py
-# 출력: Assets/ShadowProtocol/Textures/Interior/*.png
+# 출력: Assets/ShadowProtocol/Textures/Interior/*.png (첫 인자로 다른 폴더를 주면 그곳에 쓴다 — 비교용)
 # 글꼴: Noto Sans KR (SIL Open Font License) — C:/Windows/Fonts/NotoSansKR-VF.ttf
-# 이야기(STORY.md 5판 「7번 창고」, 2026-12-11)와 이어지는 소품 글: 게시판의 7번 야드 사고 기사·근무 수칙,
+# 이야기(STORY.md 6판 「7번 창고」, 2026-12-15에 6판으로 맞춤: 02:31 충돌·중상, 02:43 119 호출 11분 지연, 경비조 특별 수당)와 이어지는 소품 글: 게시판의 7번 야드 사고 기사·근무 수칙,
 # 화이트보드의 「#0417 사고 원본 기록 → 09:00 폐기」, 아르고스 화면의 분류(미확인 → 내부 구조를 아는 자 → 전문 침입자 → GHOST-7)와
 # 사고 당일 로그, 금고의 기록 카드(아르고스 원본 로그 출력지)·봉인 보관함 라벨.
-import os, math
+import os, math, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "Assets", "ShadowProtocol", "Textures", "Interior")
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "Assets", "ShadowProtocol", "Textures", "Interior")
 os.makedirs(OUT, exist_ok=True)
 FONT = "C:/Windows/Fonts/NotoSansKR-VF.ttf"
 rng = np.random.default_rng(1211)
@@ -166,7 +166,7 @@ place(board, p, 640, 60, -2.5); pin(board, 850, 74, (40, 90, 190))
 p = paper(380, 420, (250, 246, 210))
 d = ImageDraw.Draw(p)
 d.text((20, 16), "보안 수칙 (개정)", font=font(36, 800), fill=(150, 20, 20))
-rules = ["1. 순찰 경로는 아르고스가 정한다", "2. 이상 징후는 즉시 무전", "3. 금고 구역 단독 진입 금지", "4. 7번 야드 사고 언급 금지", "5. 외부 문의는 홍보팀으로"]
+rules = ["1. 순찰 경로는 아르고스가 정한다", "2. 이상 징후는 즉시 무전", "3. 금고 구역 단독 진입 금지", "4. 7번 야드 사고 언급 금지", "5. 위반 시 특별 수당 회수"]  # 6판: 경비조 입막음 수당
 for i, t in enumerate(rules):
     d.text((20, 84 + i * 62), t, font=font(21, 500), fill=(30, 30, 30))
 place(board, p, 1130, 90, 2); pin(board, 1320, 104, (230, 190, 30))
@@ -376,7 +376,7 @@ for i in range(11):
     x = 74 + i * 100.2
     d.line([(x, 742), (x, 758)], fill=(70, 140, 190), width=2)
 d.text((70, 770), "분류", font=font(40, 600), fill=(120, 150, 175))
-log = ["11-20 02:14 안전 정지 해제", "11-20 02:31 크레인 7 충돌", "11-20 02:32 작업자 부상", "11-21 삭제 요청 — 거부", "11-27 삭제 요청 — 거부", "12-04 삭제 요청 — 거부"]
+log = ["11-20 02:14 안전 정지 해제", "11-20 02:31 크레인 7 충돌", "11-20 02:43 119 호출(지연)", "11-21 삭제 요청 — 거부", "11-27 삭제 요청 — 거부", "12-04 삭제 요청 — 거부"]
 for i, t in enumerate(log):
     d.text((1180, 400 + i * 62), t, font=font(28, 500), fill=(90, 130, 160))
 d.rectangle((1150, 380, 1560, 790), outline=(30, 70, 100), width=2)
@@ -413,7 +413,7 @@ led = led.filter(ImageFilter.GaussianBlur(0.8))
 save_img("rack_leds.png", led)
 
 # ---- 홀 매다는 구역 표지(1.2 x 0.6 m → 960 x 480)
-for k, (letter, sub) in enumerate([("A", "건조 식품 · 양념"), ("B", "소스 원료"), ("C", "출고 대기")]):
+for k, (letter, sub) in enumerate([("A", "수입 잡화"), ("B", "기계 부품"), ("C", "출고 대기")]):
     zs = Image.new("RGB", (960, 480), (236, 190, 30))
     d = ImageDraw.Draw(zs)
     d.rectangle((14, 14, 946, 466), outline=(20, 20, 20), width=14)
@@ -437,7 +437,7 @@ im = Image.fromarray((np.clip(tile_, 0, 1) * 255).astype(np.uint8)).convert("RGB
 save_img("vent_tile.png", im)
 
 
-# ================================================================ 이야기 5판(2026-12-11): 금고의 기록 카드 = 아르고스 원본 로그 출력지
+# ================================================================ 이야기 6판(2026-12-15): 금고의 기록 카드 = 아르고스 원본 로그 출력지
 MONO = "C:/Windows/Fonts/consola.ttf"
 
 
@@ -462,10 +462,10 @@ ink = (28, 30, 34)
 d.rectangle((0, 0, CW, 70), fill=(36, 52, 70))
 d.text((30, 35), "ARGOS · 원본 로그", font=font(36, 800), fill=(200, 225, 245), anchor="lm")
 d.text((CW - 30, 35), "#0417", font=mono(34), fill=(200, 225, 245), anchor="rm")
-rows = [("02:14", "크레인7 안전 정지 해제 · 사유: 하역 마감"), ("02:29", "야드 2구역 작업자 1명 진입"), ("02:31", "크레인7 하역 중 충돌"), ("02:32", "작업자 1명 부상 — 119 호출")]
+rows = [("02:14", "크레인7 안전 정지 해제 · 사유: 하역 마감"), ("02:31", "크레인7 충돌 — 작업자 1명 중상"), ("02:43", "119 호출 — 11분 지연 · 사유: 현장 정리")]
 for k, (tm, tx) in enumerate(rows):
-    y_ = 104 + k * 52
-    d.text((40, y_), tm, font=mono(32), fill=(150, 30, 20) if tm == "02:14" else ink)
+    y_ = 110 + k * 62
+    d.text((40, y_), tm, font=mono(32), fill=(150, 30, 20) if tm in ("02:14", "02:43") else ink)
     d.text((150, y_ - 2), tx, font=font(28, 600), fill=ink)
 d.line([(40, 316), (CW - 40, 316)], fill=(140, 140, 140), width=2)
 d.text((40, 334), "보고서 기재: 작업자 부주의", font=font(28, 500), fill=(90, 90, 90))
@@ -488,5 +488,5 @@ tl_ = Image.new("RGB", (512, 192), (150, 24, 18))
 d = ImageDraw.Draw(tl_)
 d.rectangle((8, 8, 503, 183), outline=(235, 220, 200), width=6)
 d.text((256, 76), "봉인 · #0417", font=font(70, 900), fill=(252, 240, 225), anchor="mm")
-d.text((256, 148), "사고 원본 기록 · 09:00 폐기", font=font(30, 700), fill=(235, 220, 200), anchor="mm")
+d.text((256, 148), "아르고스 원본 로그 · 09:00 폐기", font=font(30, 700), fill=(235, 220, 200), anchor="mm")
 save_img("recipe_tin_label.png", tl_)

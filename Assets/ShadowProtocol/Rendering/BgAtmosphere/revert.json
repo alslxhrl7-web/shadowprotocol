@@ -1,0 +1,971 @@
+{
+    "lights": [
+        {
+            "path": "ScenePolish/Harbor/MastFlood",
+            "pos": {
+                "x": 46.0,
+                "y": 29.200000762939453,
+                "z": 48.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.800000011920929,
+                "b": 0.5799999833106995,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 7000.0,
+            "spot": 115.0,
+            "inner": 40.0,
+            "vol": 0.3499999940395355
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 0.0,
+                "y": 4.728000164031982,
+                "z": 5.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": 3.0,
+                "y": 3.4200000762939453,
+                "z": 17.100000381469727
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "ScenePolish/Harbor/MastFlood",
+            "pos": {
+                "x": -44.0,
+                "y": 29.200000762939453,
+                "z": -44.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.800000011920929,
+                "b": 0.5799999833106995,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 7000.0,
+            "spot": 115.0,
+            "inner": 40.0,
+            "vol": 0.3499999940395355
+        },
+        {
+            "path": "ScenePolish/Pier/Crane/CraneFloodShip",
+            "pos": {
+                "x": -67.0999984741211,
+                "y": 34.5,
+                "z": 33.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 42000.0,
+            "spot": 96.0,
+            "inner": 28.80000114440918,
+            "vol": 1.2999999523162842
+        },
+        {
+            "path": "ScenePolish/MoonShafts/Shaft",
+            "pos": {
+                "x": 0.0,
+                "y": 5.920000076293945,
+                "z": 8.600000381469727
+            },
+            "color": {
+                "r": 0.6800000071525574,
+                "g": 0.7699999809265137,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 9.0,
+            "spot": 30.0,
+            "inner": 21.802080154418945,
+            "vol": 14.0
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipDeckFlood",
+            "pos": {
+                "x": -64.0999984741211,
+                "y": 18.600000381469727,
+                "z": 2.5
+            },
+            "color": {
+                "r": 0.8600000143051147,
+                "g": 0.9300000071525574,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 80.0,
+            "inner": 24.0,
+            "vol": 1.399999976158142
+        },
+        {
+            "path": "Environment/StreetLamps/Lamp/Light",
+            "pos": {
+                "x": -29.0,
+                "y": 5.650012969970703,
+                "z": -18.2087459564209
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 33.75,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Harbor/MastFlood",
+            "pos": {
+                "x": -16.0,
+                "y": 29.200000762939453,
+                "z": 52.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.800000011920929,
+                "b": 0.5799999833106995,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 7000.0,
+            "spot": 115.0,
+            "inner": 40.0,
+            "vol": 0.3499999940395355
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 6.0,
+                "y": 4.728000164031982,
+                "z": 5.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Lamps/PierLampLight",
+            "pos": {
+                "x": -42.5,
+                "y": 5.650012493133545,
+                "z": 13.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 40.5,
+            "vol": 1.0
+        },
+        {
+            "path": "Environment/AnnexLights/Light",
+            "pos": {
+                "x": -11.0,
+                "y": 2.5,
+                "z": 19.43000030517578
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.949999988079071,
+                "b": 0.8500000238418579,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 500.0,
+            "spot": 150.0,
+            "inner": 30.0,
+            "vol": 0.4000000059604645
+        },
+        {
+            "path": "ScenePolish/Harbor/MastFlood",
+            "pos": {
+                "x": 40.0,
+                "y": 29.200000762939453,
+                "z": -36.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.800000011920929,
+                "b": 0.5799999833106995,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 7000.0,
+            "spot": 115.0,
+            "inner": 40.0,
+            "vol": 0.3499999940395355
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipSideLight",
+            "pos": {
+                "x": -61.04999923706055,
+                "y": 7.650000095367432,
+                "z": 6.0
+            },
+            "color": {
+                "r": 0.8399999737739563,
+                "g": 0.9200000166893005,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 2600.0,
+            "spot": 115.0,
+            "inner": 34.5,
+            "vol": 0.800000011920929
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 0.0,
+                "y": 4.728000164031982,
+                "z": -6.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": -12.0,
+                "y": 4.728000164031982,
+                "z": -6.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "Environment/StreetLamps/Lamp/Light",
+            "pos": {
+                "x": -17.0,
+                "y": 5.650012969970703,
+                "z": -18.2087459564209
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 33.75,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Lamps/PierLampLight",
+            "pos": {
+                "x": -42.5,
+                "y": 5.650012493133545,
+                "z": -11.199999809265137
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 40.5,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": -12.0,
+                "y": 3.4200000762939453,
+                "z": 12.899999618530273
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "Environment/AnnexLights/Light",
+            "pos": {
+                "x": -8.0,
+                "y": 2.5,
+                "z": 12.069999694824219
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.949999988079071,
+                "b": 0.8500000238418579,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 500.0,
+            "spot": 150.0,
+            "inner": 30.0,
+            "vol": 0.4000000059604645
+        },
+        {
+            "path": "ScenePolish/Harbor/MastFlood",
+            "pos": {
+                "x": 56.0,
+                "y": 29.200000762939453,
+                "z": -14.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.800000011920929,
+                "b": 0.5799999833106995,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 7000.0,
+            "spot": 115.0,
+            "inner": 40.0,
+            "vol": 0.3499999940395355
+        },
+        {
+            "path": "ScenePolish/Pier/Water/BankGlow",
+            "pos": {
+                "x": -100.0,
+                "y": 5.400000095367432,
+                "z": -15.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.699999988079071,
+                "b": 0.4000000059604645,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 150.0,
+            "inner": 45.0,
+            "vol": 0.0
+        },
+        {
+            "path": "Environment/AnnexLights/Light",
+            "pos": {
+                "x": 1.0,
+                "y": 2.5,
+                "z": 12.069999694824219
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.949999988079071,
+                "b": 0.8500000238418579,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 500.0,
+            "spot": 150.0,
+            "inner": 30.0,
+            "vol": 0.4000000059604645
+        },
+        {
+            "path": "Environment/AnnexLights/Light",
+            "pos": {
+                "x": -3.299999952316284,
+                "y": 2.5,
+                "z": 19.43000030517578
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.949999988079071,
+                "b": 0.8500000238418579,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 500.0,
+            "spot": 150.0,
+            "inner": 30.0,
+            "vol": 0.4000000059604645
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": -6.0,
+                "y": 4.728000164031982,
+                "z": 5.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": -11.0,
+                "y": 3.4200000762939453,
+                "z": 17.100000381469727
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "Environment/StreetLamps/Lamp/Light",
+            "pos": {
+                "x": -17.0,
+                "y": 5.650012969970703,
+                "z": 18.2087459564209
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 33.75,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Water/BankGlow",
+            "pos": {
+                "x": -100.0,
+                "y": 5.400000095367432,
+                "z": 51.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.699999988079071,
+                "b": 0.4000000059604645,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 150.0,
+            "inner": 45.0,
+            "vol": 0.0
+        },
+        {
+            "path": "Environment/StreetLamps/Lamp/Light",
+            "pos": {
+                "x": -38.208744049072266,
+                "y": 5.650012969970703,
+                "z": 9.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 33.75,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Water/BankGlow",
+            "pos": {
+                "x": -100.0,
+                "y": 5.400000095367432,
+                "z": 18.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.699999988079071,
+                "b": 0.4000000059604645,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 150.0,
+            "inner": 45.0,
+            "vol": 0.0
+        },
+        {
+            "path": "Environment/StreetLamps/Lamp/Light",
+            "pos": {
+                "x": -38.208744049072266,
+                "y": 5.650012969970703,
+                "z": -9.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 33.75,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/MoonShafts/Shaft",
+            "pos": {
+                "x": 0.0,
+                "y": 5.920000076293945,
+                "z": -9.0
+            },
+            "color": {
+                "r": 0.6800000071525574,
+                "g": 0.7699999809265137,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 9.0,
+            "spot": 30.0,
+            "inner": 21.802080154418945,
+            "vol": 14.0
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipDeckFlood",
+            "pos": {
+                "x": -73.0999984741211,
+                "y": 18.600000381469727,
+                "z": 2.5
+            },
+            "color": {
+                "r": 0.8600000143051147,
+                "g": 0.9300000071525574,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 80.0,
+            "inner": 24.0,
+            "vol": 1.399999976158142
+        },
+        {
+            "path": "ScenePolish/Pier/Water/BankGlow",
+            "pos": {
+                "x": -100.0,
+                "y": 5.400000095367432,
+                "z": -48.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.699999988079071,
+                "b": 0.4000000059604645,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 5200.0,
+            "spot": 150.0,
+            "inner": 45.0,
+            "vol": 0.0
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 12.0,
+                "y": 4.728000164031982,
+                "z": 5.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipSideLight",
+            "pos": {
+                "x": -61.04999923706055,
+                "y": 7.650000095367432,
+                "z": 34.0
+            },
+            "color": {
+                "r": 0.8399999737739563,
+                "g": 0.9200000166893005,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 2600.0,
+            "spot": 115.0,
+            "inner": 34.5,
+            "vol": 0.800000011920929
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 12.0,
+                "y": 4.728000164031982,
+                "z": -6.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": -5.5,
+                "y": 3.4200000762939453,
+                "z": 12.899999618530273
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "ScenePolish/Pier/Lamps/PierLampLight",
+            "pos": {
+                "x": -54.400001525878906,
+                "y": 5.650012493133545,
+                "z": -16.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.7400000095367432,
+                "b": 0.44999998807907104,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 820.0,
+            "spot": 135.0,
+            "inner": 40.5,
+            "vol": 1.0
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": 6.0,
+                "y": 4.728000164031982,
+                "z": -6.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": -6.0,
+                "y": 4.728000164031982,
+                "z": -6.0
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/Pier/Crane/CraneFloodQuay",
+            "pos": {
+                "x": -51.400001525878906,
+                "y": 34.5,
+                "z": 33.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 36000.0,
+            "spot": 105.0,
+            "inner": 31.500001907348633,
+            "vol": 1.2999999523162842
+        },
+        {
+            "path": "Environment/WorkLights/Light",
+            "pos": {
+                "x": -12.0,
+                "y": 4.728000164031982,
+                "z": 5.5
+            },
+            "color": {
+                "r": 1.0,
+                "g": 0.9300000071525574,
+                "b": 0.800000011920929,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 1000.0,
+            "spot": 120.0,
+            "inner": 42.0,
+            "vol": 1.0
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": -3.299999952316284,
+                "y": 3.4200000762939453,
+                "z": 17.100000381469727
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "ScenePolish/CeilingPanels/PanelLight",
+            "pos": {
+                "x": 0.5,
+                "y": 3.4200000762939453,
+                "z": 12.899999618530273
+            },
+            "color": {
+                "r": 0.9200000166893005,
+                "g": 0.9599999785423279,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 260.0,
+            "spot": 140.0,
+            "inner": 42.0,
+            "vol": 0.15000000596046448
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipSideLight",
+            "pos": {
+                "x": -61.04999923706055,
+                "y": 7.650000095367432,
+                "z": 46.0
+            },
+            "color": {
+                "r": 0.8399999737739563,
+                "g": 0.9200000166893005,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 2600.0,
+            "spot": 115.0,
+            "inner": 34.5,
+            "vol": 0.800000011920929
+        },
+        {
+            "path": "ScenePolish/Pier/Ship/ShipSideLight",
+            "pos": {
+                "x": -61.04999923706055,
+                "y": 7.650000095367432,
+                "z": 20.0
+            },
+            "color": {
+                "r": 0.8399999737739563,
+                "g": 0.9200000166893005,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": false,
+            "temp": 6570.0,
+            "intensity": 2600.0,
+            "spot": 115.0,
+            "inner": 34.5,
+            "vol": 0.800000011920929
+        },
+        {
+            "path": "ScenePolish/MoonShafts/Shaft",
+            "pos": {
+                "x": 0.0,
+                "y": 5.920000076293945,
+                "z": -0.4000000059604645
+            },
+            "color": {
+                "r": 0.6800000071525574,
+                "g": 0.7699999809265137,
+                "b": 1.0,
+                "a": 1.0
+            },
+            "useTemp": true,
+            "temp": 6570.0,
+            "intensity": 9.0,
+            "spot": 30.0,
+            "inner": 21.802080154418945,
+            "vol": 14.0
+        }
+    ],
+    "fogPath": "ScenePolish/IndoorDustFog",
+    "fogMfp": 48.0,
+    "moonPath": "ScenePolish/Props2/SkyMoon",
+    "moonAngular": 15.0,
+    "moonMat": "Assets/ShadowProtocol/Materials/Polish/MoonBillboard.mat",
+    "starsPath": "ScenePolish/Props2/StarDome",
+    "starsMesh": "Assets/ShadowProtocol/Materials/Polish/StarDome.asset"
+}

@@ -204,7 +204,7 @@ namespace ShadowProtocol
             new[] { -35.5f, 0.05f, -15f, 25f, 30f, -22f },  // 07 하늘(달·별 확인용, 올려다봄)
             new[] { -10.5f, 0.05f, 13.2f, 90f, 0f, 0f },    // 08 주인공 정면 근접(사무 복도 조명 아래)
             new[] { -10.5f, 0.05f, 0.2f, 95f, 0f, 0f },     // 09 주인공 뒤 3/4 근접(중앙 홀)
-            new[] { 11.7f, 0.05f, 15.2f, 34f, 34f, 16f },   // 12 서버실 레시피 진열장(2026-12-11, 이야기 3판)
+            new[] { 11.7f, 0.05f, 15.2f, 34f, 34f, 16f },   // 12 서버실 기록 진열장(2026-12-11, 6판 이름으로 2026-12-15)
             new[] { -27f, 0.05f, -10f, 85f, 80f, 6f },      // 13 야드에서 본 홀 외벽(창고 번호·간판)
             new[] { -3.3f, 0.05f, 14.9f, 10f, 10f, 14f },   // 14 사무실 안(문에서 북쪽)
             new[] { -11.3f, 0.05f, 14.9f, -15f, -15f, 14f },// 15 경비실 안
@@ -220,7 +220,7 @@ namespace ShadowProtocol
             new[] { -47.5f, 0.05f, -4.4f, 90f, 90f, 6f },   // 25 서쪽 출입문 너머 야드
             new[] { -54f, 0.05f, -15f, -120f, -130f, 10f }, // 26 마더의 오토바이
         };
-        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34", "12_vault_recipe", "13_yard_wall", "14_office_room", "15_guard_room", "16_server_racks", "17_corridor_west", "18_office_west", "19_guard_east", "20_argos_screen", "21_hall_zone_a", "22_pier_start", "23_pier_ship", "24_pier_water", "25_pier_gate", "26_pier_bike" };
+        static readonly string[] ViewNames = { "01_loading_yard", "02_main_hall", "03_catwalk", "04_office_corridor", "05_server_room_laser", "06_puzzle_keypad", "07_sky_moon", "08_player_front", "09_player_back34", "12_vault_record", "13_yard_wall", "14_office_room", "15_guard_room", "16_server_racks", "17_corridor_west", "18_office_west", "19_guard_east", "20_argos_screen", "21_hall_zone_a", "22_pier_start", "23_pier_ship", "24_pier_water", "25_pier_gate", "26_pier_bike" };
 
         // 2026-12-09 성능 분해: 1080p 게임 시점 GPU 32~53ms(초당 19~31프레임). 어떤 효과가 비싼지 카메라 프레임 설정으로 하나씩 끄고 잰다.
         static readonly (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] off)[] PerfConfigs =

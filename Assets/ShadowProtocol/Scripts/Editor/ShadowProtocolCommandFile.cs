@@ -26,6 +26,9 @@ namespace ShadowProtocol.EditorTools
         {
             EditorApplication.update -= Poll;
             EditorApplication.update += Poll;
+            // 2026-12-15: 플레이 중 다른 작업이 .cs를 바꾸면 그 자리에서 다시 컴파일돼 결말 시험이 끊겼다.
+            // 플레이가 끝난 뒤 컴파일하도록(1 = Recompile After Finished Playing).
+            if (!Application.isBatchMode) EditorPrefs.SetInt("ScriptCompilationDuringPlay", 1);
         }
 
         static void Poll()
@@ -33,6 +36,16 @@ namespace ShadowProtocol.EditorTools
             if (EditorApplication.timeSinceStartup < next) return;
             next = EditorApplication.timeSinceStartup + 1.0;
             if (Application.isBatchMode) return;
+            // 2026-12-15: 멈춘 시험을 밖에서 끝내는 길(플레이 중에도 받음). Captures/cmd/stop.txt
+            string stopPath = Path.Combine(Dir, "stop.txt");
+            if (File.Exists(stopPath))
+            {
+                try { File.Delete(stopPath); } catch (IOException) { return; }
+                SessionState.SetInt("SP_PT_Idx", -1);
+                if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
+                Log("받음: stop (플레이·시험 멈춤)");
+                return;
+            }
             if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) return;
             if (SessionState.GetInt("SP_PT_Idx", -1) >= 0) return; // 플레이 시험이 아직 도는 중
             string path = Path.Combine(Dir, "command.txt");
@@ -91,6 +104,9 @@ namespace ShadowProtocol.EditorTools
                     break;
                 case "playermodel":
                     Log(ShadowProtocolSceneBuilder.RefreshPlayerModelInOpenScene());
+                    break;
+                case "menu": // menu 메뉴/경로: 편집기 메뉴 실행(2026-12-15 배경 교체 작업자의 메뉴를 돌리려고)
+                    Log(EditorApplication.ExecuteMenuItem(arg) ? "메뉴 실행: " + arg : "메뉴 없음: " + arg);
                     break;
                 default:
                     Log("모르는 명령");

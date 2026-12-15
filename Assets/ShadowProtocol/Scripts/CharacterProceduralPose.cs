@@ -305,6 +305,7 @@ namespace ShadowProtocol
             bool fight = !down && guardCombat != null && guardCombat.Engaged;
             guardFistW = Mathf.MoveTowards(guardFistW, fight ? 1f : 0f, dt * 5f);   // 0.2초에 쥠
             guardLimpW = Mathf.MoveTowards(guardLimpW, down ? 1f : 0f, dt * 2.5f);  // 0.4초에 풀림
+            if (guardFingers != null) // 2026-12-15: 경비도 주인공도 아닌 사람 모델(guard 없음)은 InitGuardRig를 안 거쳐 null → 매 프레임 NullReference 1만 4천 번
             foreach (var j in guardFingers)
             {
                 float relax, fist;

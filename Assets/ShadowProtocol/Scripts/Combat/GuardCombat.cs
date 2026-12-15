@@ -166,7 +166,7 @@ namespace ShadowProtocol
             switch (phase)
             {
                 case Phase.Ready:
-                    if (dist <= S.guardAttackRange && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < S.maxSimultaneousAttackers)
+                    if (dist <= S.guardAttackRange && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < (Crowd() ? S.crowdSimultaneousAttackers : S.maxSimultaneousAttackers))
                     {
                         phase = Phase.Windup;
                         timer = S.guardWindup;
@@ -175,7 +175,7 @@ namespace ShadowProtocol
                     }
                     break;
                 case Phase.Windup:
-                    if (timer <= 0f) { Strike(p, to, dist); phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + S.attackerHandoffDelay; }
+                    if (timer <= 0f) { Strike(p, to, dist); phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay); }
                     break;
                 default: // 회복·비틀거림
                     if (timer > 0f) break;
@@ -190,6 +190,14 @@ namespace ShadowProtocol
             if (dist > S.guardAttackRange * S.guardHitReachScale || Vector3.Angle(transform.forward, to) > S.guardHitAngle) return; // 피했다
             if (Mathf.Abs(p.transform.position.y - transform.position.y) > S.heightTolerance || !CombatAnim.Clear(transform, p.transform)) return; // 높이 차·벽 너머
             p.TakeHit(this, S.guardDamage);
+        }
+
+        /// <summary>전투 중인 경비가 crowdFrom명 이상인가(2026-12-15): 1~2명은 한 명씩 넉넉한 간격으로, 3명부터는 둘이 함께 짧은 간격으로 친다</summary>
+        static bool Crowd()
+        {
+            int n = 0;
+            foreach (var g in All) if (g.Engaged && !g.guard.IsKnockedOut) n++;
+            return n >= Mathf.Max(2, S.crowdFrom);
         }
 
         static int CountWindingUp()

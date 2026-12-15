@@ -230,7 +230,8 @@ namespace ShadowProtocol
             SetActive(pauseScreen, flow == GameManager.FlowState.Paused && !showSettings);
             SetActive(settingsScreen, showSettings);
             SetActive(resultScreen, flow == GameManager.FlowState.Result);
-            SetActive(hud, flow == GameManager.FlowState.Playing || flow == GameManager.FlowState.Paused);
+            // 결말 장면(Story/EndingCinematics.cs) 중에는 HUD를 걷는다 — 장면이 자막 · 검은 띠를 직접 그린다
+            SetActive(hud, (flow == GameManager.FlowState.Playing || flow == GameManager.FlowState.Paused) && !EndingCinematics.Playing);
 
             float udt = Time.unscaledDeltaTime;
             UpdateRadio(udt, flow == GameManager.FlowState.Paused);
@@ -964,7 +965,7 @@ namespace ShadowProtocol
             storyGroup = card.gameObject.AddComponent<CanvasGroup>();
             storyGroup.alpha = 0f;
             Panel("CardAccent", card.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(8f, 330f), new Color(1f, 0.62f, 0.78f));
-            // 기록 카드 그림(이야기 5판): 로그 출력지 + 줄 + 빨간 「폐기」 도장
+            // 기록 카드 그림(이야기 6판 「벨로스 기밀 보관 #0417 — 아르고스 원본 로그」): 로그 출력지 + 줄 + 빨간 「폐기」 도장
             var photo = Panel("Photo", card.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-40f, 0f), new Vector2(200f, 250f), new Color(0.86f, 0.86f, 0.83f, 1f));
             photo.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -4f);
             storyPhoto = photo.gameObject;
