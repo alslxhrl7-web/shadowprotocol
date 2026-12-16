@@ -105,6 +105,7 @@ namespace ShadowProtocol
                 return;
             }
             if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; return; } // 남이 몸을 움직이는 중
+            if (props != null && !props.Shown) props.Show(true); // 마무리 찌르기 연출이 끝나며 칼을 넣었으면 다시 든다
 
             bool virt = player.UseVirtualInput, can = player.InputEnabled;
             bool atk = can && (virt ? VirtualAttack : Input.GetMouseButtonDown(0));
@@ -175,11 +176,21 @@ namespace ShadowProtocol
         {
             InCombat = on;
             if (on && tools != null && tools.Dragging != null) tools.ToggleDrag();
-            // 2026-12-14 주먹 = 기절, 칼 = 죽임: 전투는 맨주먹이다. 칼은 마무리 찌르기 동안만 PlayerTools가 꺼낸다(예전엔 전투 내내 칼을 들었다)
-            if (on && props != null && !(tools != null && tools.InTakedown)) props.Show(false);
+            // 2026-12-16 사용자 지시 "칼은 냅두고 왜 주먹으로 싸우는지 이해 안 되니까": 전투에 들어가면 칼을 역수로 뽑아 든다.
+            // 베기는 팔·몸을 그어 무력화(쓰러져 못 일어남 = 장부상 무력화), 숨통을 끊는 것은 마무리 찌르기(E)뿐 = 죽임. 전투가 끝나면 칼집에 넣는다.
+            if (props != null && !(tools != null && tools.InTakedown))
+            {
+                props.Show(on);
+                if (on)
+                {
+                    VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.1f, 0.5f, 1.35f, 8f, 0.05f); // 칼 뽑는 쇳소리
+                    // 위압감: 칼을 뽑는 순간 0.45초 느려지고 살짝 울린다(조작은 그대로)
+                    if (ActionDirector.Instance != null) { ActionDirector.Instance.SlowMo(0.35f, 0.45f); ActionDirector.Instance.Impact(0.25f); }
+                }
+            }
             if (!on) { SetBlocking(false); attackTimer = dodgeTimer = 0f; ReleaseMotion(); player.FaceDirection = null; }
             var gm = GameManager.Instance;
-            if (gm != null) gm.ShowBanner(on ? "발각! 전투 돌입  좌클릭 공격 · Space 구르기 · 우클릭 막기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
+            if (gm != null) gm.ShowBanner(on ? "발각! 칼을 뽑는다  좌클릭 베기 · Space 구르기 · 우클릭 막기 · E 숨통 끊기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
         }
 
         // ---------------- 공격 ----------------
@@ -200,7 +211,7 @@ namespace ShadowProtocol
             hitDone = queued = hitPending = false;
             hitTarget = null;
             LockMotion();
-            VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, 0.3f, 1f, 7f, 0.12f); // 주먹이 바람을 가르는 소리(칼 소리를 작게)
+            VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, index >= LastIndex ? 0.95f : 0.8f, index >= LastIndex ? 0.9f : 1.05f, 9f, 0.1f); // 칼날이 바람을 가르는 소리
             strikeHead = S.punchTarget == null || S.punchTarget.Length == 0 || S.punchTarget[Mathf.Clamp(index, 0, S.punchTarget.Length - 1)] == 0;
             var t = attackTarget = Target(S.lockOnRange);
             if (t != null) Face(t.transform.position - transform.position);
@@ -296,10 +307,15 @@ namespace ShadowProtocol
         void DealHit(GuardCombat best)
         {
             if (best == null) return;
-            // 2026-12-14 타격감: 주먹이 실제로 닿은 자리(턱·명치 표면)에서 피·소리, 맞은 방향으로 젖혀짐, 시간 멈춤
+            // 2026-12-14 타격감: 실제로 닿은 자리에서 피·소리, 맞은 방향으로 젖혀짐, 시간 멈춤
+            // 2026-12-16 칼: 칼날이 그은 자리(목·가슴 표면)에서 베인 피가 칼이 지나간 방향으로 길게 뿜어진다
             bool heavy = ComboIndex >= LastIndex;
             Vector3 wristPoint = best.AimSurface(strikeHead, transform.position + Vector3.up * 1.4f); // 손목이 멈추는 자리
-            Vector3 hitPoint = Vector3.Lerp(wristPoint, best.AimCenter(strikeHead), 0.45f); // 주먹 끝이 닿은 살갗(피·소리)
+            Vector3 hitPoint = Vector3.Lerp(wristPoint, best.AimCenter(strikeHead), 0.45f); // 칼날이 지난 살갗(피·소리)
+            if (props != null && props.Shown && props.KnifeTip(out Vector3 tip, out _)) hitPoint = Vector3.Lerp(hitPoint, tip, 0.5f);
+            Vector3 swing = (ComboIndex % 2 == 0 ? transform.right : -transform.right) + transform.forward * 0.3f; // 1·3타 오른→왼 반대로, 2타 왼→오른
+            BloodFx.Hit(hitPoint, (swing.normalized * -1f + Vector3.up * 0.35f));
+            if (heavy || best.Health01 <= 0.35f) BloodFx.Spray(hitPoint, (-swing.normalized + transform.forward * 0.6f + Vector3.up * 0.4f).normalized);
             bool down = best.TakeHit(S.comboDamage[ComboIndex], hitPoint, strikeHead, heavy ? S.guardKickHeavy : S.guardKickLight);
             StrikePoint = wristPoint;
             StrikeWeight = 1f;
@@ -307,7 +323,8 @@ namespace ShadowProtocol
             fx.HitStop(down ? S.hitStopKnockout : heavy ? S.hitStopHeavy : S.hitStopLight, S.hitStopScale);
             if (down) fx.SlowMo(S.knockoutSlowScale, S.hitStopKnockout + S.knockoutSlowSeconds); // 마지막 타: 멈춘 뒤 느린 화면으로 쓰러지는 모습
             var am = AudioManager.Instance;
-            if (!VarcoSound.PlayAt("hit_impact", hitPoint, down ? 1f : 0.75f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
+            VarcoSound.PlayAt("takedown", hitPoint, down ? 0.85f : 0.55f, 1.2f, 12f, 0.1f); // 칼날이 살을 가르는 소리
+            if (!VarcoSound.PlayAt("hit_impact", hitPoint, down ? 0.9f : 0.6f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
             if (down) VarcoSound.PlayAtDelayed("body_fall", best.transform.position, 0.55f, 0.8f, 1f, 12f);
             ActionDirector.Instance.Impact(down ? S.shakeKill : S.shakeHit);
             fx.PunchShot(hitPoint, heavy, down); // 가까운 강조 화면(처음 타 · 마지막 타 · 쓰러뜨리는 타만, 간격 제한은 카메라가 한다)

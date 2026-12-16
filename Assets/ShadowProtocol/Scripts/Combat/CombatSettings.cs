@@ -85,12 +85,12 @@ namespace ShadowProtocol
         public float hurtInvulnerable = 0.8f;
 
         [Header("화면 흔들림")]
-        public float shakeHit = 0.4f, shakeKill = 1f, shakeHurt = 0.5f, shakeParry = 0.6f;
+        public float shakeHit = 0.55f, shakeKill = 1f, shakeHurt = 0.5f, shakeParry = 0.6f;
 
         // ---------------- 2026-12-14 사용자 지시 "주먹을 쥐고 때리는 느낌 / 칼로 찌르는 느낌" ----------------
         [Header("타격감: 맞는 순간 시간 멈춤(초, 실제 시간)")]
         [Tooltip("주먹이 닿는 순간 화면을 멈추는 시간: 1·2타 / 3타(무거운 타) / 기절시킨 마지막 타")]
-        public float hitStopLight = 0.06f, hitStopHeavy = 0.09f, hitStopKnockout = 0.14f;
+        public float hitStopLight = 0.08f, hitStopHeavy = 0.12f, hitStopKnockout = 0.16f; // 2026-12-16 칼 베기: 0.06/0.09/0.14 → 살을 가르는 멈칫을 조금 길게
         [Tooltip("주인공이 맞았을 때 / 반격(막기 직후) 성공 때 멈추는 시간")]
         public float hitStopHurt = 0.05f, hitStopParry = 0.08f;
         [Tooltip("멈춘 동안의 시간 배율(0에 가까울수록 완전히 멈춤)")]
@@ -136,11 +136,11 @@ namespace ShadowProtocol
 
         [Header("타격감: 맞은 쪽 반응")]
         [Tooltip("경비가 맞아 머리·상체가 젖혀지는 각(도): 1·2타 / 3타 / 기절시킨 타")]
-        public float guardKickLight = 20f, guardKickHeavy = 32f, guardKickKnockout = 42f;
+        public float guardKickLight = 26f, guardKickHeavy = 38f, guardKickKnockout = 46f; // 2026-12-16 「맞는 반응이 약하다」: 20/32/42 → 26/38/46
         [Tooltip("주인공이 맞아 움찔하는 각(도) / 막았을 때")]
         public float playerKick = 16f, playerKickBlocked = 6f;
         [Tooltip("젖혀진 뒤 돌아오는 시간(초)")]
-        public float kickRecover = 0.32f;
+        public float kickRecover = 0.42f; // 2026-12-16: 0.32 → 0.42(빨리 돌아오면 가볍게 보인다)
 
         [Header("마무리 찌르기(칼 = 죽임, 전투 중 E)")]
         [Tooltip("경비 체력이 이 비율 이하이거나 비틀거리는 중이면 E로 찌를 수 있다")]

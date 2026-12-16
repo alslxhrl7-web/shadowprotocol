@@ -635,6 +635,7 @@ namespace ShadowProtocol.EditorTools
             var gi = Comp<GlobalIllumination>(profile);
             gi.enable.Override(true); // 화면 공간 GI: 투광등 빛이 바닥·벽에서 튀어 그늘을 채움
             gi.fullResolutionSS.Override(false); // 2026-12-09 성능: 전체 해상도 SSGI가 1080p에서 11~14ms → 절반 해상도
+            // 2026-12-16 SP_NightVolumeProfile.asset 의 m_DenoiserRadiusSS 를 1.0으로(기본 0.6): 절반 해상도 간접광이 달리는 인물 피부에 잔 얼룩을 남김(반장 팔, 간접광 끔 비교 사진으로 확인)
 
             var cs = Comp<ContactShadows>(profile);
             cs.enable.Override(true);

@@ -176,9 +176,9 @@ namespace ShadowProtocol.EditorTools
             if ((frame - stepFrame) % 8 == 0)
             {
                 combat.VirtualAttack = true;
-                log.AppendLine($"F{frame} 누름 {target.name} 체력 {target.Health:0} 예고 {target.WindingUp} 플레이어 체력 {combat.Health:0} 맞음 {combat.HitsTaken}");
+                log.AppendLine($"F{frame} 누름 {target.name} 체력 {target.Health:0} 예고 {target.WindingUp} 플레이어 체력 {combat.Health:0} 맞음 {combat.HitsTaken} 거리 {d3.magnitude:0.00} 헛침 {combat.Whiffs} 틈 {combat.LastPunchGap:0.00} 전투 {combat.InCombat} 공격중 {combat.Attacking} 상대전투 {target.Engaged} 쓰러짐 {target.Guard.IsKnockedOut} [{target.DebugState}] 배율 {Time.timeScale:0.000} 실시간 {Time.unscaledTime:0.0} 흐름 {gm.Flow}");
             }
-            Timeout(1500, "쓰러뜨림");
+            Timeout(4000, "쓰러뜨림"); // 2026-12-16: 편집기가 초당 ~250프레임이라 1500프레임 = 실제 6초뿐이고, 타격 멈춤·느린 화면(실제 시간 기준)이 그 대부분을 먹었다 → 시험 여유만 늘림(판정 기준은 그대로)
         }
     }
 }

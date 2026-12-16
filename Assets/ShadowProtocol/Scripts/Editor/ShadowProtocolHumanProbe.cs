@@ -23,7 +23,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>손이 이 깊이(m)보다 깊이 파고든 프레임에서 한 번 멈춘다(확인 캡처용). 음수면 끔</summary>
         public static float PauseIfHandPen = -1f;
         /// <summary>이 프레임 구간에서 두 발(발끝) 위치·높이와 발 고정 상태를 Trace에 기록</summary>
-        public static int TraceFrom = -1, TraceTo = -1;
+        public static int TraceFrom = -1, TraceTo = -1; // 추적할 프레임 구간(-1이면 안 함)
         /// <summary>이름에 이 글자(쉼표로 여럿)가 든 단계도 추적한다. 단계마다 처음 TraceActFrames프레임만</summary>
         public static string TraceActs = "";
         public static int TraceActFrames = 60;
@@ -654,7 +654,7 @@ namespace ShadowProtocol.EditorTools
                 var stI = anim.GetCurrentAnimatorStateInfo(0);
                 clips += (anim.IsInTransition(0) ? "[전환] " : "") + "Speed=" + anim.GetFloat("Speed").ToString("0.00") + " ";
                 string stg = "";
-                Trace.AppendLine(stg + $" F{Frame} dt={dt:0.0000} {clips} v={speed:0.00}hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")}");
+                Trace.AppendLine(stg + $" F{Frame} dt={dt:0.0000} {clips} v={speed:0.00}hips={T(HumanBodyBones.Hips).position.y - ground:0.000} crouch={anim.GetFloat("Crouch"):0.00} L({lt.x:0.000},{lt.z:0.000},h{lt.y - ground:0.000}) {Lk("lLock")} R({rt.x:0.000},{rt.z:0.000},h{rt.y - ground:0.000}) {Lk("rLock")} {(pose != null ? pose.DebugFootR() : "")}");
             }
 
             // 발이 바닥 아래로(발목 기준 3cm보다 낮으면)
@@ -707,7 +707,7 @@ namespace ShadowProtocol.EditorTools
                     Vector3 full = T(l).position - T(u).position; Vector3 fr = Vector3.ProjectOnPlane(full, fwd);
                     return $"{nm} {Abd(u, l):F0}° 비율 {fr.sqrMagnitude / Mathf.Max(1e-8f, full.sqrMagnitude):F2}";
                 }
-                Flag("팔 벌어짐", arm, $"웅크림={player.IsCrouching} {Side(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, "왼")} {Side(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, "오른")}");
+                { var cpA = player.GetComponentInChildren<CharacterProceduralPose>(); Flag("팔 벌어짐", arm, $"웅크림={player.IsCrouching} {Side(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, "왼")} {Side(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, "오른")} | {(cpA != null ? cpA.DebugArm : "")}"); }
             }
             float hipW = Vector3.Distance(T(HumanBodyBones.LeftUpperLeg).position, T(HumanBodyBones.RightUpperLeg).position);
             float knee = Vector3.Dot(T(HumanBodyBones.LeftLowerLeg).position - T(HumanBodyBones.RightLowerLeg).position, right) / hipW;
@@ -725,7 +725,7 @@ namespace ShadowProtocol.EditorTools
             // 손이 자기 몸을 파고듦(2026-12-04): 실제 스킨 메시를 구워 손 꼭짓점이 몸 표면(법선 기준) 안으로 1cm 넘게 들어가면 기록
             {
                 float hp = HandPenetration(player); lastHandPen = hp;
-                if (hp > 0.01f) Flag("손이 몸 파고듦", hp, $"{hp * 100f:0.0}cm {DbgHandPen}");
+                if (hp > 0.01f) { var cpH = player.GetComponentInChildren<CharacterProceduralPose>(); Flag("손이 몸 파고듦", hp, $"{hp * 100f:0.0}cm {DbgHandPen} [칼 {(player.GetComponentInChildren<StabProps>() is StabProps sp0 && sp0.Shown)} 전투 {(PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat)}] 시험메시 {(handSmr != null ? handSmr.name + "(" + handSmr.sharedMesh.vertexCount + ")" : "-")} | {(cpH != null ? cpH.DebugHandClear() : "")}"); }
                 if (PauseIfHandPen > 0f && hp > PauseIfHandPen) { holding = true; PauseIfHandPen = -1f; }
             }
 

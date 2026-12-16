@@ -477,7 +477,10 @@ namespace ShadowProtocol
             {
                 throwTimer -= dt;
                 talkTimer -= dt;
-                float target = (throwTimer > 0f || (talkTimer > 0f && !down)) ? (throwTimer > 0f ? 1f : 0.85f) : 0f;
+                // 2026-12-16 사용자 "적이 뛰어올 때 손도 고쳐놔": 경보 무전(Talk) 손짓이 빠르기와 상관없이 0.85로 덮여, 달려오는 내내
+                // 한 팔을 앞으로 내밀고 손바닥을 펴 설명하는 손짓이었다(경비 달리기 사진). 걷는 빠르기를 넘으면 손짓을 뺀다(달리며 말은 하되 팔은 달리기대로)
+                float talkW = 0.85f * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.2f, 2.4f, speed)));
+                float target = (throwTimer > 0f || (talkTimer > 0f && !down)) ? (throwTimer > 0f ? 1f : talkW) : 0f;
                 if (HoldUpperLayer && (anim.HasState(1, HBlockState) || anim.HasState(1, HBlockPath))) target = 1f;
                 layerW = Mathf.MoveTowards(layerW, target, dt * 5f);
                 anim.SetLayerWeight(1, layerW);

@@ -1015,12 +1015,31 @@ namespace ShadowProtocol
 
         // ---------------- 타이틀 ----------------
 
+        static Sprite fadeSprite;
+        static Sprite HorizontalFadeSprite()
+        {
+            if (fadeSprite != null) return fadeSprite;
+            const int W = 256;
+            var tex = new Texture2D(W, 4, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (int x = 0; x < W; x++)
+            {
+                float u = x / (W - 1f);
+                float a = u < 0.45f ? 0.72f : 0.72f * Mathf.SmoothStep(1f, 0f, (u - 0.45f) / 0.55f);
+                for (int y = 0; y < 4; y++) tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+            tex.Apply();
+            fadeSprite = Sprite.Create(tex, new Rect(0, 0, W, 4), new Vector2(0.5f, 0.5f));
+            return fadeSprite;
+        }
+
         void BuildTitle()
         {
             titleScreen = Screen("TitleScreen", new Color(0f, 0.01f, 0.03f, 0.35f));
             var t = titleScreen.transform;
             var left = new Vector2(0f, 0.5f);
-            Panel("TitleShade", t, left, left, Vector2.zero, new Vector2(860f, 1400f), new Color(0f, 0.02f, 0.05f, 0.7f));
+            // 2026-12-16: 예전 판은 860px에서 딱 끊겨 화면에 세로 경계선이 보였다 → 왼쪽 진하고 오른쪽으로 서서히 사라지는 그러데이션
+            var shade = Panel("TitleShade", t, left, left, Vector2.zero, new Vector2(1250f, 1400f), new Color(0f, 0.02f, 0.05f, 1f));
+            shade.sprite = HorizontalFadeSprite();
             Label(t, "GHOST-7", 96, Accent, TextAnchor.MiddleLeft, left, left, new Vector2(120f, 250f), new Vector2(1000f, 120f), FontStyle.Bold);
             Label(t, "7번 창고", 36, Color.white, TextAnchor.MiddleLeft, left, left, new Vector2(126f, 165f), new Vector2(900f, 50f));
             Label(t, "오늘 밤 되찾을 것은 단 하나, 지워지기 전의 그날 밤 기록.", 22, new Color(0.7f, 0.8f, 0.85f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 118f), new Vector2(900f, 34f));

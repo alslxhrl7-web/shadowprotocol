@@ -206,6 +206,8 @@ namespace ShadowProtocol.EditorTools
             foreach (var d in LitDefs) mats[d.n] = Lit(d.n, new Color(d.r, d.g, d.b).gamma, d.metal, d.smooth);
             foreach (var d in EmisDefs) mats[d.n] = Emis(d.n, new Color(d.r, d.g, d.b), d.nits);
             mats["HB_Window"] = WindowMat();
+            var kit = KitMat();
+            if (kit != null) mats[KitMatName] = kit;
             AssetDatabase.SaveAssets();
 
             var imp = AssetImporter.GetAtPath(FbxPath) as ModelImporter;
@@ -284,6 +286,115 @@ namespace ShadowProtocol.EditorTools
             HDMaterial.ValidateMaterial(m);
             EditorUtility.SetDirty(m);
             return m;
+        }
+
+        // ---------------------------------------------------------------- 2026-12-16 다시 만든 건물 키트(HB_Kit 한 재질 + 아틀라스)
+        // 사용자 지적 "단색 상자" → 창고·작업동·사무동·사일로·탱크·조명탑·RTG·컨테이너 13종을 골판·셔터·하역장·계단·간판·녹·물때를 갖춘 키트로 교체.
+        // 텍스처: Models/Harbor/Textures/HB_Kit_{BaseColor,Mask,Normal,Emis}.png(4096², UV0) + HB_Detail.png(골함석 detail map, UV1 = 2m 한 장).
+        // 발광 지도 값 = 선형 밝기 × 300 nits(등 1.0, 켜진 창 ≈ 0.04 → 12 nits, 간판 ≈ 0.15).
+        public const string KitMatName = "HB_Kit";
+        const string KitTexDir = "Assets/ShadowProtocol/Models/Harbor/Textures";
+        public const string MenuRebuild = "ShadowProtocol/배경 교체/항만 건물";
+        const float KitEmisNits = 300f;
+
+        static Texture2D KitTex(string file, bool srgb, bool normal, bool repeat)
+        {
+            string path = KitTexDir + "/" + file;
+            if (!File.Exists(path)) return null;
+            if (AssetImporter.GetAtPath(path) == null) AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            if (AssetImporter.GetAtPath(path) is TextureImporter ti)
+            {
+                bool dirty = false;
+                var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                if (ti.textureType != type) { ti.textureType = type; dirty = true; }
+                if (!normal && ti.sRGBTexture != srgb) { ti.sRGBTexture = srgb; dirty = true; }
+                if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+                if (ti.maxTextureSize != 4096) { ti.maxTextureSize = 4096; dirty = true; }
+                if (ti.anisoLevel != 8) { ti.anisoLevel = 8; dirty = true; }
+                if (ti.filterMode != FilterMode.Trilinear) { ti.filterMode = FilterMode.Trilinear; dirty = true; }
+                var wrap = repeat ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+                if (ti.wrapMode != wrap) { ti.wrapMode = wrap; dirty = true; }
+                if (ti.textureCompression != TextureImporterCompression.CompressedHQ) { ti.textureCompression = TextureImporterCompression.CompressedHQ; dirty = true; }
+                if (dirty) ti.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        static Material KitMat()
+        {
+            var baseTex = KitTex("HB_Kit_BaseColor.png", true, false, false);
+            var maskTex = KitTex("HB_Kit_Mask.png", false, false, false);
+            var nrmTex = KitTex("HB_Kit_Normal.png", false, true, false);
+            var emisTex = KitTex("HB_Kit_Emis.png", true, false, false);
+            var detTex = KitTex("HB_Detail.png", false, false, true);
+            if (baseTex == null) { Debug.LogWarning("[ShadowProtocol] 항만 건물 텍스처 없음: " + KitTexDir); return null; }
+            var m = Lit(KitMatName, Color.white, 0f, 1f);
+            m.SetTexture("_BaseColorMap", baseTex);
+            m.SetTexture("_MaskMap", maskTex);
+            m.SetFloat("_MetallicRemapMin", 0f); m.SetFloat("_MetallicRemapMax", 1f);
+            m.SetFloat("_SmoothnessRemapMin", 0f); m.SetFloat("_SmoothnessRemapMax", 1f);
+            m.SetFloat("_AORemapMin", 0f); m.SetFloat("_AORemapMax", 1f);
+            m.SetTexture("_NormalMap", nrmTex);
+            m.SetFloat("_NormalMapSpace", 0f);
+            m.SetFloat("_NormalScale", 1f);
+            // 골함석 detail(UV1, 마스크 B 채널이 1인 곳만)
+            m.SetTexture("_DetailMap", detTex);
+            m.SetTextureScale("_DetailMap", Vector2.one);
+            m.SetFloat("_UVDetail", 1f);
+            m.SetVector("_UVDetailsMappingMask", new Vector4(0f, 1f, 0f, 0f));
+            m.SetFloat("_DetailAlbedoScale", 1f);
+            m.SetFloat("_DetailNormalScale", 1f);
+            m.SetFloat("_DetailSmoothnessScale", 1f);
+            HDMaterial.SetUseEmissiveIntensity(m, true);
+            HDMaterial.SetEmissiveColor(m, Color.white);
+            HDMaterial.SetEmissiveIntensity(m, KitEmisNits, EmissiveIntensityUnit.Nits);
+            m.SetTexture("_EmissiveColorMap", emisTex);
+            m.SetFloat("_DoubleSidedEnable", 0f);
+            HDMaterial.ValidateMaterial(m);
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
+        [MenuItem(MenuRebuild)]
+        public static void RebuildMenu()
+        {
+            string s = RefreshInScene();
+            Debug.Log("[ShadowProtocol] " + s);
+            try { Directory.CreateDirectory("Captures/cmd"); File.AppendAllText("Captures/cmd/harbor_log.txt", $"{DateTime.Now:HH:mm:ss} {s}\n"); }
+            catch (IOException) { }
+        }
+
+        /// <summary>FBX·재질을 다시 가져오고, 씬에 놓인 ScenePolish/Harbor/HB_* 의 메시·재질만 새 것으로 바꾼다.
+        /// 위치·켜짐/꺼짐(원경 메뉴가 끈 HB_Tower*·HB_STSCraneUp)·빛은 그대로. 여러 번 돌려도 같은 결과. 씬 저장은 하지 않는다(조정자가 저장).</summary>
+        public static string RefreshInScene()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return "항만 건물: 플레이 중에는 돌리지 않는다";
+            var model = PrepareModel(out string why);
+            if (model == null) return "항만 건물: 모델 없음 — " + why;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            Transform harbor = null;
+            foreach (var go in scene.GetRootGameObjects())
+                if (go.name == "ScenePolish") { harbor = go.transform.Find("Harbor"); break; }
+            if (harbor == null) return "항만 건물: 재질·FBX 는 갱신, 씬에 ScenePolish/Harbor 없음(ScenePolish 적용 필요)";
+            int n = 0, miss = 0;
+            foreach (Transform t in harbor)
+            {
+                if (!t.name.StartsWith("HB_")) continue;
+                var src = model.transform.Find(t.name);
+                var mf = t.GetComponent<MeshFilter>();
+                var mr = t.GetComponent<MeshRenderer>();
+                if (src == null || mf == null || mr == null) { miss++; continue; }
+                var smf = src.GetComponent<MeshFilter>();
+                var smr = src.GetComponent<MeshRenderer>();
+                if (smf == null || smr == null) { miss++; continue; }
+                if (mf.sharedMesh != smf.sharedMesh) mf.sharedMesh = smf.sharedMesh;
+                mr.sharedMaterials = smr.sharedMaterials;
+                var lod = t.GetComponent<LODGroup>();
+                if (lod != null) lod.RecalculateBounds();
+                n++;
+            }
+            EditorSceneManager.MarkSceneDirty(scene);
+            return $"항만 건물: {n}채 메시·재질 갱신(모델에 없음 {miss}), 위치·켜짐 상태 유지, 씬 저장 안 함";
         }
 
         static void WritePng(string path, Color32[] px, int s)

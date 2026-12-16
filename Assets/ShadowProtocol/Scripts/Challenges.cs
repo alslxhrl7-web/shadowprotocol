@@ -46,7 +46,12 @@ namespace ShadowProtocol
         public static string BestGrade { get { int g = PlayerPrefs.GetInt(KeyBestGrade, -1); return g >= 0 && g < GradeOrder.Length ? GradeOrder[g] : ""; } }
         public static int Count(int mask) { int n = 0; for (int i = 0; i < All.Length; i++) if ((mask & (1 << i)) != 0) n++; return n; }
 
-        static bool Testing => Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") >= 0;
+        // 2026-12-16: 편집기 안 플레이 시험(봇·사진 시험)도 시험으로 본다 — 봇이 이긴 판이 실제 기록에 쌓여 시작 화면 도전 과제가 2/9 → 6/9가 됐다
+        static bool Testing => Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") >= 0
+#if UNITY_EDITOR
+            || UnityEditor.SessionState.GetBool("sp.playtest.running", false)
+#endif
+            ;
 
         public static void NewRun() { WhistleLures = 0; }
 

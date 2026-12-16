@@ -87,6 +87,8 @@ namespace ShadowProtocol
 
         /// <summary>비틀거리는 중인가(버티는 힘이 꺾였거나 반격당함)</summary>
         public bool Staggered => phase == Phase.Stagger;
+        /// <summary>시험 기록용 상태 한 줄(2026-12-16 경비 2명 교착 진단)</summary>
+        public string DebugState => agent == null ? phase.ToString() : $"{phase} 멈춤 {(agent.enabled && agent.isOnNavMesh ? agent.isStopped.ToString() : "nav없음")} 목적지까지 {(agent.enabled && agent.isOnNavMesh ? (agent.destination - transform.position).magnitude : -1f):0.0} 속도 {agent.velocity.magnitude:0.00} 상태 {guard.State} 다음공격 {nextAttack - Time.time:0.0} 전체다음 {nextAnyAttack - Time.time:0.0}";
         /// <summary>마무리 찌르기(전투 중 E)를 받을 상태인가: 비틀거리는 중이거나 체력이 finisherHealth01 이하</summary>
         public bool Finishable => Engaged && !guard.IsKnockedOut && (phase == Phase.Stagger || Health01 <= S.finisherHealth01);
 
@@ -228,14 +230,18 @@ namespace ShadowProtocol
             {
                 float deg = kickDegrees > 0f ? kickDegrees : S.guardKickLight;
                 if (down) deg = Mathf.Max(deg, S.guardKickKnockout);
-                pose.HitKick(away, head ? deg : deg * 0.7f, head ? deg * 0.5f : 0f); // 오른 주먹이 왼뺨을 쳐 고개가 경비 기준 오른쪽으로 돈다
+                // 2026-12-16 사용자 지시 "맞을 때 단순히 머리 넘어감으로 끝나 약하다": 베인 쪽으로 몸통까지 틀어지고(가슴 30%·머리 70%),
+                // 베인 자리를 손으로 움켜쥐며 몸을 접는다(찔린 경비와 같은 움켜쥐기). 쓰러지는 타는 HitFall이 맡는다.
+                pose.HitKick(away, head ? deg : deg * 0.8f, head ? deg * 0.6f : deg * 0.45f);
+                if (!down && hitPoint.HasValue) pose.Wound(hitPoint.Value, away, true);
             }
             if (down)
             {
                 Health = 0f;
                 guard.FallDelay = 0f;
                 guard.KnockOut(); // 기존 쓰러짐(HitFall)
-                KillLedger.KnockOut(); // 주먹 = 기절
+                KillLedger.KnockOut(); // 전투 베기 = 무력화(숨통은 끊지 않음). 죽임은 마무리 찌르기(E)만
+                Intimidate(transform.position, false);
                 if (GameManager.Instance != null) GameManager.Instance.RegisterCombatKnockout();
                 Disengage();
                 return true;
@@ -248,6 +254,36 @@ namespace ShadowProtocol
                 nextAttack = Mathf.Max(nextAttack, Time.time + S.guardFlinch);
             }
             return false;
+        }
+
+        // ---------------- 2026-12-16 위압감(사용자 "암살자로서의 위압감이 전혀 없는 것도 생각해보자") ----------------
+        // 동료가 눈앞에서 쓰러지면 근처(9m) 전투 중 경비는 움찔 몸을 뒤로 빼고(젖힘 12°) 공격을 1.4초 머뭇거리며, 겁먹은 말을 한다(8초에 한 번).
+        static float lastFearLine = -99f;
+        static int fearIdx;
+        static readonly string[] FearLines =
+        {
+            "저… 저거 사람 맞아? 탈 쓴 놈이 하나를…",
+            "물러서! 혼자 붙지 마!",
+            "유령이다… 무전 넣어, 지원 불러!",
+            "칼 봤어? 소리도 없이 그었어…",
+            "저 탈… 웃고 있잖아.",
+        };
+        public static void Intimidate(Vector3 at, bool killed)
+        {
+            var p = PlayerCombat.Instance;
+            GuardCombat speaker = null;
+            foreach (var g in All)
+            {
+                if (g == null || g.guard.IsKnockedOut || !g.Engaged) continue;
+                if ((g.transform.position - at).sqrMagnitude > 81f) continue;
+                g.nextAttack = Mathf.Max(g.nextAttack, Time.time + (killed ? 1.8f : 1.4f));
+                if (g.pose != null && p != null) g.pose.HitKick(g.transform.position - p.transform.position, killed ? 14f : 10f);
+                if (speaker == null) speaker = g;
+            }
+            if (speaker == null || Time.time - lastFearLine < 8f) return;
+            lastFearLine = Time.time;
+            string who = string.IsNullOrEmpty(speaker.guard.callSign) ? speaker.guard.name : speaker.guard.callSign;
+            GuardDirector.Say($"<color=#9FB4C8>{who}</color>  {FearLines[fearIdx++ % FearLines.Length]}", 2.6f);
         }
 
         /// <summary>비틀거림: 잠시 공격하지 못한다(버티는 힘이 꺾였을 때, 반격 성공 시 길게). 예고 중이어도 끊긴다.</summary>

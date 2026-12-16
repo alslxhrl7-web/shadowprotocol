@@ -605,7 +605,9 @@ namespace ShadowProtocol
                     break;
                 case GuardState.Search:
                     searchTimer = Mathf.Max(searchTimer, searchDuration * 0.6f);
-                    Suspicion = Mathf.Min(1f, Suspicion + 0.05f);
+                    // 2026-12-16: 수색 중 의심도는 0.95에 머물러 소리 한 번(+0.05)에 경보 → 도착 → 수색 → 소리 → 경보가
+                    // 0.3초마다 되풀이됐다(무전 자막 13번 연속, 경보 반응 시간도 매번 처음부터). 수색 중 소리는 그쪽으로 가게만 하고, 경보는 눈으로 봐야 한다
+                    Suspicion = Mathf.Min(0.95f, Suspicion + 0.05f);
                     waitTimer = 0f;
                     priorityPoint = null;
                     SetDest(pos);
@@ -614,6 +616,8 @@ namespace ShadowProtocol
                     break;
             }
         }
+
+        float lastAlertRadio = -100f;
 
         void ShareAlert()
         {
@@ -626,7 +630,12 @@ namespace ShadowProtocol
                 heard.Add(g);
             }
             foreach (var g in heard) g.ReceiveAlert(LastKnownPosition);
-            if (GuardDirector.Instance != null) GuardDirector.Instance.OnAlertShared(this, LastKnownPosition, heard.Count);
+            // 2026-12-16: 같은 경비의 "침입자 발견" 무전은 6초에 한 번만(위치 공유는 매번)
+            if (GuardDirector.Instance != null && Time.time - lastAlertRadio >= 6f)
+            {
+                lastAlertRadio = Time.time;
+                GuardDirector.Instance.OnAlertShared(this, LastKnownPosition, heard.Count);
+            }
         }
 
         public void ReceiveAlert(Vector3 position)

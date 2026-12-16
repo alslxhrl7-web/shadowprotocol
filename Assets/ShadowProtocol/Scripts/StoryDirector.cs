@@ -59,7 +59,7 @@ namespace ShadowProtocol
         readonly List<(string label, Bounds b)> zones = new List<(string, Bounds)>();
         bool begun;
 
-        void Awake() { Instance = this; }
+        void Awake() { Instance = this; IntroPlaying = false; } // 연출 도중 플레이가 끝나면 정적 값이 남는다(도메인 다시 올리기 끔)
         void OnDestroy() { if (Instance == this) Instance = null; GameManager.PlayBegan -= OnPlayBegan; }
 
         void Start()
@@ -83,7 +83,7 @@ namespace ShadowProtocol
             lastNotes = PuzzleState.NotesRead.Count;
             lastPhase = gm != null ? gm.Phase : GameManager.MissionPhase.Infiltrate;
             // STORY.md 6판: 새로 시작할 때만 프롤로그 카드
-            if (gm == null || !gm.StartedFromCheckpoint) StartCoroutine(Prologue());
+            if (gm == null || !gm.StartedFromCheckpoint) { StartCoroutine(FaceIntro()); StartCoroutine(Prologue()); }
             StartCoroutine(Lines("intro", 7.5f,
                 (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
                 (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
@@ -92,11 +92,64 @@ namespace ShadowProtocol
 
         bool Once(string key) => spoken.Add(key);
 
+        // ---------------- 2026-12-16 시작 얼굴 비추기(사용자 지시 "처음에 시작할때 얼굴 비춰서 포커싱 해주고") ----------------
+        // 새로 시작할 때만: 탈 얼굴 정면 아래에서 천천히 다가가며(초점 = 탈) 잠깐 멈췄다가, 오른쪽으로 돌아 등 뒤 평소 시점으로 빠진다.
+        // 그동안 조작은 막고, 아무 키나 누르면 바로 넘어간다. 플레이 시험(봇·사진)은 건너뛴다(PlayFaceIntro로 부르면 시험에서도 돈다).
+        public static bool IntroPlaying { get; private set; }
+        public const float IntroSeconds = 3.4f;
+        static bool TestRun => Application.isBatchMode || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-autotest") >= 0
+#if UNITY_EDITOR
+            || UnityEditor.SessionState.GetBool("sp.playtest.running", false)
+#endif
+            ;
+        IEnumerator FaceIntro(bool forced = false)
+        {
+            if (player == null || (TestRun && !forced)) yield break;
+            var cam = FindAnyObjectByType<ThirdPersonCamera>();
+            var anim = player.GetComponentInChildren<Animator>();
+            Transform head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+            if (cam == null) yield break;
+            IntroPlaying = true;
+            bool hadInput = player.InputEnabled;
+            player.InputEnabled = false;
+            yield return null; // 첫 프레임 자세가 잡힌 뒤 머리 자리를 읽는다
+            Transform pt = player.transform;
+            // 겨눌 점 = 탈 한가운데(코 높이): 머리뼈 원점은 두개골 아래(턱 높이)라 그대로 겨누면 얼굴이 화면 위로 밀렸다(시작 영상 1차)
+            Vector3 Face() => (head != null ? head.position + Vector3.up * 0.085f : pt.position + Vector3.up * 1.66f) + pt.forward * 0.07f;
+            float t0 = Time.unscaledTime;
+            bool skip = false;
+            // 1) 탈 정면, 눈높이보다 조금 아래(올려다보는 각 = 위압감) 0.62m에서 0.44m로 천천히 밀고 들어간다
+            Vector3 f = Face();
+            cam.CinematicShot(f + pt.forward * 0.62f - Vector3.up * 0.05f, f, 2.6f);
+            yield return null;
+            f = Face();
+            cam.CinematicShot(f + pt.forward * 0.44f - Vector3.up * 0.04f, f, 2.6f, 2.0f);
+            while (Time.unscaledTime - t0 < 2.3f && !(skip = SkipPressed())) yield return null;
+            // 2) 오른쪽 앞 3/4로 물러나 탈과 몸을 함께 보인 뒤(1.6m), 오른쪽 어깨 쪽으로 돌아 평소 등 뒤 시점에 이어진다
+            //    (정면에서 곧장 등 뒤로 섞으면 카메라가 몸을 뚫고 지나간다 → 옆 자리를 한 번 거친다)
+            if (!skip)
+            {
+                f = Face();
+                Vector3 side = (pt.forward * 0.75f + pt.right).normalized;
+                cam.CinematicShot(f + side * 1.6f - Vector3.up * 0.12f, f - Vector3.up * 0.25f, 1.1f, 0.75f, 1.1f);
+                while (Time.unscaledTime - t0 < IntroSeconds && !SkipPressed()) yield return null;
+            }
+            else cam.CinematicShot(Face(), Face() + pt.forward, 0.01f, 0f, 0.35f);
+            player.InputEnabled = hadInput;
+            IntroPlaying = false;
+        }
+        bool introForced;
+        bool SkipPressed() => !introForced && Input.anyKeyDown;
+        /// <summary>시험·사진용: 지금 얼굴 비추기를 돌린다(시험 판 건너뛰기를 무시)</summary>
+        // 2026-12-16: 예전엔 정적 표시(ForceIntro)를 켜고 끝에 껐는데, 영상이 먼저 끝나 표시가 남아 다음 시험마다 처음 3.4초 조작이 막혔다(경사로 '입력 있는데 멈춤')
+        public void PlayFaceIntro() { introForced = true; StartCoroutine(FaceIntro(true)); }
+
         /// <summary>프롤로그(STORY.md 6판): 해령항의 새벽, 3주 전의 사고. 6초 뒤 사라진다.</summary>
         IEnumerator Prologue()
         {
             if (!Once("prologue")) yield break;
             yield return new WaitForSeconds(0.6f);
+            while (IntroPlaying) yield return null; // 얼굴 비추기가 끝난 뒤 카드
             if (GameUI.Instance != null)
                 GameUI.Instance.ShowStoryCard("해령항, 새벽 1시 40분",
                     "바람은 잦아들었고, 부두의 크레인 경고등만 붉게 깜박인다.\n\n" +

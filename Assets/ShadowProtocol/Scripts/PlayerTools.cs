@@ -862,6 +862,7 @@ namespace ShadowProtocol
             // 2026-12-15: 전투 마무리 찌르기(E)도 탈이 보이는 앞쪽 자리를 고른다 — 예전엔 등 뒤 암살(standStab)만 골라 마무리 찌르기는 늘 어깨 뒤(뒤통수) 화면이었다
             if ((standStab || hop <= 0f) && haveWound && g != null) ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, wound, transform.position, g.transform.position);
             else ActionDirector.Instance.HoldTakedownShot(CS.stabHitStop + CS.stabSlowSeconds + 0.35f, haveWound && hop <= 0f ? wound : (Vector3?)null);
+            if (g != null) GuardCombat.Intimidate(g.transform.position, true); // 2026-12-16 위압감: 보던 동료들이 움찔 물러선다
             if (g != null && hop <= 0f)
             {
                 var gPose = g.Combat != null ? g.Combat.Pose : g.GetComponentInChildren<CharacterProceduralPose>();

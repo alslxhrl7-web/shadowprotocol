@@ -109,6 +109,7 @@ namespace ShadowProtocol
             Vector3 lb = lf != null ? lf.position : Vector3.zero, rb = rf != null ? rf.position : Vector3.zero;
             TotalFixes += chk.Correct(limits, 2f, Time.deltaTime);
             if (lf != null && rf != null) pose.KeepSwingFeetAfterAnatomy(lb, rb);
+            if (pose != null) pose.AfterAnatomy(); // 2026-12-16 손-허벅지 겹침 방지를 지킴이 뒤에 한 번 더
             if (Time.unscaledTime >= nextLog) { nextLog = Time.unscaledTime + 30f; Debug.Log(Report()); }
         }
     }

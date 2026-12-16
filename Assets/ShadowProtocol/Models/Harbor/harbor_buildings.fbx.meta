@@ -77,6 +77,11 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: HB_Kit
+    second: {fileID: 2100000, guid: cb14956cc69036e4683b3df5da139f6e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: HB_LampAmber
     second: {fileID: 2100000, guid: c2f19ff6d6ef6964ea55ea8aa248b203, type: 2}
   - first:

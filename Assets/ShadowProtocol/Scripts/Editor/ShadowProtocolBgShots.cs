@@ -26,16 +26,25 @@ namespace ShadowProtocol.EditorTools
             "annex_corr -12 1.6 17 4 1.5 17 60",
         };
 
-        public static string Run(int w = 1280, int h = 720)
+        public static string Run(int w = 1280, int h = 720, bool noGI = false)
         {
             string root = Directory.GetParent(Application.dataPath).FullName;
-            string dir = Path.Combine(root, "Captures", "bgshots");
+            string dir = Path.Combine(root, "Captures", noGI ? "bgshots_nogi" : "bgshots"); // 2026-12-16 noGI: 화면 간접광(SSGI)만 끈 비교
             Directory.CreateDirectory(dir);
             foreach (var f in Directory.GetFiles(dir, "*.jpg")) File.Delete(f);
             string list = Path.Combine(root, "Captures", "cmd", "bgshots.txt");
             string[] lines = File.Exists(list) ? File.ReadAllLines(list) : Defaults;
             if (lines.Length == 0) lines = Defaults;
 
+            GameObject vgo = null;
+            if (noGI)
+            {
+                vgo = new GameObject("NoSSGI_Bg");
+                var vol = vgo.AddComponent<UnityEngine.Rendering.Volume>(); vol.isGlobal = true; vol.priority = 1000f;
+                var prof = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+                prof.Add<UnityEngine.Rendering.HighDefinition.GlobalIllumination>(true).enable.Override(false);
+                vol.sharedProfile = prof;
+            }
             var go = new GameObject("BgShotCam");
             var cam = go.AddComponent<Camera>();
             cam.nearClipPlane = 0.05f; cam.farClipPlane = 600f;
@@ -62,6 +71,7 @@ namespace ShadowProtocol.EditorTools
             }
             cam.targetTexture = null;
             Object.DestroyImmediate(go); Object.DestroyImmediate(rt); Object.DestroyImmediate(tex);
+            if (vgo != null) Object.DestroyImmediate(vgo);
             File.WriteAllText(Path.Combine(dir, "list.txt"), sb.ToString());
             return $"배경 사진 {n}장(Captures/bgshots/)\n" + sb;
         }

@@ -152,6 +152,10 @@ namespace ShadowProtocol
             int lvl = TierQualityLevel[tier] < 0 ? QualitySettings.names.Length - 1 : TierQualityLevel[tier];
             if (lvl >= 0 && lvl < QualitySettings.names.Length && QualitySettings.GetQualityLevel() != lvl)
                 QualitySettings.SetQualityLevel(lvl, true);
+            // 2026-12-16 점검: Very Low·Low·Medium 단계는 정점당 뼈 영향이 1~2개라 어깨·팔꿈치·손목이 접혀 찌그러졌다(스킨 웨이트 잘림).
+            // 뼈 4개는 GPU 부담이 거의 없으므로 어느 단계에서도 최소 4개로 올린다(Ultra는 제한 없음 그대로).
+            if (QualitySettings.skinWeights != SkinWeights.Unlimited && (int)QualitySettings.skinWeights < (int)SkinWeights.FourBones)
+                QualitySettings.skinWeights = SkinWeights.FourBones;
             ApplyFrame(); // 품질 단계가 수직 동기화를 덮어쓰므로 다시
         }
 

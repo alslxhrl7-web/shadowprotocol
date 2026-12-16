@@ -182,6 +182,7 @@ namespace ShadowProtocol
                 Orbit(Time.unscaledDeltaTime);
                 return;
             }
+            if (titleFade != null && titleFade.enabled) titleFade.enabled = false;
             if (IsTopDown) return;
             if (gm != null && gm.Flow == GameManager.FlowState.Paused) return;
             Step(Time.deltaTime);
@@ -346,7 +347,7 @@ namespace ShadowProtocol
             float camToPivot = Vector3.Distance(pos, smoothPivot);
             // 전투 가까운 화면에서는 일부러 가까이 간 것이므로 주인공을 흐리게 하지 않는다(강조 화면 1.15m가 fadePlayerDistance 1.3m 안)
             if (playerFade != null && camToPivot < fadePlayerDistance && combatW < 0.5f && shotWeight < 0.5f) playerFade.SetTarget(Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(hidePlayerDistance, fadePlayerDistance, camToPivot)));
-            ShowPlayer(camToPivot > hidePlayerDistance);
+            ShowPlayer(camToPivot > hidePlayerDistance || shotWeight > 0.01f); // 2026-12-16 시작 얼굴 비추기: 연출 화면은 일부러 가까이 간 것
         }
 
         [Header("시점 자동 보정(2026-12-11 플레이 점검: 모퉁이·좁은 복도에서 카메라가 벽을 봄)")]
@@ -751,14 +752,55 @@ namespace ShadowProtocol
             rot = rot * Quaternion.Euler(nx, ny, nz);
         }
 
+        // 2026-12-16 사용자 "게임 시작 화면에 보이는 부분 신경 쓰자": 창고 지붕 위를 높이 도는 궤도는 화면 대부분이 어두운 지붕이었다.
+        // 잘 꾸며진 자리(부두·배·크레인, 도시 전경, 서쪽 항구, 하늘)를 천천히 미는 장면 다섯 개를 이어 보여 준다(장면 사이 0.8초 암전, 메뉴 아래에만).
+        // (from, to, 바라볼 곳 from→to, 시야각)
+        static readonly (Vector3 a, Vector3 b, Vector3 la, Vector3 lb, float fov)[] TitleShots =
+        {
+            (new Vector3(-56.6f, 2.1f, -27f), new Vector3(-56.4f, 2.6f, -21f), new Vector3(-57.5f, 4f, 6f), new Vector3(-57f, 5f, 8f),  55f), // 부두 남쪽: 배 옆판·크레인·주인공
+            (new Vector3(-50f, 17f, -34f),  new Vector3(-41f, 15f, -39f),  new Vector3(-24.3f, 0f, 1.9f),  new Vector3(-22.5f, 0f, -4.5f),  50f), // 높은 자리: 창고·야적장·도시(2026-12-16 도시 불빛이 제목 글자 뒤에 깔려 21°로 숙임 → 도시 윤곽이 제목 위로)
+            (new Vector3(-57f, 2.4f, 14.5f), new Vector3(-57f, 2.3f, 8.5f),  new Vector3(-55.5f, 3f, -15f), new Vector3(-56f, 3.5f, -18f), 55f), // 부두 북쪽: 배와 컨테이너 사이
+            (new Vector3(-36f, 2.2f, -1f),  new Vector3(-38.5f, 2.5f, -4f), new Vector3(-52f, 3f, -16f),  new Vector3(-54f, 4f, -13f),   55f), // 야적장: 투광등 아래 바닥·컨테이너·배 옆판(2026-12-16 서쪽 바다 장면은 화면 대부분이 검어 바꿈)
+            (new Vector3(-46f, 1.7f, -6f),  new Vector3(-45f, 1.7f, -4f),  new Vector3(-10f, 22f, 22f),   new Vector3(-10f, 34f, 22f),   68f), // 하늘과 도시 불빛
+        };
+        public const float TitleShotSeconds = 11f, TitleFade = 0.8f;
+        /// <summary>시작 화면 장면 시계(시험 도구가 직접 정할 수 있게 public)</summary>
+        public float titleClock;
+        UnityEngine.UI.Image titleFade;
+
         void Orbit(float dt)
         {
-            orbitAngle += orbitSpeed * dt;
-            float a = orbitAngle * Mathf.Deg2Rad;
-            Vector3 pos = orbitCenter + new Vector3(Mathf.Sin(a) * orbitRadius, orbitHeight, Mathf.Cos(a) * orbitRadius);
-            transform.SetPositionAndRotation(pos, Quaternion.LookRotation(orbitCenter + Vector3.up * 2f - pos, Vector3.up));
-            cam.fieldOfView = 50f;
+            titleClock += dt;
+            float total = TitleShots.Length * TitleShotSeconds;
+            float t = Mathf.Repeat(titleClock, total);
+            int i = Mathf.Min((int)(t / TitleShotSeconds), TitleShots.Length - 1);
+            float u = (t - i * TitleShotSeconds) / TitleShotSeconds;
+            var s = TitleShots[i];
+            float e = u * u * (3f - 2f * u) * 0.6f + u * 0.4f; // 처음·끝을 조금 부드럽게
+            Vector3 pos = Vector3.Lerp(s.a, s.b, e);
+            Vector3 look = Vector3.Lerp(s.la, s.lb, e);
+            transform.SetPositionAndRotation(pos, Quaternion.LookRotation(look - pos, Vector3.up));
+            cam.fieldOfView = s.fov;
             ShowPlayer(true);
+
+            // 장면 끝·처음 0.8초 암전(메뉴는 이 위에 그려진다)
+            float tin = t - i * TitleShotSeconds, tout = TitleShotSeconds - tin;
+            float black = Mathf.Clamp01(1f - Mathf.Min(tin, tout) / TitleFade);
+            if (titleClock < TitleFade) black = 0f; // 처음 켤 때는 바로 보인다
+            EnsureTitleFade().color = new Color(0f, 0f, 0f, black);
+        }
+
+        UnityEngine.UI.Image EnsureTitleFade()
+        {
+            if (titleFade != null) { titleFade.enabled = true; return titleFade; }
+            var go = new GameObject("TitleFade", typeof(Canvas), typeof(UnityEngine.UI.Image));
+            var c = go.GetComponent<Canvas>();
+            c.renderMode = RenderMode.ScreenSpaceOverlay;
+            c.sortingOrder = -50; // GameUI(10) 아래
+            titleFade = go.GetComponent<UnityEngine.UI.Image>();
+            titleFade.raycastTarget = false;
+            var rt = titleFade.rectTransform; rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = rt.offsetMax = Vector2.zero;
+            return titleFade;
         }
 
         [Tooltip("카메라를 가리는 소품의 알파. 0.28이면 소품이 또렷한 유령처럼 남아(2026-12-11 점검) 더 낮춤")]

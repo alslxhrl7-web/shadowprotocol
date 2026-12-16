@@ -154,7 +154,12 @@ namespace ShadowProtocol
         struct FingerJoint { public MuscleLimit m; public int finger, seg; }
         FingerJoint[] guardFingers;
         GuardCombat guardCombat;
-        float guardFistW, guardLimpW;
+        float guardFistW, guardLimpW, guardRunW;
+        [Tooltip("경비가 달릴 때 손가락(마디 1·2·3). 2026-12-16 2차: 주먹을 0.7만큼 섞었더니 손끝만 굽고 뿌리 마디가 펴져 갈고리처럼 벌어졌다(반장 사진)\n" +
+                 "→ 달리는 사람처럼 뿌리 마디를 가장 많이, 손끝은 덜 굽힌 따로 된 자세")]
+        public Vector3 guardRunHand = new Vector3(-0.8f, -0.75f, -0.4f), guardRunThumb = new Vector3(-0.15f, -0.5f, -0.35f);
+        [Tooltip("경비가 달릴 때 팔이 몸 옆으로 벌어져도 되는 각(도). 2026-12-16")]
+        public float guardRunArmMax = 22f;
         [Tooltip("경비 머리·목 보정량을 따라가는 시간(초) — 상한이 걸리고 풀릴 때 머리 튐 방지")]
         public float guardHeadCorrTime = 0.04f;
         Quaternion guardHeadCorr = Quaternion.identity, guardNeckCorr = Quaternion.identity;
@@ -303,6 +308,12 @@ namespace ShadowProtocol
             GuardDragLift(dt); // 끌려가는 상체 들기는 범위 보정 뒤(바깥 힘 — 범위 보정이 척추 굽힘을 되돌려 목이 손에 못 미쳤다, 끌기 1차 8cm)
             bool down = guard != null && guard.IsKnockedOut;
             bool fight = !down && guardCombat != null && guardCombat.Engaged;
+            // 2026-12-16 사용자 "적이 뛰어올 때 손도 고쳐놔": 경비 달리기 클립(heavyguard_v2@Run)은 한 팔을 옆으로 벌리고 손바닥을 쫙 편 채 내밀었다
+            // (경비 달리기 사진 앞모습). 손가락은 싸울 때만 쥐어 달릴 땐 평소(거의 편) 손이었다.
+            // → 달리는 빠르기(1.2→2.6 m/s)만큼 손을 느슨히 말아 쥐고(guardRunFist), 팔 벌림을 주인공과 같은 방식으로 guardRunArmMax°까지 들인다
+            float runW = down || fight ? 0f : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.2f, 2.6f, speed)); // 1차 2.5~4: 뛰기 시작한 0.5초 동안 팔이 벌어진 채 남았다
+            guardRunW = Mathf.MoveTowards(guardRunW, runW, dt * 4f);
+            if (guardRunW > 0.001f && mover != null) ClampArmSpread(mover.forward, guardRunArmMax, guardRunW, 0.10f, 0.25f);
             guardFistW = Mathf.MoveTowards(guardFistW, fight ? 1f : 0f, dt * 5f);   // 0.2초에 쥠
             guardLimpW = Mathf.MoveTowards(guardLimpW, down ? 1f : 0f, dt * 2.5f);  // 0.4초에 풀림
             if (guardFingers != null) // 2026-12-15: 경비도 주인공도 아닌 사람 모델(guard 없음)은 InitGuardRig를 안 거쳐 null → 매 프레임 NullReference 1만 4천 번
@@ -312,7 +323,8 @@ namespace ShadowProtocol
                 if (j.finger == 0) { relax = guardThumbRelaxed[j.seg]; fist = guardThumbFist[j.seg]; }
                 else { relax = guardRelaxed[j.finger - 1][j.seg]; fist = guardFist[j.seg]; }
                 float limp = j.finger == 0 ? guardThumbRelaxed[j.seg] * 0.5f : guardLimp[j.seg];
-                float v = Mathf.Lerp(Mathf.Lerp(relax, fist, guardFistW), limp, guardLimpW);
+                float runH = j.finger == 0 ? guardRunThumb[j.seg] : guardRunHand[j.seg];
+                float v = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(relax, runH, guardRunW), fist, guardFistW), limp, guardLimpW);
                 v = Mathf.Clamp(v, -j.m.lim, j.m.lim);
                 float ang = v >= 0f ? v * j.m.aPos : -v * j.m.aNeg;
                 j.m.bone.localRotation = j.m.zero * Quaternion.AngleAxis(ang, j.m.axis);
@@ -400,8 +412,8 @@ namespace ShadowProtocol
             if (bones == null) return;
             float dt = Mathf.Max(Time.deltaTime, 1e-5f);
             if (onRawPose != null) onRawPose(); // 측정 도구: 보정 전(애니메이터 출력) 자세를 잰다(적 NPC 검수: 경비도)
-            if (assist) { if (!CulledAnimator()) AssistPose(dt); return; }
-
+            // 2026-12-16: 이동 속도는 애니메이터 보조(assist) 경로보다 먼저 잰다. 예전엔 아래에서만 재서 경비(assist)는 speed가 늘 0이었고,
+            // 그 값을 쓰는 경비 달리기 손 쥐기·팔 모으기(FinishGuardPose runW)와 경비 발 끌림 방지가 멈춰 선 것으로 보고 있었다
             Vector3 delta = mover.position - lastMoverPos;
             lastMoverPos = mover.position;
             delta.y = 0f;
@@ -409,6 +421,7 @@ namespace ShadowProtocol
             if (instSpeed > 15f) instSpeed = 0f; // 순간이동·튐 무시(웅크린 정지가 걷기처럼 보이던 문제)
             speed = Mathf.Lerp(speed, instSpeed, 1f - Mathf.Exp(-10f * dt));
             if (speed < 0.25f) speed = Mathf.Max(0f, speed - dt * 2f);
+            if (assist) { if (!CulledAnimator()) AssistPose(dt); else GuardFeetWhenCulled(dt); return; }
             float move01 = Mathf.Clamp01(speed / walkSpeedForFullSwing);
             phase += dt * strideFrequency * Mathf.PI * 2f * Mathf.Clamp(speed / walkSpeedForFullSwing, 0f, 1.8f);
 
@@ -783,10 +796,21 @@ namespace ShadowProtocol
         public float walkExtraLean = 4f;
         [Tooltip("달리기(5 m/s)에서 상체 숙임 추가(도). 클립 측정 18° → 약 25°")]
         public float runExtraLean = 7f;
+        [Tooltip("주인공 달리기 추가 숙임(도). 2026-12-16 사용자 \"뛸 때 멋이 없어\": 곧게 선 조깅 → 앞으로 쏠린 암살자 달리기. 경비는 runExtraLean")]
+        public float playerRunLean = 13f;
         [Tooltip("걷기에서 고개를 들어 앞을 봄(도). 클립은 목이 28° 숙어 바닥을 봄")]
         public float walkHeadUp = 10f;
         public float runHeadUp = 12f;
+        [Tooltip("주인공 달리기 고개 들기(도): 숙인 만큼 시선은 앞")]
+        public float playerRunHeadUp = 17f;
+        [Tooltip("달리기: 손을 느슨한 주먹으로 쥐는 정도(0~1). 클립은 손을 활짝 편 조깅 손")]
+        // 이름을 runFist에서 바꿨다: 열린 장면에 처음 기본값 0.8이 남아 코드 기본값을 바꿔도 안 먹혔고, 0.8 주먹은 오른손 검지 뿌리가 손바닥을 1.0~1.1cm 눌렀다(판정 시험 F398·F454·F617)
+        public float runFistAmount = 0.4f;
+        [Tooltip("달리기: 어깨를 앞으로 말아 웅크리는 각(도)")]
+        public float runHunch = 4f;
         float standSpeed;
+        /// <summary>지금 달리기 정도(0~1, 서 있는 자세 보정이 든 만큼). 손 쥐기(ApplyPlayerFists)가 쓴다</summary>
+        [System.NonSerialized] public float runStyleW;
 
         void ApplyStandingStyle(Vector3 right, float w)
         {
@@ -794,10 +818,13 @@ namespace ShadowProtocol
             standSpeed = Mathf.Lerp(standSpeed, player.PlanarVelocity.magnitude, 1f - Mathf.Exp(-6f * Time.deltaTime));
             float walkT = Mathf.Clamp01(standSpeed / Mathf.Max(0.1f, player.walkSpeed));
             float runT = Mathf.InverseLerp(player.walkSpeed, player.runSpeed, standSpeed);
-            float lean = (walkExtraLean * walkT + (runExtraLean - walkExtraLean) * runT) * w;
-            float headUp = (walkHeadUp * walkT + (runHeadUp - walkHeadUp) * runT) * w;
+            // 장면에 runExtraLean·runHeadUp이 7·12로 저장돼 있어(경비와 같은 값) 주인공은 따로 둔다
+            float rLean = player != null ? playerRunLean : runExtraLean, rHead = player != null ? playerRunHeadUp : runHeadUp;
+            float lean = (walkExtraLean * walkT + (rLean - walkExtraLean) * runT) * w;
+            float headUp = (walkHeadUp * walkT + (rHead - walkHeadUp) * runT) * w;
+            runStyleW = runT * w;
             if (spine != null) Rotate(spine, right, lean * 0.6f);
-            if (chest != null) Rotate(chest, right, lean * 0.4f);
+            if (chest != null) Rotate(chest, right, lean * 0.4f + (player != null ? runHunch * runStyleW : 0f)); // 어깨 말기는 주인공만
             if (neck != null) Rotate(neck, right, -headUp * 0.5f);
             if (head != null) Rotate(head, right, -headUp * 0.5f);
             // 걷기 팔: 걷는 빠르기에서 가장 크고 달리기(클립이 팔을 굽혀 흔듦)·경계 자세(따로 팔꿈치 30° 굽힘)로 갈수록 뺀다
@@ -862,6 +889,35 @@ namespace ShadowProtocol
             Vector3 down = (hips.position - chest.position).normalized;
             ClampArm(lUpperArm, lLowerArm, fwd, down, max, w, fadeLo, fadeHi);
             if (w * rightScale > 0.001f) ClampArm(rUpperArm, rLowerArm, fwd, down, max, w * rightScale, fadeLo, fadeHi); // rightScale: 주먹을 뻗는 동안 오른팔은 뺀다
+        }
+
+        void ClampArmSpreadExact(Vector3 fwd, float max, float w, float fadeLo, float fadeHi, float rightScale)
+        {
+            if (hips == null || chest == null || max <= 0f || w <= 0.001f || fwd.sqrMagnitude < 1e-6f) return;
+            Vector3 down = (hips.position - chest.position).normalized, f = fwd.normalized;
+            ClampArmExact(lUpperArm, lLowerArm, f, down, max, w, fadeLo, fadeHi);
+            if (w * rightScale > 0.001f) ClampArmExact(rUpperArm, rLowerArm, f, down, max, w * rightScale, fadeLo, fadeHi);
+        }
+
+        /// <summary>정면 투영 팔과 몸 아래 방향의 각(시험 "팔 벌어짐"과 같은 식)이 max를 넘으면 정면 축으로만 돌려 max에 맞춘다</summary>
+        static void ClampArmExact(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max, float w, float fadeLo, float fadeHi)
+        {
+            if (upper == null || lower == null) return;
+            Vector3 full = lower.position - upper.position;
+            Vector3 fr = Vector3.ProjectOnPlane(full, fwd);
+            float ratio = fr.sqrMagnitude / Mathf.Max(1e-8f, full.sqrMagnitude);
+            if (ratio < fadeLo) return;
+            float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeLo, fadeHi, ratio));
+            if (Vector3.Angle(fr, down) <= max) return;
+            Vector3 downP = Vector3.ProjectOnPlane(down, fwd);
+            float m = downP.magnitude;
+            if (m < 1e-3f) return;
+            // 평면 안 각 θ(아래 방향 투영에서 잰 값)와 실제 각 a: cos a = m·cos θ
+            float th = Vector3.SignedAngle(downP, fr, fwd);
+            float thT = Mathf.Acos(Mathf.Clamp(Mathf.Cos(max * Mathf.Deg2Rad) / m, -1f, 1f)) * Mathf.Rad2Deg * Mathf.Sign(th);
+            float delta = (thT - th) * Mathf.Clamp01(w) * fade;
+            if (Mathf.Abs(delta) < 0.01f) return;
+            upper.rotation = Quaternion.AngleAxis(delta, fwd) * upper.rotation;
         }
 
         static void ClampArm(Transform upper, Transform lower, Vector3 fwd, Vector3 down, float max, float w = 1f, float fadeLo = 0.15f, float fadeHi = 0.35f)
@@ -1597,6 +1653,39 @@ namespace ShadowProtocol
             float shortBy = LegIK(f.up, f.low, f.foot, f.foot.position + d, 1f, f.locked ? legPinExtend : -1f); // 놓는 중엔 끝까지 펴지 않음(6차 칼 런지)
             if (f.locked) f.overReach = Mathf.Max(f.overReach, shortBy);
             f.foot.rotation = r;
+            // 2026-12-16 발끝 떼기 전 뒤꿈치 들기: 원 그리며 걷기 F881에 몸이 앞으로 나가 뒤에 디딘 다리가 끝까지 펴지자(골반 0.965m)
+            // 다리가 붙잡은 발끝에 못 미쳐 발끝이 몸 쪽으로 1.2cm 끌려왔다(시험 "디딘 발 미끄러짐" 0.61, 다음 프레임에야 골반 내림이 따라옴).
+            // 사람은 이때 발끝을 축으로 뒤꿈치를 들어 다리 길이를 보탠다 → 모자란 만큼 발을 발끝 축으로 세워(최대 heelRaiseMaxDeg°) 다시 붙인다.
+            if (f.locked && shortBy > 0.0005f) RaiseHeelToReach(f, f.lockToe);
+            if (f == rLock) { dbgRShort = shortBy; dbgRToePin = f.toe.position; dbgRLockToe = f.lockToe; }
+        }
+        internal float dbgRShort; internal Vector3 dbgRToePin, dbgRLockToe, dbgRToeFinish, dbgRToeAnat;
+
+        [Tooltip("디딘 다리가 고정된 발끝에 못 미칠 때 발끝 축으로 뒤꿈치를 드는 최대 각(도, 2026-12-16)")]
+        public float heelRaiseMaxDeg = 35f;
+        void RaiseHeelToReach(FootLock f, Vector3 lockToe)
+        {
+            if (f.toe == null) return;
+            Vector3 toeNow = f.toe.position;
+            Vector3 toeT = new Vector3(lockToe.x, toeNow.y, lockToe.z);
+            Vector3 a = f.foot.position - toeNow;                      // 발끝 → 발목
+            Vector3 lat = Vector3.Cross(Vector3.up, new Vector3(a.x, 0f, a.z));
+            if (lat.sqrMagnitude < 1e-6f) return;
+            lat.Normalize();
+            float lab = (f.low.position - f.up.position).magnitude, lbc = (f.foot.position - f.low.position).magnitude;
+            float reach = (lab + lbc) * legPinExtend - 0.001f;
+            Vector3 hip = f.up.position;
+            // 뒤꿈치가 올라가는 쪽 회전 부호
+            float sgn = (Quaternion.AngleAxis(5f, lat) * a).y > a.y ? 1f : -1f;
+            float lo = 0f, hi = heelRaiseMaxDeg;
+            if ((toeT + Quaternion.AngleAxis(sgn * hi, lat) * a - hip).magnitude > reach) lo = hi; // 최대로 세워도 못 닿으면 최대로
+            else for (int i = 0; i < 12; i++) { float m = (lo + hi) * 0.5f; if ((toeT + Quaternion.AngleAxis(sgn * m, lat) * a - hip).magnitude > reach) lo = m; else hi = m; }
+            float ang = Mathf.Min(heelRaiseMaxDeg, lo == heelRaiseMaxDeg ? lo : hi);
+            if (ang < 0.05f) return;
+            Quaternion q = Quaternion.AngleAxis(sgn * ang, lat);
+            Quaternion r = q * f.foot.rotation;
+            LegIK(f.up, f.low, f.foot, toeT + q * a, 1f, legPinExtend);
+            f.foot.rotation = r;
         }
 
         // ---------------- 발 고정 붙임·뗌 다듬기(2026-12-08 6차) ----------------
@@ -2092,6 +2181,7 @@ namespace ShadowProtocol
                 crouch = Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-8f * dt));
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
+                runStyleW = 0f;
                 if (crouch < 0.99f && !parkour && assassinT < 0f) { ApplyStandStride(1f - crouch); ApplyStandingStyle(right, 1f - crouch); }
                 armClampNow = -1f;
                 if (!parkour && assassinT < 0f) { armClampNow = ApplySituationArms(dt, right); ClampArmSpread(fwd, armClampNow); }
@@ -2174,7 +2264,7 @@ namespace ShadowProtocol
                     && !(pcNow != null && pcNow.Dodging) && !clipTakedown;
                 ApplyRaw(dt, locomotion);
             }
-            else FinishGuardPose(dt);
+            else { FinishGuardPose(dt); GuardFeetClearPass(dt); } // 2026-12-16 경비 흔드는 발 들기(CharacterProceduralPose.GuardFeet.cs)
         }
 
         // ---------------- 앉아 대기: 왼손을 무릎에(2026-12-14) ----------------
@@ -2343,9 +2433,15 @@ namespace ShadowProtocol
             // → 마무리에서 5° 넉넉한 상한을 비율 0.10~0.25에서 다 넣어 한 번 더. 앞 보정(26°)을 0.25부터 다 넣으면 뒤로 흔든 손이 허벅지 바깥에 붙어
             //   손 파고듦이 4→17프레임으로 늘었다. 웅크렸을 땐 넣지 않는다(웅크려 걷기 손 파고듦 7→51프레임, 그 시험엔 팔 벌어짐이 원래 없었다).
             // 2026-12-14 사진 검수 2차: 주먹을 뻗는 오른팔은 뺀다(위로 뻗은 팔을 옆으로 벌린 팔로 보고 아래로 접었다 — CharacterProceduralPose.Combat.cs punchArmW)
-            if (armClampNow > 0f) ClampArmSpread(mover.forward, armClampNow + 5f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
+            // 2026-12-16: +5° → +3°. 원 그리며 달리기 F954에 31°로 자른 팔이 시험이 재는 순간 32.6°(몸이 도는 중)였다. 이 상한 때문에 손이 허벅지에 붙는 프레임은 맨 끝 ClearHandsFromThighs가 민다
+            if (armClampNow > 0f) ClampArmSpread(mover.forward, armClampNow + 3f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
+            // 2026-12-16 정확한 2단: 위 상한은 정면 평면 밖으로도 돌려(축 = 정면 투영 × 몸 아래 방향, 몸이 기울면 정면 축이 아님) 팔이 앞뒤로 많이 나간
+            // 프레임(비율 0.29, 원 그리며 달리기 F955)엔 정면 각이 29°까지 못 줄고 33.9°로 남았다(진단 DebugArm). 정면 축으로만 돌리면 앞뒤 성분이 그대로라 같은 식으로 정확히 맞춘다.
+            dbgArmPre = DbgAbd();
+            if (armClampNow > 0f) ClampArmSpreadExact(mover.forward, armClampNow + 3f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
+            dbgArmExact = DbgAbd();
             RestoreClipLegsWhenTumbling();
-            ApplyPlayerFists(dt); // 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
+            ApplyPlayerFists(dt); ClearHandsFromThighs(); DbgArmAfterFinish(); // 2026-12-16 손-허벅지 겹침 방지(주먹 쥔 뒤 손 모양으로). 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
             RecordPunchGap(); // 주먹이 겨냥점에 왔는지(PlayerCombat의 맞음 확인용)
             PopRecordFinal();
         }

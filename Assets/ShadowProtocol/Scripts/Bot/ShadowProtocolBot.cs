@@ -158,10 +158,12 @@ namespace ShadowProtocol.EditorTools
                 {
                     if (o == null || o == g || o.IsKnockedOut) continue;
                     if (o.State != GuardState.Patrol && Vector3.Distance(o.transform.position, g.transform.position) < 18f) { others = true; break; }
-                    for (float tt = 0f; tt <= 4f && !others; tt += 1f)
+                    // 2026-12-16: 쓰러진 몸은 끌어 숨기기까지 10초 가까이 그 자리에 남는다. 4초만 보던 때 정문 경비를 제압하고 2.2초 뒤
+                    // 홀 동쪽 경비가 몸을 발견 → 전원 수색 → 잡힘. 몸 자리는 9초, 내 자리는 4초까지 내다본다(사람도 "저 경비가 지나가면" 기다린다)
+                    for (float tt = 0f; tt <= 9f && !others; tt += 1f)
                     {
                         Predict(o, tt, out Vector3 op, out Vector3 of, out float ex, out bool host);
-                        if (Visible(o, op, of, ex, host, g.transform.position, false) || Visible(o, op, of, ex, host, p, true)) others = true;
+                        if (Visible(o, op, of, ex, host, g.transform.position, false) || (tt <= 4f && Visible(o, op, of, ex, host, p, true))) others = true;
                     }
                     if (others) break;
                 }
@@ -292,6 +294,7 @@ namespace ShadowProtocol.EditorTools
         public static void Run(string name, List<Step> steps)
         {
             RouteName = name;
+            lastShot = -999f;
             Steps = steps;
             StepIndex = 0;
             entered = false;
@@ -340,11 +343,44 @@ namespace ShadowProtocol.EditorTools
             if (Running) Log.AppendLine($"    t={Now:0.0} 자막: {text}");
         }
 
+        /// <summary>2026-12-16: 봇 화면 사진(메뉴·자막 포함, Captures/botshots/봇이름/). 시험 뒤 사람이 직접 보고 문제를 찾는다</summary>
+        static float lastShot = -999f;
+        public static bool ShotsOn = true;
+        static void Shot(string tag)
+        {
+            if (!ShotsOn) return;
+            try
+            {
+                var cam = Camera.main;
+                if (cam == null) return;
+                string safe = (RouteName ?? "bot").Split('(')[0].Trim().Replace(' ', '_');
+                string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), "Captures", "botshots", safe);
+                System.IO.Directory.CreateDirectory(dir);
+                const int W = 1600, H = 900;
+                var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
+                var changed = new List<Canvas>();
+                foreach (var c in UnityEngine.Object.FindObjectsByType<Canvas>())
+                    if (c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay && c.isActiveAndEnabled) { c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = cam; c.planeDistance = cam.nearClipPlane + 0.05f; changed.Add(c); }
+                var prevT = cam.targetTexture; cam.targetTexture = rt;
+                Canvas.ForceUpdateCanvases();
+                for (int k = 0; k < 2; k++) cam.Render();
+                var prev = RenderTexture.active; RenderTexture.active = rt;
+                var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply();
+                RenderTexture.active = prev; cam.targetTexture = prevT;
+                foreach (var c in changed) { c.renderMode = RenderMode.ScreenSpaceOverlay; c.worldCamera = null; }
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, $"{tag}.jpg"), tex.EncodeToJPG(85));
+                UnityEngine.Object.DestroyImmediate(tex); UnityEngine.Object.DestroyImmediate(rt);
+            }
+            catch (Exception e) { Log.AppendLine("  사진 실패: " + e.Message); }
+        }
+
         public static void Stop(string why)
         {
             Running = false;
             Status = why;
             Log.AppendLine($"[봇] 종료: {why}  (t={Now:0.0}, 단계 {StepIndex}/{Steps.Count})");
+            Shot("end");
 #if UNITY_EDITOR
             EditorApplication.update -= Tick;
 #endif
@@ -376,12 +412,23 @@ namespace ShadowProtocol.EditorTools
             player.UseVirtualInput = true;
             player.VirtualMoveIsWorld = true;
             if (gm.Flow == GameManager.FlowState.Title || gm.Flow == GameManager.FlowState.Briefing) { gm.StartMission(); return; }
+            // 2026-12-16: 탈출 지점에 들어서면 결말 선택 창이 열리고 조작이 잠긴다. 예전 봇은 창을 몰라 "도착"을 기다리다 시간 초과로 끝났다.
+            // 사람이 [1]/[2]를 누르듯 고른다(봇 이름에 Office가 있으면 2 = 모두에게 공개, 아니면 1 = 마더에게)
+            if (gm.ChoiceOpen && gm.CurrentResult == GameManager.Result.Playing)
+            {
+                int pick = RouteName != null && RouteName.Contains("Office") ? 2 : 1;
+                Log.AppendLine($"  t={Now:0.0} ({gm.Elapsed:0.0}) 결말 선택 창 → [{pick}] 누름");
+                Shot("choice");
+                gm.ChooseEnding(pick);
+                return;
+            }
             if (gm.CurrentResult != GameManager.Result.Playing && !(StepIndex < Steps.Count && Steps[StepIndex].name.StartsWith("restart")))
             {
                 Stop(gm.CurrentResult == GameManager.Result.Won ? $"WON t={gm.Elapsed:0.0}s det={gm.Detections} ko={gm.Knockouts}" : $"LOST by {gm.CaughtBy} t={gm.Elapsed:0.0}s");
                 return;
             }
             if (StepIndex >= Steps.Count) { Stop("steps done (result " + gm.CurrentResult + ")"); return; }
+            if (Now - lastShot >= 15f) { lastShot = Now; Shot("t" + Mathf.RoundToInt(Now).ToString("000")); }
             var s = Steps[StepIndex];
             if (!entered)
             {

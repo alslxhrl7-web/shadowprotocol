@@ -65,7 +65,8 @@ namespace ShadowProtocol
             bool knife = fistProps != null && fistProps.Shown;
             bool fight = pc != null && pc.InCombat && pc.Health > 0f;
             float step = dt / Mathf.Max(0.02f, fistCloseTime);
-            fistW = Mathf.MoveTowards(fistW, fight ? 1f : 0f, step);
+            // 2026-12-16: 달리는 동안에도 손을 느슨히 쥔다(편 손 조깅 → 주먹 쥔 암살자 달리기). 칼을 든 오른손은 칼 쥔 모양이 덮는다
+            fistW = Mathf.MoveTowards(fistW, fight ? 1f : Mathf.Clamp01(runStyleW * runFistAmount), step);
             knifeGripW = Mathf.MoveTowards(knifeGripW, knife ? 1f : 0f, step * 2f);
             if (fistW < 0.001f && knifeGripW < 0.001f) return;
             float wFist = Mathf.SmoothStep(0f, 1f, fistW), wKnife = Mathf.SmoothStep(0f, 1f, knifeGripW);
@@ -326,13 +327,14 @@ namespace ShadowProtocol
         // ---------------- 찔린 경비: 상처 움켜쥐기 ----------------
         Transform woundBone;
         Vector3 woundLocal;
-        float woundT = -1f, woundFold;
+        float woundT = -1f, woundFold, woundHold;
+        int woundHand; // 0 = 두 손(찔림), −1 = 왼손만, +1 = 오른손만(전투 베임)
 
         /// <summary>
         /// 칼에 찔렸다(경비): 두 손으로 상처 높이의 몸 앞을 움켜쥐고 몸을 접는다(등 뒤에서 찔리면 뒤로 젖혀짐).
         /// worldPoint = 상처 위치, stabDir = 칼이 들어간 수평 방향.
         /// </summary>
-        public void Wound(Vector3 worldPoint, Vector3 stabDir)
+        public void Wound(Vector3 worldPoint, Vector3 stabDir, bool slash = false)
         {
             woundBone = chest != null ? chest : spine;
             if (woundBone == null || mover == null) return;
@@ -343,13 +345,20 @@ namespace ShadowProtocol
             front.y = Mathf.Clamp(worldPoint.y, woundBone.position.y - 0.3f, woundBone.position.y + 0.15f);
             woundLocal = woundBone.InverseTransformPoint(front);
             woundFold = fromBehind ? -10f : 16f; // 앞에서 찔리면 칼 위로 접히고, 뒤에서 찔리면 가슴이 들린다
+            woundHold = CombatSettings.Current.woundClutchSeconds; woundHand = 0;
+            // 2026-12-16 전투 베임: 베인 쪽 손 하나로 짧게 감싸 쥐고 몸을 반쯤 접는다(다시 싸워야 하므로 0.45초)
+            if (slash)
+            {
+                woundFold *= 0.65f; woundHold = 0.45f;
+                woundHand = Vector3.Dot(worldPoint - woundBone.position, mover.right) >= 0f ? -1 : 1; // 오른쪽 베임은 왼손이 건너와 감싼다
+            }
             woundT = 0f;
         }
 
         void ApplyWoundClutch(float dt)
         {
             if (woundT < 0f || woundBone == null) return;
-            float hold = Mathf.Max(0.1f, CombatSettings.Current.woundClutchSeconds);
+            float hold = Mathf.Max(0.1f, woundHold > 0f ? woundHold : CombatSettings.Current.woundClutchSeconds);
             const float rise = 0.12f, fade = 0.5f;
             woundT += dt;
             if (woundT > hold + fade) { woundT = -1f; return; }
@@ -359,8 +368,8 @@ namespace ShadowProtocol
             if (spine != null) Rotate(spine, side, woundFold * w);
             if (head != null) Rotate(head, side, woundFold * 0.5f * w); // 고개도 상처 쪽으로 떨군다(뒤에서 찔리면 젖혀짐)
             Vector3 p = woundBone.TransformPoint(woundLocal);
-            GuardArm(lUpperArm, lLowerArm, lHand, p - side * 0.05f, -side, w);
-            GuardArm(rUpperArm, rLowerArm, rHand, p + side * 0.05f + Vector3.up * 0.04f, side, w * 0.9f);
+            if (woundHand <= 0) GuardArm(lUpperArm, lLowerArm, lHand, p - side * (woundHand < 0 ? 0f : 0.05f), -side, w);
+            if (woundHand >= 0) GuardArm(rUpperArm, rLowerArm, rHand, p + side * (woundHand > 0 ? 0f : 0.05f) + Vector3.up * 0.04f, side, w * 0.9f);
         }
     }
 }

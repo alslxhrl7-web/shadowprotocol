@@ -24,7 +24,7 @@ namespace ShadowProtocol.EditorTools
             // 맨 뒤 세 열(2026-12-14 사진 검수 2차): 칼날이 수평에서 위(+)·아래(−)로 기운 각(도), 주먹 손목 ↔ 겨냥점 거리(m, 주먹을 뻗는 동안만), 팔이 안 닿아 빗나간 타 수
             // 뒤 열(2026-12-14 사진 검수): 주인공 엉덩관절 높이·상체 기울기(도)·오른손목 높이, 경비 머리 뼈 높이, 칼 표시·그려짐·칼끝 높이·칼날과 주인공 앞 방향 사이 각(도)
             File.WriteAllText(Path.Combine(dir, "log.csv"), "frame,time,timeScale,dist,strikeWeight,attacking,guardHp,stagger,ko,dead,hipY,tiltDeg,rHandY,guardHeadY,knifeShown,knifeVisible,tipY,bladeAngle,bladePitch,punchGap,whiffs,camDist,playerScreen,combatCam,punchCam\n");
-            GameSettings.Blood = true; // 이 편집기의 PlayerPrefs sp.blood가 0이라 시험 사진에 피가 안 보였다(게임 기본값은 켜짐)
+            GameSettings.Blood = true; // 이 편집기의 PlayerPrefs sp.blood가 0이라 시험 사진에 피가 안 보였다(게임 기본값은 켜짐). 게임 기본값과 같은 값이라 저장돼도 무방
             lastFrame = -1; count = 0; active = true;
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;

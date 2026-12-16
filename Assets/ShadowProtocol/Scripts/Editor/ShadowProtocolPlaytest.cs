@@ -49,10 +49,18 @@ namespace ShadowProtocol.EditorTools
                 {
                     if (t0 < 0f) t0 = Time.time;
                     float e = Time.time - t0;
-                    if (shot == 0 && e > 0.6f) { shot = 1; ShadowProtocolPoseShot.Take("hahoe_face", 0.75f, 900, 1.63f); ShadowProtocolPoseShot.Take("hahoe_bust", 1.8f, 900, 1.35f); }
+                    if (shot == 0 && e > 0.6f) { shot = 1; ShadowProtocolPoseShot.Take("hahoe_face", 0.75f, 900, 1.63f); ShadowProtocolPoseShot.Take("hahoe_bust", 1.8f, 900, 1.35f); ShadowProtocolPoseShot.Take("player_waist", 1.3f, 900, 1.15f); }
                 };
                 ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.LockerSit(), ShadowProtocolHumanProbe.LockerStart, 270f);
             }, () => ShadowProtocolHumanProbe.Running, () => { ShadowProtocolHumanProbe.BeforeStep = null; return "얼굴 사진 찍음"; }),
+            // 2026-12-16 사용자 "처음에 시작할 때 얼굴 비춰서 포커싱": 시작 얼굴 비추기를 실제 게임 카메라로 5초 영상(Captures/intro_video)
+            Probe("시작 얼굴 비추기 영상", () =>
+            {
+                ShadowProtocolCrouchVideo.Begin(6f, true, "intro_video", float.NaN, 0f);
+                var cap = ShadowProtocolHumanProbe.BeforeStep; bool started = false;
+                ShadowProtocolHumanProbe.BeforeStep = () => { if (!started && StoryDirector.Instance != null) { started = true; StoryDirector.Instance.PlayFaceIntro(); } cap?.Invoke(); };
+                ShadowProtocolHumanProbe.Run();
+            }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => { ShadowProtocolHumanProbe.BeforeStep = null; return ShadowProtocolCrouchVideo.Stop(); }),
             Probe("사물함 앞 웅크림·앉기", () =>
             {
                 float t0 = -1f; int shot = 0;
@@ -118,7 +126,19 @@ namespace ShadowProtocol.EditorTools
             Probe("결말 장면 사진", () => ShadowProtocolEndingShots.Begin(), () => ShadowProtocolEndingShots.Step(), () => ShadowProtocolEndingShots.Report),
             Probe("소품 사진", () => { propShotsReport = ShadowProtocolPropShots.Run(); }, () => false, () => propShotsReport),
             // 2026-12-15 배경 교체 확인: Captures/cmd/bgshots.txt(없으면 기본 자리)에서 게임 조명 그대로 찍는다(Captures/bgshots/)
+            Probe("반장 달리기 사진", () => { ShadowProtocolGuardRunShots.Pick = "captain"; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => { ShadowProtocolGuardRunShots.Pick = ""; return ShadowProtocolGuardRunShots.Report; }),
+            Probe("반장 달리기 사진(간접광 전체해상도)", () => { ShadowProtocolGuardRunShots.Pick = "captain"; ShadowProtocolGuardRunShots.GIVariant = "full"; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.GIVariant = ""; return ShadowProtocolGuardRunShots.Report; }),
+            Probe("반장 달리기 사진(간접광 얇은깊이)", () => { ShadowProtocolGuardRunShots.Pick = "captain"; ShadowProtocolGuardRunShots.GIVariant = "thin"; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.GIVariant = ""; return ShadowProtocolGuardRunShots.Report; }),
+            Probe("반장 달리기 사진(간접광 단계64)", () => { ShadowProtocolGuardRunShots.Pick = "captain"; ShadowProtocolGuardRunShots.GIVariant = "steps"; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.GIVariant = ""; return ShadowProtocolGuardRunShots.Report; }),
+            Probe("반장 달리기 사진(간접광 끔)", () => { ShadowProtocolGuardRunShots.Pick = "captain"; ShadowProtocolGuardRunShots.NoGI = true; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.NoGI = false; return ShadowProtocolGuardRunShots.Report; }),
+            Probe("경비 발 끌림", () => ShadowProtocolGuardFootProbe.Begin(), () => ShadowProtocolGuardFootProbe.Step(), () => ShadowProtocolGuardFootProbe.Report),
+            // 2026-12-16 반장 발 떼는 순간 사진: 붙잡기 이력 끔(전)·켬(후)을 같은 프레임으로(Captures/guard_walk)
+            Probe("반장 걸음 사진 전", () => { CharacterProceduralPose.PinHysteresisOff = true; ShadowProtocolGuardFootProbe.ShotGuard = "Guard_Center"; ShadowProtocolGuardFootProbe.ShotTag = "before"; ShadowProtocolGuardFootProbe.ShotFrom = 1008; ShadowProtocolGuardFootProbe.ShotTo = 1024; ShadowProtocolGuardFootProbe.Begin(); }, () => ShadowProtocolGuardFootProbe.Step(), () => { CharacterProceduralPose.PinHysteresisOff = false; ShadowProtocolGuardFootProbe.EndShots(); return "찍음"; }),
+            Probe("반장 걸음 사진 후", () => { CharacterProceduralPose.PinHysteresisOff = false; ShadowProtocolGuardFootProbe.ShotGuard = "Guard_Center"; ShadowProtocolGuardFootProbe.ShotTag = "after"; ShadowProtocolGuardFootProbe.ShotFrom = 1008; ShadowProtocolGuardFootProbe.ShotTo = 1024; ShadowProtocolGuardFootProbe.Begin(); }, () => ShadowProtocolGuardFootProbe.Step(), () => { ShadowProtocolGuardFootProbe.EndShots(); return "찍음"; }),
+            Probe("경비 달리기 사진",() => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => ShadowProtocolGuardRunShots.Report),
+            Probe("시작 화면 사진", () => ShadowProtocolTitleShots.Begin(), () => ShadowProtocolTitleShots.Step(), () => ShadowProtocolTitleShots.Report),
             Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
+            Probe("배경 사진(간접광 끔)", () => { propShotsReport = ShadowProtocolBgShots.Run(1280, 720, true); }, () => false, () => propShotsReport),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             // 2026-12-14 전투 손맛 확인: 게임 화면·옆 가까이 사진(Captures/combat_shots/)
             Probe("전투 사진 주먹", () => { ShadowProtocolCombatProbe.UseFinisher = false; ShadowProtocolCombatShots.Begin("punch"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolCombatProbe.Report; }),
@@ -176,6 +196,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>띄워 둔 편집기에서 돌리기(ShadowProtocolCommandFile "playtest 이름,이름"). 끝나도 편집기를 닫지 않는다</summary>
         public static void RunInEditor(string only)
         {
+            SessionState.SetBool("sp.playtest.running", true); // 시험 판은 플레이 기록(도전 과제·최고 기록)에 남기지 않는다(Challenges.Testing)
             RunAll();
             SessionState.SetBool(KExit, false);
             // 2026-12-14: "audit 이름,이름"이면 편집기 안에서도 동작 감사(관절·사진) 기록을 켠다
@@ -274,6 +295,7 @@ namespace ShadowProtocol.EditorTools
             string block = $"\n===== {name} =====\n{body.TrimEnd()}\n--- 콘솔 오류·경고 ---\n{(err.Length > 0 ? err : "  없음\n")}";
             SessionState.SetString(KOut, SessionState.GetString(KOut, "") + block);
             Debug.Log("[ShadowProtocol] 플레이 시험 끝: " + name);
+            // 2026-12-16: 여기서 "시험 중" 표시를 끄면 한 명령에 든 두 번째 시험부터 시작 얼굴 비추기가 돌아 3.4초 조작이 막혔다 → 묶음이 끝날 때(Finish) 끈다
         }
 
         static void Next(int idx)
@@ -287,6 +309,7 @@ namespace ShadowProtocol.EditorTools
         static void Finish()
         {
             if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
+            SessionState.SetBool("sp.playtest.running", false);
             Directory.CreateDirectory("Captures");
             File.WriteAllText(ReportPath, SessionState.GetString(KOut, ""));
             Debug.Log("[ShadowProtocol] 플레이 시험 보고서: " + Path.GetFullPath(ReportPath));
