@@ -207,7 +207,7 @@ namespace ShadowProtocol
             }
 
             var gm = GameManager.Instance;
-            bool extract = gm != null && gm.Phase == GameManager.MissionPhase.Extract && !GameManager.IsOver;
+            bool extract = gm != null && gm.Phase == GameManager.MissionPhase.Extract && !GameManager.IsOver && Chapters.ChapterRunner.IsFinal;
             // 경보 버저는 건물 안에서 크게, 야드에서 작게, 부두에서는 멀리서 희미하게
             float alarmT = extract ? Mathf.Clamp01(level[2] + level[3] + level[1] * 0.45f + level[0] * 0.15f) : 0f;
             if (alarm != null) alarm.volume = Mathf.Lerp(alarm.volume, alarmT * alarmGain * sfx, k * 1.5f);
@@ -275,7 +275,7 @@ namespace ShadowProtocol
             int want;
             if (menu) want = 3;
             else if (GameManager.IsOver) want = gm.CurrentResult == GameManager.Result.Won ? 4 : 0;
-            else if (gm.Phase == GameManager.MissionPhase.Extract || am.Threat == 2) want = 2;
+            else if ((gm.Phase == GameManager.MissionPhase.Extract && Chapters.ChapterRunner.IsFinal) || am.Threat == 2) want = 2;
             else if (am.Threat == 1) want = 1;
             else want = 0;
             if (src[want] == null) want = 0;

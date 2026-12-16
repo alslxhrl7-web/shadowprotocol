@@ -58,7 +58,8 @@ namespace ShadowProtocol
             get
             {
                 if (result == Result.Won) return "임무 완료";
-                if (Phase == MissionPhase.Extract) return "탈출: 서쪽 부두의 오토바이(녹색 표시)로 복귀";
+                if (Phase == MissionPhase.Extract) return !Chapters.ChapterRunner.IsFinal ? Chapters.NightLayout.ReturnText(Chapters.ChapterRunner.Active) : "탈출: 서쪽 부두의 오토바이(녹색 표시)로 복귀";
+                if (!Chapters.ChapterRunner.IsFinal) return Chapters.ChapterRunner.ObjectiveText; // 2026-12-16 사흘 밤: 첫째·둘째 밤 목표
                 return "목표: 북동쪽 서버실 금고의 사고 원본 기록 회수";
             }
         }
@@ -86,6 +87,7 @@ namespace ShadowProtocol
             if (player == null) player = FindAnyObjectByType<PlayerController>();
             if (tools == null && player != null) tools = player.GetComponent<PlayerTools>();
             if (Session.Started) BeginPlay();
+            else if (Chapters.ChapterRunner.ConsumeBriefingRequest()) SetFlow(FlowState.Briefing); // 결과 화면 「다음 밤」
             else SetFlow(FlowState.Title);
         }
 
@@ -264,6 +266,17 @@ namespace ShadowProtocol
             Win();
         }
 
+        /// <summary>2026-12-16 사흘 밤: 첫째·둘째 밤 목표(기록판 · 열쇠)를 이뤘다 → 부두로 복귀 단계</summary>
+        public void ChapterGoalReached(string bannerText)
+        {
+            if (result != Result.Playing || Phase == MissionPhase.Extract) return;
+            var am = AudioManager.Instance;
+            if (am != null) am.PlayUI(am.dataJingle, 0.9f);
+            Phase = MissionPhase.Extract;
+            ShowBanner(bannerText, 5f);
+            Debug.Log($"[ShadowProtocol] 밤 목표 완료 → 복귀 단계 ({Elapsed:0.0}s)");
+        }
+
         // 결말 선택(2026-12-11, STORY.md 5판): 탈출 지점에서 기록을 마더에게 맡길지(1) 모두에게 공개할지(2) 고른다
         // 6판(2026-12-14): 여기에 죽인 수가 얹힌다 — KillLedger.Kills 0명이면 「유령」, 1명 이상이면 「피의 밤」(StoryDirector.ToneTitle)
         /// <summary>0 = 아직 없음, 1 = 돌려줄 곳으로(마더에게 맡긴다), 2 = 모두가 보는 곳으로(모두에게 공개한다)</summary>
@@ -274,6 +287,7 @@ namespace ShadowProtocol
         {
             if (result != Result.Playing || Phase != MissionPhase.Extract || ChoiceOpen) return;
             if (StoryDirector.Instance == null) { Win(); return; }
+            if (!Chapters.ChapterRunner.IsFinal) { Win(); return; } // 첫째·둘째 밤은 결말 선택 없이 밤 끝
             // 자동 시험(배치·-autotest)은 선택 창에서 멈추지 않는다
             // 잠입 플레이(-autotest-stealth)는 사람처럼 선택 창을 실제로 띄운다
             if ((Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") >= 0) && Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest-stealth") < 0) { Ending = 2; Win(); return; }
@@ -315,7 +329,7 @@ namespace ShadowProtocol
         void Win()
         {
             result = Result.Won;
-            Challenges.Record(this);
+            if (Chapters.ChapterRunner.IsFinal) Challenges.Record(this); // 도전 과제 · 최고 기록은 마지막 밤(지금 데모 기준)만
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             if (endingScene)
@@ -326,11 +340,11 @@ namespace ShadowProtocol
             else
             {
                 resultTimer = resultDelay * 0.75f;
-                ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitle(Ending) : "임무 성공", resultDelay);
+                ShowBanner(Ending > 0 ? "결말 — " + StoryDirector.EndingTitle(Ending) : !Chapters.ChapterRunner.IsFinal ? Chapters.ChapterRunner.Title(Chapters.ChapterRunner.Active) + " 끝" : "임무 성공", resultDelay);
                 var am = AudioManager.Instance;
                 if (am != null) am.PlayUI(am.winSting, 0.9f);
                 if (Ending > 0) VarcoSound.PlayUI("bike_leave", 0.8f);
-                if (Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
+                if (Chapters.ChapterRunner.IsFinal && Challenges.NewMask != 0) VarcoSound.PlayUIDelayed("achievement", 2.2f, 0.7f);
             }
             Debug.Log($"[ShadowProtocol] 성공: 임무 완료 ({Elapsed:0.0}s, 발각 {Detections}, 암살 {Knockouts}, 전투 {CombatKnockouts}, 죽임 {KillLedger.Kills}, 기절 {KillLedger.Knockouts})");
         }

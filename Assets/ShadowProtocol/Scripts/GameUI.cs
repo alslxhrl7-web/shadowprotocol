@@ -226,6 +226,9 @@ namespace ShadowProtocol
             bool showSettings = settingsOpen && (flow == GameManager.FlowState.Title || flow == GameManager.FlowState.Paused);
             if (!showSettings) settingsOpen = false;
             SetActive(titleScreen, flow == GameManager.FlowState.Title && !showSettings);
+            if (flow != GameManager.FlowState.Title || (Input.GetKeyDown(KeyCode.Escape) && nightSelectOpen)) nightSelectOpen = false;
+            SetActive(nightSelect, nightSelectOpen && flow == GameManager.FlowState.Title);
+            if (flow == GameManager.FlowState.Briefing) UpdateBriefingNight();
             SetActive(briefingScreen, flow == GameManager.FlowState.Briefing);
             SetActive(pauseScreen, flow == GameManager.FlowState.Paused && !showSettings);
             SetActive(settingsScreen, showSettings);
@@ -403,9 +406,9 @@ namespace ShadowProtocol
             }
             bool data = gm.HasData;
             mmGoal.gameObject.SetActive(!data);
-            mmGoal.anchoredPosition = MapPos(goalPosition, size);
+            mmGoal.anchoredPosition = MapPos(Chapters.ChapterRunner.IsFinal ? goalPosition : Chapters.ChapterRunner.ObjectivePos, size);
             mmExtract.gameObject.SetActive(data);
-            mmExtract.anchoredPosition = MapPos(extractPosition, size);
+            mmExtract.anchoredPosition = MapPos(Chapters.NightLayout.ExtractOverride ?? extractPosition, size);
 
             int i = 0;
             foreach (var g in GuardAI.All)
@@ -609,8 +612,15 @@ namespace ShadowProtocol
         {
             bool won = gm.CurrentResult == GameManager.Result.Won;
             // 6판: 제목은 죽인 수로 갈리는 이름(유령 / 피의 밤), 기록을 보낸 곳은 결말 문구 첫 줄에 적는다(제목 칸 폭 800)
-            resultTitle.text = won ? (gm.Ending > 0 ? "결말 — " + StoryDirector.ToneTitle : "임무 성공") : "임무 실패";
-            resultStory.text = won && gm.Ending > 0 ? StoryDirector.EndingText(gm.Ending) : "";
+            bool night = !Chapters.ChapterRunner.IsFinal;
+            resultTitle.text = won ? (gm.Ending > 0 ? "결말 — " + StoryDirector.ToneTitle : night ? Chapters.ChapterRunner.Title(Chapters.ChapterRunner.Active) + " 끝" : "임무 성공") : "임무 실패";
+            resultStory.text = won && gm.Ending > 0 ? StoryDirector.EndingText(gm.Ending)
+                : won && night ? (KillLedger.Kills > 0 ? $"<color=#FF9EC8>마더</color>: \"……{KillLedger.Kills}명. 내일 밤, 창고가 그 자리를 기억할 거야.\""
+                                 : KillLedger.Knockouts > 0 ? "<color=#FF9EC8>마더</color>: \"쓰러진 자리는 내일 용역이 메운다. 낯선 얼굴은 동선을 모르지.\""
+                                 : "<color=#FF9EC8>마더</color>: \"아무도 모르게. 그게 내일 밤을 연다.\"") : "";
+            // 밤 결과는 뒤 3D 장면(바짝 붙은 물체 등)이 비치지 않게 더 어둡게. 결말은 장면이 보이게 그대로
+            var rsImg = resultScreen != null ? resultScreen.GetComponent<Image>() : null;
+            if (rsImg != null) rsImg.color = new Color(0f, 0f, 0f, won && night ? 0.95f : 0.62f);
             resultTitle.color = !won ? new Color(1f, 0.35f, 0.3f) : StoryDirector.Bloody ? new Color(1f, 0.42f, 0.36f) : new Color(0.4f, 1f, 0.6f);
             string g = gm.Grade;
             // 2026-12-12: 실패면 등급("-")을 200 크기로 그려 흰 막대만 떴다 → 등급 칸을 통째로 숨긴다
@@ -629,16 +639,17 @@ namespace ShadowProtocol
             var hist = PlayerBehaviorLog.History;
             var lines = new List<string>();
             for (int i = Mathf.Max(0, hist.Count - 5); i < hist.Count; i++) lines.Add(hist[i]);
-            string argus = "<color=#7FD8FF>아르고스 최종 판정</color>  정체 확신도 <b>" + StoryDirector.Certainty + "%</b> → 분류: <color=#FF9EC8><b>" + StoryDirector.ClassName(StoryDirector.Certainty) + "</b></color>" +
+            string argus = (night ? "<color=#7FD8FF>아르고스 판정(지금까지)</color>" : "<color=#7FD8FF>아르고스 최종 판정</color>") + "  정체 확신도 <b>" + StoryDirector.Certainty + "%</b> → 분류: <color=#FF9EC8><b>" + StoryDirector.ClassName(StoryDirector.Certainty) + "</b></color>" +
                            (StoryDirector.CertaintyReasons.Count > 0 ? "\n  근거: " + string.Join(" · ", StoryDirector.CertaintyReasons) : "") +
                            // 6판: 아무도 죽이지 않았으면 판정 보류(5판 그대로), 죽였으면 「살인 침입자」 — 아르고스는 그 사실도 지우지 않는다
                            (won ? "\n  " + StoryDirector.ArgosVerdict() : "") + "\n";
-            resultLog.text = argus + "<color=#8FB8C8>적응형 경비 AI 기록</color>  (시도 " + PlayerBehaviorLog.Attempts + "회)\n" + (lines.Count > 0 ? string.Join("\n", lines) : "아직 학습한 행동이 없다");
-            resultChallenges.text = won ? Challenges.ResultText() : "";
-            resultBest.text = !won ? "" : Challenges.NewBestGrade && Challenges.NewBestTime ? "<color=#FFD24D>최고 등급 · 최고 기록 갱신!</color>"
+            resultLog.text = argus + "<color=#8FB8C8>경비 학습 기록</color>  (시도 " + PlayerBehaviorLog.Attempts + "회)\n" + (lines.Count > 0 ? string.Join("\n", lines) : "아직 학습한 행동이 없다");
+            resultChallenges.text = won && !night ? Challenges.ResultText() : ""; // 도전 과제는 마지막 밤 기준
+            resultBest.text = !won || night ? "" : Challenges.NewBestGrade && Challenges.NewBestTime ? "<color=#FFD24D>최고 등급 · 최고 기록 갱신!</color>"
                 : Challenges.NewBestTime ? "<color=#FFD24D>최고 기록 갱신!</color>" : Challenges.NewBestGrade ? "<color=#FFD24D>최고 등급 갱신!</color>" : "";
             resultCheckpoint.gameObject.SetActive(!won && CheckpointData.Has);
-            resultRestart.GetComponentInChildren<Text>().text = won ? "다시 플레이" : "처음부터 다시";
+            resultRestart.GetComponentInChildren<Text>().text = won ? (night ? "이 밤 다시" : "다시 플레이") : "처음부터 다시";
+            SetActive(resultNext != null ? resultNext.gameObject : null, Chapters.ChapterRunner.CanGoNext);
         }
 
         static int Severity(GuardState s) => s == GuardState.Alert ? 3 : s == GuardState.Search ? 2 : s == GuardState.Suspicious ? 1 : 0;
@@ -1047,40 +1058,130 @@ namespace ShadowProtocol
             string rec = Challenges.TitleLine();
             if (rec != "") Label(t, rec, 20, new Color(1f, 0.85f, 0.35f), TextAnchor.MiddleLeft, left, left, new Vector2(126f, 48f), new Vector2(900f, 30f));
             var gm = GameManager.Instance;
-            MakeButton(t, "작전 시작", left, new Vector2(126f + 190f, -10f), new Vector2(380f, 62f), () => GameManager.Instance?.OpenBriefing());
+            // 2026-12-16 사흘 밤: 이어 하기(저장 있을 때) · 새 작전 · 밤 고르기
+            float by = -10f;
+            var cd = Chapters.ChapterRunner.Data;
+            if (Chapters.ChapterRunner.HasSave && cd.next >= 2 && cd.next <= 3)
+            {
+                MakeButton(t, "이어 하기 — " + Chapters.ChapterRunner.Title((Chapters.ChapterId)cd.next), left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => { Chapters.ChapterRunner.ContinueCampaign(); GameManager.Instance?.OpenBriefing(); });
+                by -= 72f;
+            }
+            MakeButton(t, Chapters.ChapterRunner.HasSave && cd.next >= 2 ? "새 작전(처음부터)" : "작전 시작", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => { Chapters.ChapterRunner.NewCampaign(); GameManager.Instance?.OpenBriefing(); });
+            by -= 72f;
+            MakeButton(t, "밤 고르기", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => nightSelectOpen = true);
+            by -= 72f;
+            BuildNightSelect(t);
             // 2026-12-14 사용자 "제작과정 게임에서 안보이게 해": 제작 공정 갤러리 입구를 모두 뺐다(갤러리 코드는 OpenGallery로 남김)
-            MakeButton(t, "설정", left, new Vector2(126f + 190f, -82f), new Vector2(380f, 62f), () => { settingsOpen = true; RefreshSettingsControls(); });
+            MakeButton(t, "설정", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => { settingsOpen = true; RefreshSettingsControls(); });
+            by -= 72f;
             // 2026-12-14 사용자 "크래딧같이 어떻게 만들었는지를 게임내에서 알수있게 하지마": 크레딧 버튼과 화면 아래 제작 표기 줄(CreditLine)을 뺐다
-            MakeButton(t, "종료", left, new Vector2(126f + 190f, -154f), new Vector2(380f, 62f), () => GameManager.Instance?.QuitGame());
+            MakeButton(t, "종료", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => GameManager.Instance?.QuitGame());
+        }
+
+        // ---------------- 밤 고르기(2026-12-16) ----------------
+
+        bool nightSelectOpen;
+        GameObject nightSelect;
+
+        /// <summary>시험용: 밤 고르기 창 열기</summary>
+        public void OpenNightSelect() { nightSelectOpen = true; }
+
+        void BuildNightSelect(Transform title)
+        {
+            var c = new Vector2(0.5f, 0.5f);
+            var frame = Panel("NightSelect", title, c, c, new Vector2(300f, -20f), new Vector2(760f, 560f), PanelColor);
+            nightSelect = frame.gameObject;
+            var f = frame.transform;
+            Vector2 top = new Vector2(0.5f, 1f);
+            Label(f, "밤 고르기", 44, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -50f), new Vector2(600f, 60f), FontStyle.Bold);
+            var d = Chapters.ChapterRunner.Data;
+            for (int i = 1; i <= 3; i++)
+            {
+                var id = (Chapters.ChapterId)i;
+                bool open = Chapters.ChapterRunner.Unlocked(id);
+                bool cleared = i < d.next;
+                string info = !open ? "  (잠김)" : cleared
+                    ? $"  · 죽임 {d.kills[i]} · 기절 {d.knockouts[i]}" + (d.bestTime[i] > 0f ? $" · 최고 {FormatTime(d.bestTime[i])}" : "")
+                    : "  · 다음 밤";
+                var b = MakeButton(f, Chapters.ChapterRunner.Title(id) + info, top, new Vector2(0f, -70f - i * 92f), new Vector2(660f, 74f),
+                    () => { Chapters.ChapterRunner.PlayNight(id); nightSelectOpen = false; GameManager.Instance?.OpenBriefing(); });
+                b.interactable = open;
+            }
+            Label(f, "이미 지난 밤을 다시 하면 연습입니다(저장된 진행은 바뀌지 않음)", 19, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleCenter, top, top, new Vector2(0f, -400f), new Vector2(700f, 30f));
+            MakeButton(f, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 56f), new Vector2(300f, 60f), () => nightSelectOpen = false);
+            nightSelect.SetActive(false);
         }
 
         // ---------------- 브리핑 ----------------
 
+        string briefingFinalStory;
+        Text briefingBody, briefingGoalMark, briefingExtractMark, briefingStartMark;
+        string briefingControls;
+        int briefingShown = -1;
+
+        /// <summary>2026-12-16 사흘 밤: 브리핑 이야기 · 목표 · 지도 표시를 지금 밤에 맞춘다</summary>
+        void UpdateBriefingNight()
+        {
+            if (briefingBody == null) return;
+            var id = Chapters.ChapterRunner.Active;
+            int key = (int)id * 2 + (Chapters.ChapterRunner.FromMenu ? 1 : 0);
+            if (key == briefingShown) return;
+            briefingShown = key;
+            if (briefingControls == null) briefingControls = briefingBody.text.Substring(briefingFinalStory.Length);
+            string story = Chapters.ChapterRunner.BriefingStory() ?? briefingFinalStory;
+            briefingBody.text = story + briefingControls;
+            if (briefingTitle != null) briefingTitle.text = Chapters.ChapterRunner.FromMenu ? "작전 브리핑 · " + Chapters.ChapterRunner.Title(id) : "작전 브리핑";
+            if (briefingGoalMark != null)
+            {
+                bool fin = Chapters.ChapterRunner.IsFinal;
+                briefingGoalMark.text = fin ? "◆ 기록 금고" : id == Chapters.ChapterId.Night1Yard ? "◆ 크레인 7 기록판" : "◆ 경비실 사물함";
+                var w = fin ? goalPosition + new Vector3(0f, 0f, 1.8f) : Chapters.ChapterRunner.ObjectivePos + (id == Chapters.ChapterId.Night2Hall ? new Vector3(-1.5f, 0f, -2.6f) : new Vector3(0f, 0f, 1.8f)); // 둘째 밤: 「사무동」 글자와 겹치지 않게 아래로
+                briefingGoalMark.rectTransform.anchoredPosition = MapPos(w, briefingMapSize);
+            }
+            // 시작 · 탈출 표시: 밤마다 시작 자리와 돌아갈 자리가 다르다(메뉴로 들어온 판만)
+            if (briefingExtractMark != null && briefingStartMark != null)
+            {
+                bool menu = Chapters.ChapterRunner.FromMenu;
+                Vector3 ex = menu && id == Chapters.ChapterId.Night2Hall ? Chapters.NightLayout.Night2Start : extractPosition;
+                Vector3? st = !menu ? (Vector3?)null : id == Chapters.ChapterId.Night1Yard ? Chapters.NightLayout.Night1Start : id == Chapters.ChapterId.Night3Vault ? Chapters.NightLayout.Night3Start : (Vector3?)null;
+                briefingExtractMark.text = !menu ? "◎ 시작·탈출" : id == Chapters.ChapterId.Night2Hall ? "◎ 시작·복귀" : id == Chapters.ChapterId.Night1Yard ? "◎ 복귀(오토바이)" : "◎ 탈출(오토바이)";
+                briefingExtractMark.rectTransform.anchoredPosition = MapPos(ex + new Vector3(3f, 0f, -2.6f), briefingMapSize);
+                briefingStartMark.gameObject.SetActive(st.HasValue);
+                if (st.HasValue) briefingStartMark.rectTransform.anchoredPosition = MapPos(st.Value + new Vector3(0f, 0f, 2f), briefingMapSize);
+            }
+        }
+
+        Text briefingTitle;
+        Vector2 briefingMapSize;
+
         void BuildBriefing()
         {
-            briefingScreen = Screen("BriefingScreen", new Color(0f, 0.01f, 0.03f, 0.55f));
+            briefingScreen = Screen("BriefingScreen", new Color(0f, 0.01f, 0.03f, 0.94f)); // 선형 색 공간이라 0.8은 눈에 절반만 어두워 보였다
             var t = briefingScreen.transform;
             var c = new Vector2(0.5f, 0.5f);
             var frame = Panel("BriefingFrame", t, c, c, Vector2.zero, new Vector2(1640f, 880f), PanelColor);
             var f = frame.transform;
             Vector2 tl = new Vector2(0f, 1f);
-            Label(f, "작전 브리핑", 52, Accent, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -36f), new Vector2(800f, 70f), FontStyle.Bold);
+            briefingTitle = Label(f, "작전 브리핑", 52, Accent, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -36f), new Vector2(800f, 70f), FontStyle.Bold);
             // 2026-12-13 사용자 지시 "작전브리핑 좀 더 축약해서 필요한 것만, 나머지는 직접 알아가게": 이야기 세 줄 · 목표 두 줄 · 기본 조작만.
             // 휘파람 · 끌기 · 뛰어넘기 · 전투 · 전술 시점은 현장에서 상황별 도움말(TutorialDirector)과 화면 아래 안내로 알게 된다.
-            Label(f,
+            briefingFinalStory =
                 "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인에 깔렸다. 회사는 \"작업자 부주의\"로 덮었고, 경비조는 돈을 받고 입을 닫았다.</i></color>\n" +
                 "<color=#AFC4CF>그날 밤의 원본 기록이 서버실 금고에 있다. 아침 9시에 폐기된다.\n" +
                 "<color=#FF9EC8>마더</color>: \"기록만 가져와. 길을 막는 놈은… 네가 정해.\"</color>\n\n" +
                 "<b><color=#7CFFB0>목표</color></b>\n" +
                 "1. 북동쪽 서버실 금고에서 <b>사고 원본 기록</b> 회수\n" +
-                "2. 서쪽 부두 <b>시작 지점</b>으로 탈출\n\n" +
+                "2. 서쪽 부두 <b>오토바이</b>로 탈출\n\n";
+            briefingBody = Label(f,
+                briefingFinalStory +
                 "<b><color=#59D9FF>기본 조작</color></b>\n" +
                 "WASD 이동 · Shift 달리기 · Ctrl/C 앉기(앉은 채 이동 = 앉아 걷기)\n" +
                 "E 등 뒤에서 암살 · Q 고스트 비전 · Esc 일시정지\n" +
                 "<color=#FF8A70>칼은 죽이고, 주먹은 기절시킨다. 죽인 수가 결말을 가른다.</color>\n\n" +
-                "<color=#8FA3AE>무장 경비 6명. 나머지는 현장에서 직접 알아낼 것.</color>",
+                "<color=#8FA3AE>무장 경비 6명(진압봉 · 권총). 나머지는 현장에서 직접 알아낼 것.</color>",
                 26, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -130f), new Vector2(860f, 700f));
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
+            briefingMapSize = new Vector2(mw, mh);
             var mapRt = NewRect("BriefingMap", f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-50f, -120f), new Vector2(mw, mh));
             var ri = mapRt.gameObject.AddComponent<RawImage>();
             ri.raycastTarget = false;
@@ -1097,7 +1198,12 @@ namespace ShadowProtocol
             mark("서버실", new Vector3(10.5f, 0f, 14f), zone, 18);
             // 2026-12-13: 들어가는 길(환기구 · 하역문 · 사무동 문 · 덕트 · 캣워크)은 지도에서 뺐다 — 현장에서 찾는다
             mark("◆ 기록 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
+            briefingGoalMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
             mark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f), 16);
+            briefingExtractMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
+            mark("▲ 시작", extractPosition, new Color(0.35f, 0.85f, 1f), 16);
+            briefingStartMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
+            briefingStartMark.gameObject.SetActive(false);
             MakeButton(f, "작전 개시", new Vector2(1f, 0f), new Vector2(-50f - 170f, 70f), new Vector2(340f, 70f), () => GameManager.Instance?.StartMission());
             MakeButton(f, "뒤로", new Vector2(1f, 0f), new Vector2(-50f - 340f - 30f - 110f, 70f), new Vector2(220f, 70f), () => GameManager.Instance?.BackToTitleScreen());
         }
@@ -1250,6 +1356,8 @@ namespace ShadowProtocol
 
         // ---------------- 결과 ----------------
 
+        Button resultNext;
+
         void BuildResult()
         {
             resultScreen = Screen("ResultScreen", new Color(0f, 0f, 0f, 0.62f));
@@ -1268,6 +1376,9 @@ namespace ShadowProtocol
             resultBest = Label(f, "", 17, new Color(0.75f, 0.85f, 0.9f), TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -300f), new Vector2(260f, 28f));
             Vector2 b = new Vector2(0.5f, 0f);
             resultCheckpoint = MakeButton(f, "체크포인트에서 재시도", b, new Vector2(-370f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.Restart());
+            // 2026-12-16 사흘 밤: 이긴 밤 결과에서 체크포인트 자리(이길 땐 숨음)에 「다음 밤」
+            resultNext = MakeButton(f, "다음 밤 ▶", b, new Vector2(-370f, 70f), new Vector2(340f, 64f), Chapters.ChapterRunner.GoToNextNight);
+            resultNext.gameObject.SetActive(false);
             resultRestart = MakeButton(f, "처음부터 다시", b, new Vector2(0f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.RestartFromBeginning());
             MakeButton(f, "타이틀로", b, new Vector2(370f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.QuitToTitle());
             Label(f, "R : 다시 시도", 18, new Color(0.6f, 0.7f, 0.75f), TextAnchor.MiddleRight, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-40f, 20f), new Vector2(300f, 26f));

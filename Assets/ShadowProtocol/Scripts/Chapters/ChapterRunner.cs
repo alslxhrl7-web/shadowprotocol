@@ -1,0 +1,365 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace ShadowProtocol.Chapters
+{
+    // 2026-12-16 「사흘 밤」 3밤 구성(본선 기준으로 6장 계획을 줄임, Docs/design/분량_계획.md 0절)
+    //  첫째 밤: 야드 — 크레인 7 정지 기록판 촬영 → 부두로 복귀
+    //  둘째 밤: 홀 — 경비실 사물함에서 사무동 열쇠 본뜨기 → 부두로 복귀
+    //  마지막 밤: 금고 — 지금 데모 그대로(기록 회수 → 탈출 → 결말 선택)
+    // 같은 씬을 밤마다 다시 쓴다. 정적 상태(Active·Campaign)는 씬을 다시 불러와도 남는다.
+    public enum ChapterId { Night1Yard = 1, Night2Hall = 2, Night3Vault = 3 }
+
+    [Serializable]
+    public class GuardFateRecord { public string id; public int fate; public int night; } // fate 1 = 기절, 2 = 죽음
+
+    [Serializable]
+    public class CampaignData
+    {
+        public int version = 1;
+        public int next = 1;                     // 다음에 할 밤(4 = 사흘 모두 끝)
+        public int[] kills = new int[4];         // 밤별 죽인 수(0번 칸은 안 씀)
+        public int[] knockouts = new int[4];
+        public int[] detections = new int[4];
+        public float[] bestTime = new float[4];
+        public List<GuardFateRecord> roster = new List<GuardFateRecord>();
+
+        public int TotalKills { get { int s = 0; for (int i = 1; i < 4; i++) s += kills[i]; return s; } }
+        public int TotalKnockouts { get { int s = 0; for (int i = 1; i < 4; i++) s += knockouts[i]; return s; } }
+    }
+
+    /// <summary>밤 진행기: 지금 밤·저장·이어 하기·밤 표지 카드·밤별 목표. 씬 편집 없이 스스로 생긴다.</summary>
+    public class ChapterRunner : MonoBehaviour
+    {
+        /// <summary>지금 하는 밤. 기본값은 마지막 밤 — 자동 시험(-autotest 등)이 지금 데모 그대로 돌게.</summary>
+        public static ChapterId Active = ChapterId.Night3Vault;
+        /// <summary>true = 이어지는 작전(결과를 저장), false = 밤 고르기로 다시 하는 연습 판(저장을 바꾸지 않음)</summary>
+        public static bool Campaign;
+        /// <summary>밤 고르기 · 이어 하기 · 새 작전 · 다음 밤 · -chapter로 들어온 판: 밤별 장소(NightLayout)를 적용한다. 자동 시험·봇은 false(지금 데모 그대로)</summary>
+        public static bool FromMenu;
+        public static CampaignData Data = new CampaignData();
+        public static bool IsFinal => Active == ChapterId.Night3Vault;
+        public static bool HasSave => File.Exists(SavePath) && Data.next >= 1;
+        /// <summary>다음 씬이 열리면 타이틀 대신 브리핑을 바로 연다(결과 화면의 「다음 밤」)</summary>
+        static bool briefingOnLoad;
+        static int interludeAfter; // 방금 끝낸 밤(1·2): 다음 밤 브리핑 위에 분식집 장면을 띄운다
+        public static bool ConsumeBriefingRequest() { bool b = briefingOnLoad; briefingOnLoad = false; return b; }
+
+        static ChapterRunner inst;
+        static string savePathOverride;
+        /// <summary>시험용: 저장 파일 위치를 바꾸고 진행을 비운다(사용자 저장을 건드리지 않게)</summary>
+        public static void UseTestSave(string path) { savePathOverride = path; Data = new CampaignData(); Active = ChapterId.Night3Vault; Campaign = false; FromMenu = false; }
+        public static string SavePath => savePathOverride ?? Path.Combine(Application.persistentDataPath, "ghost7_campaign.json");
+
+        public static string Title(ChapterId id)
+        {
+            switch (id)
+            {
+                case ChapterId.Night1Yard: return "첫째 밤 — 야드";
+                case ChapterId.Night2Hall: return "둘째 밤 — 홀";
+                default: return "마지막 밤 — 금고";
+            }
+        }
+
+        public static string Subtitle(ChapterId id)
+        {
+            switch (id)
+            {
+                case ChapterId.Night1Yard: return "폐기 이틀 전 · 01:40";
+                case ChapterId.Night2Hall: return "폐기 하루 전 · 01:55";
+                default: return "폐기 당일 · 02:10";
+            }
+        }
+
+        // ---------------- 밤별 목표 ----------------
+
+        /// <summary>마지막 밤이 아니면 이 밤의 목표 문구(탈출 전)</summary>
+        public static string ObjectiveText => Active == ChapterId.Night1Yard
+            ? "목표: 야드의 크레인 7 정지 기록판을 찍어라(초록 표시)"
+            : "목표: 경비실 사물함에서 사무동 열쇠를 본떠라(초록 표시)";
+
+        public static string GoalBanner => Active == ChapterId.Night1Yard
+            ? "기록판 촬영 완료 — 02:14, 안전 정지 해제. 서명란은 비어 있다. 부두로 돌아가라"
+            : "열쇠 본뜨기 완료 — 내일 밤 사무동 문이 열린다. 하역문 밖으로 돌아가라";
+
+        public static Vector3 ObjectivePos => ObjectiveHint;
+        static Vector3 ObjectiveHint => Active == ChapterId.Night1Yard ? new Vector3(-26f, 0f, -6f) : new Vector3(-14.7f, 0f, 15.3f);
+        static string ObjectiveLabel => Active == ChapterId.Night1Yard ? "기록판 촬영 중…" : "열쇠 본뜨는 중…";
+
+        /// <summary>브리핑 본문(이야기 · 목표). 마지막 밤이면 null(GameUI의 원래 브리핑)</summary>
+        public static string BriefingStory()
+        {
+            switch (Active)
+            {
+                case ChapterId.Night1Yard:
+                    return "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인 7에 깔렸다. 회사는 \"작업자 부주의\"로 덮었다.</i></color>\n" +
+                           "<color=#AFC4CF>그날 밤 기록은 모레 아침 9시에 폐기된다. 금고는 한 번에 못 연다 — 먼저 보고, 먼저 열쇠를 만든다.\n" +
+                           "<color=#FF9EC8>마더</color>: \"오늘은 보기만 해. 크레인 7 기록판, 사진 한 장.\"</color>\n\n" +
+                           "<b><color=#7CFFB0>첫째 밤 목표</color></b>\n" +
+                           "1. 부두에서 야드로 들어가 <b>크레인 7 정지 기록판</b> 촬영(그 자리에 잠깐 서 있기)\n" +
+                           "2. 서쪽 부두 <b>오토바이</b>로 복귀. 오늘 밤 창고 건물은 셔터가 내려져 있다\n\n";
+                case ChapterId.Night2Hall:
+                    return "<color=#8FA3AE><i>기록판의 서명란은 비어 있었다. 누군가 02:14에 안전 정지를 풀었다.</i></color>\n" +
+                           "<color=#AFC4CF>금고가 있는 서버실은 사무동을 지나야 한다. 사무동 열쇠는 경비실 사물함에 있다.\n" +
+                           "<color=#FF9EC8>마더</color>: \"열쇠는 가져오지 마. 본만 떠. 없어진 걸 알면 내일 밤이 없다.\"</color>\n\n" +
+                           "<b><color=#7CFFB0>둘째 밤 목표</color></b>\n" +
+                           "1. 하역문으로 홀에 들어가 <b>경비실 사물함</b>에서 사무동 열쇠 본뜨기\n" +
+                           "2. 하역문 밖 <b>시작 지점</b>으로 복귀\n\n";
+                default:
+                    return null;
+            }
+        }
+
+        // ---------------- 시작 ----------------
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            if (inst != null) return;
+            var go = new GameObject("ChapterRunner");
+            DontDestroyOnLoad(go);
+            inst = go.AddComponent<ChapterRunner>();
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-chapter-save") savePathOverride = args[i + 1];
+                if (args[i] == "-chapter" && int.TryParse(args[i + 1], out int n)) { Active = (ChapterId)Mathf.Clamp(n, 1, 3); Campaign = false; FromMenu = true; }
+            }
+            Load();
+            GameManager.PlayBegan += inst.OnPlayBegan;
+            GameManager.FlowChanged += inst.OnFlowChanged;
+            // AfterSceneLoad는 첫 씬의 PlayBegan(자동 시험이 바로 시작하는 경우)보다 늦을 수 있다 → 이미 플레이 중이면 한 번 적용
+            var gm = GameManager.Instance;
+            if (gm != null && gm.Flow == GameManager.FlowState.Playing) inst.OnPlayBegan();
+            Debug.Log($"[Chapter] 시작: 밤 {(int)Active}, 저장 다음 밤 {Data.next}, 파일 {SavePath}");
+        }
+
+        // ---------------- 타이틀 · 결과 화면에서 부르는 것 ----------------
+
+        public static void NewCampaign()
+        {
+            pendingNew = true; // 저장은 작전 개시(OnPlayBegan) 때 새로 만든다 — 브리핑에서 「뒤로」 가면 이어 하기가 그대로 남는다
+            Active = ChapterId.Night1Yard;
+            Campaign = true;
+            FromMenu = true;
+            CheckpointData.Clear();
+            PuzzleState.NewRun();
+            Debug.Log("[Chapter] 새 작전(작전 개시 때 저장을 새로 만듦)");
+        }
+
+        static bool pendingNew;
+
+        public static void ContinueCampaign()
+        {
+            pendingNew = false;
+            Active = (ChapterId)Mathf.Clamp(Data.next, 1, 3);
+            Campaign = true;
+            FromMenu = true;
+            CheckpointData.Clear();
+        }
+
+        /// <summary>밤 고르기: 다음 밤을 고르면 이어지는 작전, 이미 깬 밤이면 연습 판(저장을 바꾸지 않음)</summary>
+        public static void PlayNight(ChapterId id)
+        {
+            pendingNew = false;
+            Active = id;
+            Campaign = (int)id == Data.next;
+            FromMenu = true;
+            CheckpointData.Clear();
+        }
+
+        public static bool Unlocked(ChapterId id) => (int)id <= Mathf.Max(1, Data.next);
+
+        public static bool CanGoNext => GameManager.Instance != null && GameManager.Instance.CurrentResult == GameManager.Result.Won && !IsFinal;
+
+        /// <summary>결과 화면 「다음 밤」: 씬을 다시 불러 다음 밤 브리핑을 연다</summary>
+        public static void GoToNextNight()
+        {
+            if (!CanGoNext) return;
+            interludeAfter = Campaign ? (int)Active : 0; // 연습 판에는 밤 사이 장면 없음
+            Active = (ChapterId)((int)Active + 1);
+            Campaign = Campaign || (int)Active == Data.next;
+            CheckpointData.Clear();
+            PuzzleState.NewRun();
+            briefingOnLoad = true;
+            FromMenu = true;
+            Session.Started = false;
+            UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+        }
+
+        // ---------------- 진행 이벤트 ----------------
+
+        GameObject objective;
+
+        void OnPlayBegan()
+        {
+            var gm = GameManager.Instance;
+            // 마지막 밤이 아니면 금고 목표를 끄고 이 밤 목표를 놓는다
+            foreach (var gz in FindObjectsByType<GoalZone>(FindObjectsSortMode.None)) gz.SetActiveGoal(IsFinal);
+            if (objective != null) Destroy(objective);
+            if (!IsFinal && gm != null && gm.Phase == GameManager.MissionPhase.Infiltrate)
+                objective = ChapterObjective.Spawn(ObjectiveHint, ObjectiveLabel);
+            if (!FromMenu) return; // 자동 시험 · 기존 데모: 예전 그대로
+            if (pendingNew) { pendingNew = false; Data = new CampaignData(); Save(); }
+            bool fromCp = gm != null && gm.StartedFromCheckpoint;
+            StartCoroutine(ApplyLayoutNextFrame(fromCp));
+            GuardRoster.Apply(Active, Campaign);
+            if (!fromCp) TitleCard.Show(Title(Active), Subtitle(Active));
+        }
+
+        /// <summary>GuardDirector(적응형 지휘)가 같은 PlayBegan에서 순찰을 바꾼 뒤에 밤 배치를 덮는다(구독 차례가 씬마다 달라짐)</summary>
+        System.Collections.IEnumerator ApplyLayoutNextFrame(bool fromCheckpoint)
+        {
+            yield return null;
+            NightLayout.Apply(Active, fromCheckpoint);
+        }
+
+        void OnFlowChanged(GameManager.FlowState f)
+        {
+            if (f != GameManager.FlowState.Result) return;
+            var gm = GameManager.Instance;
+            if (gm == null || gm.CurrentResult != GameManager.Result.Won || !FromMenu) return;
+            int n = (int)Active;
+            if (Campaign)
+            {
+                Data.kills[n] = KillLedger.Kills;
+                Data.knockouts[n] = KillLedger.Knockouts;
+                Data.detections[n] = gm.Detections;
+                GuardRoster.Record(Active);
+                Data.next = Mathf.Max(Data.next, n + 1);
+            }
+            if (Data.bestTime[n] <= 0f || gm.Elapsed < Data.bestTime[n]) Data.bestTime[n] = gm.Elapsed;
+            Save();
+            Debug.Log($"[Chapter] 밤 {n} 끝: 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts} 발각 {gm.Detections} {gm.Elapsed:0.0}s, 캠페인 {Campaign}, 다음 {Data.next}");
+        }
+
+        /// <summary>마지막 밤 결말이 사흘 동안 쌓인 죽인 수를 보도록(이번 밤 포함)</summary>
+        public static int CampaignKillsIncludingNow
+        {
+            get
+            {
+                int s = KillLedger.Kills;
+                if (!Campaign) return s;
+                for (int i = 1; i < (int)Active; i++) s += Data.kills[i];
+                return s;
+            }
+        }
+
+        public static int CampaignKnockoutsIncludingNow
+        {
+            get
+            {
+                int s = KillLedger.Knockouts;
+                if (!Campaign) return s;
+                for (int i = 1; i < (int)Active; i++) s += Data.knockouts[i];
+                return s;
+            }
+        }
+
+        // ---------------- 저장 ----------------
+
+        public static void Save()
+        {
+            try
+            {
+                string path = SavePath, tmp = path + ".tmp";
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(tmp, JsonUtility.ToJson(Data, true));
+                if (File.Exists(path)) File.Copy(path, path + ".bak", true);
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            catch (Exception e) { Debug.LogWarning("[Chapter] 저장 실패: " + e.Message); }
+        }
+
+        static void Load()
+        {
+            Data = TryRead(SavePath) ?? TryRead(SavePath + ".bak") ?? new CampaignData();
+        }
+
+        static CampaignData TryRead(string p)
+        {
+            try
+            {
+                if (!File.Exists(p)) return null;
+                var d = JsonUtility.FromJson<CampaignData>(File.ReadAllText(p));
+                if (d == null || d.kills == null || d.kills.Length < 4) return null;
+                if (d.roster == null) d.roster = new List<GuardFateRecord>();
+                return d;
+            }
+            catch { return null; }
+        }
+
+        void Update()
+        {
+            // 시험용: 결과 화면에서 N = 다음 밤
+            var gm = GameManager.Instance;
+            if (interludeAfter > 0 && gm != null && gm.Flow == GameManager.FlowState.Briefing)
+            {
+                int n = interludeAfter; interludeAfter = 0;
+                int before = 0; for (int i = 1; i < n; i++) before += Data.kills[i];
+                Interlude.Show(Interlude.LinesFor(n, Data.kills[n], before));
+            }
+            if (gm != null && Input.GetKeyDown(KeyCode.N) && CanGoNext && gm.Flow == GameManager.FlowState.Result) GoToNextNight();
+        }
+    }
+
+    /// <summary>밤 표지: 검은 화면에 밤 제목 한 줄, 3.2초에 걸쳐 사라진다(시간은 멈추지 않는다)</summary>
+    public class TitleCard : MonoBehaviour
+    {
+        CanvasGroup group;
+        float t;
+        static TitleCard current;
+        /// <summary>밤 표지가 떠 있는 동안 true(도입 글 상자가 겹치지 않게 기다린다)</summary>
+        public static bool Showing => current != null;
+        void OnDestroy() { if (current == this) current = null; }
+
+        public static void Show(string title, string sub)
+        {
+            var go = new GameObject("ChapterTitleCard");
+            var canvas = go.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 500;
+            var scaler = go.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            var card = go.AddComponent<TitleCard>();
+            current = card;
+            card.group = go.AddComponent<CanvasGroup>();
+            card.group.blocksRaycasts = false;
+            var bg = new GameObject("Bg").AddComponent<Image>();
+            bg.transform.SetParent(go.transform, false);
+            bg.color = new Color(0f, 0f, 0f, 0.55f); // 시작 얼굴 비추기(StoryDirector.FaceIntro)가 비쳐 보이게
+            var r = bg.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero;
+            Font font = null;
+            try { font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Arial" }, 32); } catch { }
+            if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            MakeText(go.transform, title, 64, new Color(0.35f, 0.85f, 1f), new Vector2(0f, 30f), font, FontStyle.Bold);
+            MakeText(go.transform, sub, 28, new Color(0.75f, 0.8f, 0.85f), new Vector2(0f, -40f), font, FontStyle.Normal);
+        }
+
+        static void MakeText(Transform p, string s, int size, Color c, Vector2 pos, Font font, FontStyle style)
+        {
+            var t = new GameObject("Text").AddComponent<Text>();
+            t.transform.SetParent(p, false);
+            t.font = font; t.fontSize = size; t.color = c; t.text = s; t.fontStyle = style;
+            t.alignment = TextAnchor.MiddleCenter;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            var r = t.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+            r.anchoredPosition = pos; r.sizeDelta = new Vector2(1600f, 90f);
+        }
+
+        void Update()
+        {
+            t += Time.unscaledDeltaTime;
+            // 1.6초 그대로 → 1.6초에 걸쳐 사라짐. 아무 키나 누르면 빨리 넘긴다
+            if (Input.anyKeyDown && t < 1.6f) t = 1.6f;
+            group.alpha = t < 1.6f ? 1f : Mathf.Clamp01(1f - (t - 1.6f) / 1.6f);
+            if (t > 3.2f) Destroy(gameObject);
+        }
+    }
+}

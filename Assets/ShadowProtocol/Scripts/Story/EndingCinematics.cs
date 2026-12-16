@@ -112,7 +112,7 @@ namespace ShadowProtocol
         void Begin(int e, Action done)
         {
             ending = e; onDone = done;
-            kills = KillLedger.Kills; kos = KillLedger.Knockouts; bloody = kills > 0;
+            kills = Chapters.ChapterRunner.CampaignKillsIncludingNow; kos = Chapters.ChapterRunner.CampaignKnockoutsIncludingNow; bloody = kills > 0;
             Playing = true; Clock = 0f; CutIndex = 0; CutName = ""; skip = false; holdTime = 0f; endFade = -1f;
             Log.Clear();
             Log.AppendLine($"결말 장면: {(bloody ? "피의 밤" : "유령")} × {(ending == 1 ? "마더에게 맡긴다" : "모두에게 공개한다")} (죽임 {kills}, 기절 {kos})");

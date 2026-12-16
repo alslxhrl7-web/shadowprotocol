@@ -121,7 +121,7 @@ namespace ShadowProtocol
         void Update()
         {
             var gm = GameManager.Instance;
-            bool want = Enabled && gm != null && gm.Phase == GameManager.MissionPhase.Extract;
+            bool want = Enabled && gm != null && gm.Phase == GameManager.MissionPhase.Extract && Chapters.ChapterRunner.IsFinal;
             Active = want;
             float target = want ? 1f : 0f;
             if (Mathf.Approximately(on, target) && !want) return;

@@ -48,9 +48,17 @@ namespace ShadowProtocol
             }
         }
 
+        /// <summary>밤별 진행: 마지막 밤이 아니면 금고 목표를 끈다(꺼진 컴포넌트도 OnTriggerEnter를 받으므로 따로 막는다)</summary>
+        public void SetActiveGoal(bool on)
+        {
+            enabled = on;
+            if (visual != null) visual.gameObject.SetActive(on);
+            if (glow != null) glow.enabled = on;
+        }
+
         void OnTriggerEnter(Collider other)
         {
-            if (GameManager.GameplayActive && other.GetComponentInParent<PlayerController>() != null) Reach();
+            if (enabled && GameManager.GameplayActive && other.GetComponentInParent<PlayerController>() != null) Reach();
         }
 
         void Reach()

@@ -138,6 +138,8 @@ namespace ShadowProtocol.EditorTools
             Probe("경비 달리기 사진",() => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => ShadowProtocolGuardRunShots.Report),
             Probe("시작 화면 사진", () => ShadowProtocolTitleShots.Begin(), () => ShadowProtocolTitleShots.Step(), () => ShadowProtocolTitleShots.Report),
             Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
+            Probe("사흘 밤 흐름", () => ShadowProtocolNightProbe.Begin(), () => ShadowProtocolNightProbe.Step(), () => ShadowProtocolNightProbe.Report),
+            Probe("경비 장비 사진", () => ShadowProtocolGearShots.Begin(), () => ShadowProtocolGearShots.Step(), () => ShadowProtocolGearShots.Report),
             Probe("배경 사진(간접광 끔)", () => { propShotsReport = ShadowProtocolBgShots.Run(1280, 720, true); }, () => false, () => propShotsReport),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             // 2026-12-14 전투 손맛 확인: 게임 화면·옆 가까이 사진(Captures/combat_shots/)
@@ -261,6 +263,9 @@ namespace ShadowProtocol.EditorTools
                     break;
                 case "settle": // 플레이 모드 진입 뒤 몇 프레임 기다려 씬 초기화가 끝나게 한다
                     if (!EditorApplication.isPlaying) return;
+                    // 2026-12-16: 프로젝트 설정 runInBackground가 꺼져 있어 편집기 창이 뒤에 있으면 게임이 거의 멈춘 속도로 돌았다(결말 시험 15분+)
+                    // → 시험 중에만 켠다(플레이 모드를 나가면 프로젝트 설정 값으로 돌아감). 게임 속도는 1배속 그대로
+                    Application.runInBackground = true;
                     if (++settleFrames < 30) return;
                     phaseStart = EditorApplication.timeSinceStartup;
                     SessionState.SetString(KPhase, "run");

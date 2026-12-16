@@ -84,10 +84,25 @@ namespace ShadowProtocol
             lastPhase = gm != null ? gm.Phase : GameManager.MissionPhase.Infiltrate;
             // STORY.md 6판: 새로 시작할 때만 프롤로그 카드
             if (gm == null || !gm.StartedFromCheckpoint) { StartCoroutine(FaceIntro()); StartCoroutine(Prologue()); }
-            StartCoroutine(Lines("intro", 7.5f,
-                (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
-                (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
-                (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
+            var night = Chapters.ChapterRunner.Active;
+            if (!Chapters.ChapterRunner.FromMenu)
+                StartCoroutine(Lines("intro", 7.5f,
+                    (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
+                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
+                    (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
+            else if (night == Chapters.ChapterId.Night1Yard)
+                StartCoroutine(Lines("intro", 7.5f,
+                    (Mother + "부두 끝이지? 저 크레인들 너머가 그 야드야. 오늘은 보기만 해.", 5f),
+                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
+                    (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
+            else if (night == Chapters.ChapterId.Night2Hall)
+                StartCoroutine(Lines("intro", 7.5f,
+                    (Mother + "하역문 앞이지? 오늘은 안이야. 경비실 사물함, 본만 떠.", 5f),
+                    (Mother + "열쇠가 없어진 걸 알면 내일 밤은 없어. 흔적 남기지 마.", 5f)));
+            else
+                StartCoroutine(Lines("intro", 7.5f,
+                    (Mother + "사무동 문 열렸지? 마지막이야. 아침 9시 전에 기록 가져와.", 5f),
+                    (Mother + "나올 땐 서쪽 부두 오토바이로. 시동 걸어 둘게.", 4.5f)));
         }
 
         bool Once(string key) => spoken.Add(key);
@@ -147,16 +162,18 @@ namespace ShadowProtocol
         /// <summary>프롤로그(STORY.md 6판): 해령항의 새벽, 3주 전의 사고. 6초 뒤 사라진다.</summary>
         IEnumerator Prologue()
         {
+            if (Chapters.ChapterRunner.Active == Chapters.ChapterId.Night2Hall) yield break; // 사흘 밤: 둘째 밤은 브리핑과 아르고스 무전으로 시작
             if (!Once("prologue")) yield break;
             yield return new WaitForSeconds(0.6f);
-            while (IntroPlaying) yield return null; // 얼굴 비추기가 끝난 뒤 카드
+            while (IntroPlaying || Chapters.TitleCard.Showing) yield return null; // 얼굴 비추기 · 밤 표지가 끝난 뒤 카드
+            bool finalMenu = Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.IsFinal;
             if (GameUI.Instance != null)
-                GameUI.Instance.ShowStoryCard("해령항, 새벽 1시 40분",
+                GameUI.Instance.ShowStoryCard(finalMenu ? "해령항, 새벽 2시 10분" : "해령항, 새벽 1시 40분",
                     "바람은 잦아들었고, 부두의 크레인 경고등만 붉게 깜박인다.\n\n" +
-                    "3주 전 이 시각, 7번 창고에서 한 사람이 쓰러졌다.\n" +
+                    "3주 전 이맘때, 7번 창고에서 한 사람이 쓰러졌다.\n" +
                     "회사는 그를 탓하고 서류를 닫았다.\n" +
                     "경비조는 돈을 받고 입을 닫았다.\n\n" +
-                    "<color=#FFE0A0>아침 9시, 그날 밤의 기록이 지워진다.</color>", 6.5f, false);
+                    (Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard ? "<color=#FFE0A0>모레 아침 9시, 그날 밤의 기록이 지워진다.</color>" : "<color=#FFE0A0>아침 9시, 그날 밤의 기록이 지워진다.</color>"), 6.5f, false);
         }
 
         static void Say(string text, float seconds) => GuardDirector.Say(text, seconds);
@@ -240,7 +257,7 @@ namespace ShadowProtocol
             if (gm.Phase != lastPhase)
             {
                 lastPhase = gm.Phase;
-                if (gm.Phase == GameManager.MissionPhase.Extract) StartCoroutine(Reveal());
+                if (gm.Phase == GameManager.MissionPhase.Extract && Chapters.ChapterRunner.IsFinal) StartCoroutine(Reveal());
             }
 
             Chatter(dt);
@@ -304,10 +321,10 @@ namespace ShadowProtocol
             Say(Mother + "그래. 사고가 아니었어. 11분 동안 치운 것도.", 4f);
             Say(Mother + "40년 전 금고 앞에서 나는 칼을 썼어. 그래서 너한테는 시키지도, 말리지도 못해.", 6f);
             Say(Argus + "경고. 침입체 재분석. 확신도 98%.", 4.5f);
-            Say(Argus + (KillLedger.Kills > 0
-                ? $"분류 확정 — GHOST-7. 경비 사망 {KillLedger.Kills}명 기록. 수색조, 무력 사용을 허가한다."
+            Say(Argus + (Chapters.ChapterRunner.CampaignKillsIncludingNow > 0
+                ? $"분류 확정 — GHOST-7. 경비 사망 {Chapters.ChapterRunner.CampaignKillsIncludingNow}명 기록. 수색조, 무력 사용을 허가한다."
                 : "분류 확정 — GHOST-7. 경비 사망 0명. 수색조, 홀을 수색하라."), 5.5f);
-            Say(Mother + "수색조가 홀로 온대. 오토바이 시동 걸어 놨어. 뒤돌아보지 말고 시작 지점으로 와.", 5f);
+            Say(Mother + "수색조가 홀로 온대. 오토바이 시동 걸어 놨어. 뒤돌아보지 말고 서쪽 부두로 와.", 5f);
             // 레이저 칸을 빠져나올 시간을 준 뒤 출발한다
             yield return new WaitForSeconds(8f);
             int sent = DispatchSearchTeam(2);
@@ -355,7 +372,7 @@ namespace ShadowProtocol
         public static readonly string[] EndingTitles = { "", "돌려줄 곳으로", "모두가 보는 곳으로" };
 
         /// <summary>이번 판에 칼로 한 명이라도 죽였는가</summary>
-        public static bool Bloody => KillLedger.Kills > 0;
+        public static bool Bloody => Chapters.ChapterRunner.CampaignKillsIncludingNow > 0;
         /// <summary>죽인 수로 갈리는 결말 이름</summary>
         public static string ToneTitle => Bloody ? "피의 밤" : "유령";
         /// <summary>배너·기록용 전체 이름(예: "피의 밤 · 돌려줄 곳으로")</summary>
@@ -364,7 +381,7 @@ namespace ShadowProtocol
 
         public static string EndingText(int ending)
         {
-            int k = KillLedger.Kills;
+            int k = Chapters.ChapterRunner.CampaignKillsIncludingNow;
             string head = ending >= 1 && ending < EndingTitles.Length ? "<color=#FFE0A0><b>" + EndingTitles[ending] + "</b></color>\n" : "";
             switch (ending)
             {
@@ -391,7 +408,7 @@ namespace ShadowProtocol
         /// <summary>결과 화면: 아르고스의 최종 판정 한 줄(죽인 수 · 기절시킨 수 반영)</summary>
         public static string ArgosVerdict()
         {
-            int k = KillLedger.Kills, ko = KillLedger.Knockouts;
+            int k = Chapters.ChapterRunner.CampaignKillsIncludingNow, ko = Chapters.ChapterRunner.CampaignKnockoutsIncludingNow;
             string tail = ko > 0 ? $" 기절 {ko}명." : "";
             return k == 0
                 ? "<color=#7FD8FF>판정: 보류</color> — 침입 목적: 사실 기록 회수. 사망 0명." + tail
