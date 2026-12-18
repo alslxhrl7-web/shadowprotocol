@@ -181,7 +181,7 @@ namespace ShadowProtocol.EditorTools
             Report = ""; frame = 0; phase = 0; gi = 0; wait = 0; walkShots = 0; picks.Clear();
             dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "guard_gear");
             Directory.CreateDirectory(dir);
-            foreach (var f in Directory.GetFiles(dir, "*.jpg")) File.Delete(f);
+            foreach (var f in Directory.GetFiles(dir, "g*.jpg")) File.Delete(f); // 모음 사진(sheet·baton_clip_sheet)은 남긴다
         }
 
         static GuardGear Gear(GuardAI g) => g != null ? g.GetComponent<GuardGear>() : null;

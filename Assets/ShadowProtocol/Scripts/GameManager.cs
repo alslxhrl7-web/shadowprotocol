@@ -374,7 +374,8 @@ namespace ShadowProtocol
             {
                 if (result != Result.Won) return "-";
                 int s = Score;
-                if (s >= 90 && Detections == 0) return "S";
+                // 2026-12-17: S는 「유령」 등급 — 한 명이라도 죽였으면 최고 A(점검: 1명 죽였는데 S가 주제와 어긋남)
+                if (s >= 90 && Detections == 0 && KillLedger.Kills == 0) return "S";
                 if (s >= 72) return "A";
                 if (s >= 50) return "B";
                 return "C";

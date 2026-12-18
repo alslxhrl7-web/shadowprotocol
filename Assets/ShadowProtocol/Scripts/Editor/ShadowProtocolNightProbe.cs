@@ -21,7 +21,7 @@ namespace ShadowProtocol.EditorTools
 
         public static void Begin()
         {
-            stage = 0; wait = 0; rep.Clear();
+            stage = 0; wait = 0; rep.Clear(); screenShotTaken = false;
             Directory.CreateDirectory(Dir);
             string save = Path.Combine(Dir, "test_campaign.json");
             foreach (var f in new[] { save, save + ".bak" }) if (File.Exists(f)) File.Delete(f);
@@ -29,6 +29,9 @@ namespace ShadowProtocol.EditorTools
         }
 
         static void Shot(string name) { ShadowProtocolNoteShot.Grab(Path.Combine("nights", name)); rep.AppendLine("사진 " + name); }
+        /// <summary>실제 게임처럼 화면 덮개(Overlay) UI를 3D 위에 따로 그린 Game 창 그대로 찍는다(Shot은 UI를 카메라 앞 판으로 바꿔 3D와 함께 찍어서, 가까운 물체·불빛 번짐이 UI 위에 얹힌다)</summary>
+        static void ShotScreen(string name) { ScreenCapture.CaptureScreenshot(Path.Combine(Dir, name)); rep.AppendLine("화면 사진 " + name); }
+        static bool screenShotTaken;
         static void Log(string s) { rep.AppendLine(s); Debug.Log("[NightProbe] " + s); }
 
         static void ShotFrom(string name, Vector3 camPos, Vector3 look)
@@ -106,7 +109,7 @@ namespace ShadowProtocol.EditorTools
                         return true;
                     }
                     Log($"목표 완료 → 복귀 단계, 목표 문구: {gm.CurrentObjective}");
-                    Shot("05_goal_done.png");
+                    Shot("05_goal_done.png"); ShotScreen("05s_goal_done_screen.png");
                     var ez = Object.FindAnyObjectByType<ExtractionZone>();
                     Teleport(ez.transform.position);
                     Next(); return true;
@@ -126,7 +129,9 @@ namespace ShadowProtocol.EditorTools
                     if (!Elapsed(2.5)) return true;
                     if (Interlude.IsShowing) { Shot("06b_interlude_after_night1.png"); Log("밤 사이 장면(첫째 밤 뒤): " + Interlude.DebugState); Interlude.SkipForTest(); return true; }
                     if (!Elapsed(4)) return true;
-                    Shot("07_briefing_night2.png");
+                    if (!screenShotTaken) { Shot("07_briefing_night2.png"); ShotScreen("07s_briefing_night2_screen.png"); screenShotTaken = true; f0 = Time.frameCount; t0 = EditorApplication.timeSinceStartup - 3; return true; }
+                    if (!Elapsed(4)) return true; // 화면 사진이 파일로 써질 틈
+                    screenShotTaken = false;
                     Log($"둘째 밤 브리핑: 밤 {(int)ChapterRunner.Active}, 목표 문구: {gm.CurrentObjective}");
                     gm.StartMission(); Next(); return true;
                 case 9:
@@ -167,7 +172,9 @@ namespace ShadowProtocol.EditorTools
                 case 12:
                     if (gm.Flow != GameManager.FlowState.Result) { if (Elapsed(60)) { Log("실패: 둘째 밤 결과 화면 안 뜸"); return false; } return true; }
                     if (!Elapsed(1.5)) return true;
-                    Shot("10_result_night2.png");
+                    if (!screenShotTaken) { Shot("10_result_night2.png"); ShotScreen("10s_result_night2_screen.png"); screenShotTaken = true; f0 = Time.frameCount; t0 = EditorApplication.timeSinceStartup - 1.5; return true; }
+                    if (!Elapsed(2.5)) return true; // 화면 사진이 파일로 써질 틈
+                    screenShotTaken = false;
                     Log($"둘째 밤 결과: 다음 밤 {ChapterRunner.Data.next}");
                     ChapterRunner.GoToNextNight(); Next(); return true;
                 case 13:

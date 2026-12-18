@@ -23,6 +23,8 @@ namespace ShadowProtocol
         public bool WindingUp => phase == Phase.Windup;
         /// <summary>예고 동작이 끝나(타격하)기까지 남은 시간(초), 예고 중이 아니면 -1</summary>
         public float WindupLeft => phase == Phase.Windup ? timer : -1f;
+        /// <summary>타격 뒤 회복 남은 시간(없으면 -1) — 진압봉 휘두르기(GuardBatonSwing)가 내려친 뒤 자세를 본다</summary>
+        public float RecoverLeft => phase == Phase.Recover ? timer : -1f;
         public GuardAI Guard => guard;
 
         static CombatSettings S => CombatSettings.Current;

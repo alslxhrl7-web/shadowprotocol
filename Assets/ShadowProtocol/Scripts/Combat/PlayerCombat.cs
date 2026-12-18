@@ -435,6 +435,31 @@ namespace ShadowProtocol
             if (Health <= 0f) gm.PlayerDefeated(from.Guard);
         }
 
+        /// <summary>
+        /// 2026-12-17 경비 권총(GuardPistol): 총알은 막기·반격으로 받지 않는다(근접 막기 판정 밖). 구르기 무적·찌르기 연출·연타 보호는 그대로.
+        /// </summary>
+        /// <summary>총에 맞음. 실제로 피해가 들어갔으면 true(무적 · 암살 연출 중이면 false)</summary>
+        public bool TakeShot(GuardCombat from, float damage, Vector3 fromPos)
+        {
+            if (Health <= 0f || Invulnerable || HurtSafe) return false;
+            if (tools != null && tools.InTakedown) return false;
+            hurtSafeUntil = Time.time + S.hurtInvulnerable;
+            HitsTaken++;
+            Vector3 d = fromPos - transform.position; d.y = 0f;
+            Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
+            CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun);
+            BloodFx.Hit(transform.position + Vector3.up * 1.25f + away * 0.12f, away + Vector3.up * 0.3f);
+            Health = Mathf.Max(0f, Health - damage);
+            lastHurt = Time.time;
+            ActionDirector.Instance.Impact(S.shakeHurt);
+            if (pose != null) pose.HitKick(-d, S.playerKick);
+            var gm = GameManager.Instance;
+            if (gm == null) return true;
+            gm.RegisterCombatDamage(damage);
+            if (Health <= 0f) gm.PlayerDefeated(from.Guard);
+            return true;
+        }
+
         // ---------------- 도움 ----------------
 
         /// <summary>자동 조준 대상: 전투 중인 경비 우선, 그다음 가까운 경비(벽 너머 제외)</summary>

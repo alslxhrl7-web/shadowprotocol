@@ -154,6 +154,8 @@ namespace ShadowProtocol
         bool investigating;
         float repathTimer;
         float alertTime;
+        /// <summary>경보 단계에 들어온 뒤 지난 시간(권총 GuardPistol이 반응 시간을 본다)</summary>
+        public float AlertTime => alertTime;
         float homeYaw;
         float scanPhase;
         float bodyCheckTimer;

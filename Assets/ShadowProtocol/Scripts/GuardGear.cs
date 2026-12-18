@@ -76,7 +76,7 @@ namespace ShadowProtocol
         public static void AttachAll()
         {
             foreach (var g in Object.FindObjectsByType<GuardAI>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                if (g != null && g.GetComponent<GuardGear>() == null) g.gameObject.AddComponent<GuardGear>();
+                { if (g != null && g.GetComponent<GuardGear>() == null) g.gameObject.AddComponent<GuardGear>(); if (g != null && g.GetComponent<GuardPistol>() == null) g.gameObject.AddComponent<GuardPistol>(); if (g != null && g.GetComponent<GuardBatonSwing>() == null) g.gameObject.AddComponent<GuardBatonSwing>(); }
         }
 
         static GameObject pBaton, pHolster, pLight; static bool loaded, warned;

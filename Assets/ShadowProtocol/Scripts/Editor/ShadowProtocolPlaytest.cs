@@ -140,6 +140,8 @@ namespace ShadowProtocol.EditorTools
             Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
             Probe("사흘 밤 흐름", () => ShadowProtocolNightProbe.Begin(), () => ShadowProtocolNightProbe.Step(), () => ShadowProtocolNightProbe.Report),
             Probe("경비 장비 사진", () => ShadowProtocolGearShots.Begin(), () => ShadowProtocolGearShots.Step(), () => ShadowProtocolGearShots.Report),
+            Probe("경비 권총", () => ShadowProtocolPistolProbe.Begin(), () => ShadowProtocolPistolProbe.Step(), () => ShadowProtocolPistolProbe.Report),
+            Probe("경비 봉 휘두르기", () => ShadowProtocolSwingProbe.Begin(), () => ShadowProtocolSwingProbe.Step(), () => ShadowProtocolSwingProbe.Report),
             Probe("배경 사진(간접광 끔)", () => { propShotsReport = ShadowProtocolBgShots.Run(1280, 720, true); }, () => false, () => propShotsReport),
             Probe("경사로", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Ramp(), ShadowProtocolHumanProbe.RampStart, 180f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             // 2026-12-14 전투 손맛 확인: 게임 화면·옆 가까이 사진(Captures/combat_shots/)
@@ -195,6 +197,8 @@ namespace ShadowProtocol.EditorTools
         }
 
         [MenuItem("ShadowProtocol/Test/Run Playtest Suite")]
+        static void RunInEditorMenu() => RunInEditor(null); // 메뉴는 인자 없는 함수여야 한다(인자 있는 함수에 붙이면 「invalid parameters」 경고)
+
         /// <summary>띄워 둔 편집기에서 돌리기(ShadowProtocolCommandFile "playtest 이름,이름"). 끝나도 편집기를 닫지 않는다</summary>
         public static void RunInEditor(string only)
         {
@@ -276,6 +280,7 @@ namespace ShadowProtocol.EditorTools
                         guardRecorders.Clear();
                         foreach (var gn in AuditGuards(c.name)) { var gr = MotionAuditRecorder.AttachGuard(cn, "Captures/motion_audit", gn); if (gr != null) guardRecorders.Add(gr); }
                     }
+                    ShadowProtocolClipAudit.Start(); // 통과 점검(몸·벽, 카메라, 칼) — 끝날 때 보고에 붙는다
                     try { c.start(); }
                     catch (Exception e) { Append(c.name, "시작 실패: " + e); Next(idx); }
                     break;
@@ -285,6 +290,7 @@ namespace ShadowProtocol.EditorTools
                     if (EditorApplication.isPlaying && c.running() && !timedOut) return;
                     string rep = "";
                     try { rep = c.report(); } catch (Exception e) { rep = "보고 읽기 실패: " + e.Message; }
+                    rep += "\n" + ShadowProtocolClipAudit.Flush();
                     if (recorder != null) { rep += "\n" + recorder.Flush(); recorder = null; }
                     foreach (var gr in guardRecorders) if (gr != null) rep += "\n[적 " + gr.gameObject.name + "] " + gr.Flush();
                     guardRecorders.Clear();

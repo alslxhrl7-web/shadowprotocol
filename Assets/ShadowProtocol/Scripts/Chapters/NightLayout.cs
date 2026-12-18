@@ -60,7 +60,35 @@ namespace ShadowProtocol.Chapters
 
         static Vector3 OnNav(Vector3 p)
         {
-            return NavMesh.SamplePosition(p, out var hit, 5f, NavMesh.AllAreas) ? hit.position : p;
+            Vector3 q = NavMesh.SamplePosition(p, out var hit, 5f, NavMesh.AllAreas) ? hit.position : p;
+            if (Free(q)) return q;
+            // 2026-12-17 통과 점검: 길찾기 판이 부두 컨테이너 밑에도 깔려 있어 순찰점 (-47,10)에 선 경비가 컨테이너 속 32cm까지 들어갔다
+            // → 몸 캡슐이 벽 · 물건과 겹치면 둘레(0.5~4m, 16방향)에서 빈 자리를 찾는다
+            // 2026-12-18 검토: 벽 반대편 자리를 고르지 않게, 먼저 원래 자리에서 허리 높이로 막힘 없이 보이는 곳만(갇힌 물건 안에서 시작한 선은 그 물건 벽에 걸리지 않는다)
+            for (int pass = 0; pass < 2; pass++)
+                for (float r = 0.5f; r <= 4f; r += 0.5f)
+                    for (int k = 0; k < 16; k++)
+                    {
+                        Vector3 c = q + Quaternion.Euler(0f, k * 22.5f, 0f) * Vector3.forward * r;
+                        if (!NavMesh.SamplePosition(c, out var h2, 0.4f, NavMesh.AllAreas) || !Free(h2.position)) continue;
+                        if (pass == 0 && Physics.Linecast(q + Vector3.up * 1.0f, h2.position + Vector3.up * 1.0f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                        return h2.position;
+                    }
+            return q;
+        }
+
+        static readonly Collider[] freeBuf = new Collider[16];
+        static bool Free(Vector3 feet)
+        {
+            int n = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * 0.45f, feet + Vector3.up * 1.5f, 0.35f, freeBuf, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var c = freeBuf[i];
+                if (c.GetComponentInParent<GuardAI>() != null || c.GetComponentInParent<PlayerController>() != null) continue;
+                if (c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic) continue;
+                return false;
+            }
+            return true;
         }
 
         /// <summary>내려진 셔터: 창고 벽 재질을 빌려 쓰고, 충돌체 + 길찾기 막기(경비도 돌아간다)</summary>

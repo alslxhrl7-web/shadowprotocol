@@ -99,6 +99,17 @@ namespace ShadowProtocol.EditorTools
                 case "shipdetail":
                     Log(ShadowProtocolSceneBuilder.ApplySternFaces());
                     break;
+                case "info": // info 이름,이름: 씬 물체의 위치 · 콜라이더 · 렌더러 · 레이어(2026-12-17 통과 점검: 보이지 않는 콜라이더 찾기)
+                    foreach (var nm in arg.Split(','))
+                        foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>())
+                        {
+                            if (go.name != nm.Trim() || !go.scene.IsValid()) continue;
+                            var sb = new System.Text.StringBuilder($"{go.name} 경로 {(go.transform.parent != null ? go.transform.parent.name : "-")} 켜짐 {go.activeInHierarchy} 레이어 {LayerMask.LayerToName(go.layer)} 위치 {go.transform.position} 크기 {go.transform.lossyScale}");
+                            foreach (var c in go.GetComponents<Collider>()) sb.Append($" | 콜라이더 {c.GetType().Name} 켜짐 {c.enabled} 트리거 {c.isTrigger} 범위 {c.bounds.center}±{c.bounds.extents}");
+                            foreach (var r in go.GetComponentsInChildren<Renderer>(true)) sb.Append($" | 렌더러 {r.name} 켜짐 {r.enabled && r.gameObject.activeInHierarchy} 범위 {r.bounds.center}±{r.bounds.extents}");
+                            Log(sb.ToString());
+                        }
+                    break;
                 case "scan":
                     Log(ScanPlain());
                     break;

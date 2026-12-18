@@ -173,7 +173,7 @@ namespace ShadowProtocol.EditorTools
             player.VirtualCrouch = false;
             if (dragFrame < 0)
             {
-                if (!guard.ShowDown && Frame < 400) return;
+                if (!guard.Settled && Frame < 1500) return; // 끌기는 다 쓰러진 뒤(Settled)부터 된다 — ShowDown에 눌러 ok=False였다(2026-12-18)
                 bool ok = tools.ToggleDrag();
                 Vector3 a = player.transform.position - guard.transform.position; a.y = 0f;
                 dragDir = a.sqrMagnitude > 1e-4f ? a.normalized : -player.transform.forward;

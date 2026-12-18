@@ -26,6 +26,7 @@ namespace ShadowProtocol.Chapters
         public int[] detections = new int[4];
         public float[] bestTime = new float[4];
         public List<GuardFateRecord> roster = new List<GuardFateRecord>();
+        public int interludeSeen;                // 본 밤 사이 장면 중 가장 늦은 밤(1·2). 이어 하기로 들어오면 못 본 장면을 띄운다
 
         public int TotalKills { get { int s = 0; for (int i = 1; i < 4; i++) s += kills[i]; return s; } }
         public int TotalKnockouts { get { int s = 0; for (int i = 1; i < 4; i++) s += knockouts[i]; return s; } }
@@ -159,6 +160,9 @@ namespace ShadowProtocol.Chapters
             Campaign = true;
             FromMenu = true;
             CheckpointData.Clear();
+            // 결과 화면에서 「다음 밤」 대신 타이틀로 나갔다가 이어 하면 분식집 장면을 건너뛰던 문제(2026-12-16 점검 13)
+            int last = (int)Active - 1;
+            if (last >= 1 && Data.interludeSeen < last) interludeAfter = last;
         }
 
         /// <summary>밤 고르기: 다음 밤을 고르면 이어지는 작전, 이미 깬 밤이면 연습 판(저장을 바꾸지 않음)</summary>
@@ -300,6 +304,7 @@ namespace ShadowProtocol.Chapters
             if (interludeAfter > 0 && gm != null && gm.Flow == GameManager.FlowState.Briefing)
             {
                 int n = interludeAfter; interludeAfter = 0;
+                if (Data.interludeSeen < n) { Data.interludeSeen = n; Save(); }
                 int before = 0; for (int i = 1; i < n; i++) before += Data.kills[i];
                 Interlude.Show(Interlude.LinesFor(n, Data.kills[n], before));
             }

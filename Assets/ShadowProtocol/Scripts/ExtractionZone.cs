@@ -15,6 +15,41 @@ namespace ShadowProtocol
 
         float beaconBase;
 
+        // 2026-12-17 점검: 형광 녹색 정사각 판이 디버그 표시처럼 보였고, 녹색 빛이 주인공까지 물들였다
+        // → 판 메시를 바닥 테두리 고리로 바꾸고(목표 표시도 이 표시를 복제해 쓴다) 빛을 절반으로
+        void Awake()
+        {
+            if (marker != null)
+            {
+                var mf = marker.GetComponent<MeshFilter>();
+                if (mf != null) mf.sharedMesh = RingMesh();
+            }
+            if (beacon != null) beacon.intensity *= 0.5f;
+        }
+
+        static Mesh ring;
+        /// <summary>판의 로컬 단위(가로 1 × 1, 높이 1) 안에 들어가는 고리: 바깥 반지름 0.5, 폭 0.045(3.2m 판이면 약 14cm 선)</summary>
+        static Mesh RingMesh()
+        {
+            if (ring != null) return ring;
+            const int n = 64; const float ro = 0.5f, ri = 0.455f, y = 0.5f;
+            var v = new Vector3[n * 2]; var t = new int[n * 6];
+            for (int i = 0; i < n; i++)
+            {
+                float a = i * Mathf.PI * 2f / n, c = Mathf.Cos(a), s = Mathf.Sin(a);
+                v[i * 2] = new Vector3(c * ro, y, s * ro); v[i * 2 + 1] = new Vector3(c * ri, y, s * ri);
+                int j = (i + 1) % n, k = i * 6;
+                t[k] = i * 2; t[k + 1] = i * 2 + 1; t[k + 2] = j * 2;
+                t[k + 3] = j * 2; t[k + 4] = i * 2 + 1; t[k + 5] = j * 2 + 1;
+            }
+            ring = new Mesh { name = "GoalRing", vertices = v, triangles = t };
+            ring.RecalculateNormals();
+            // 감는 방향이 아래를 향하면 뒤집는다(위에서 보여야 한다)
+            if (ring.normals[0].y < 0f) { for (int k = 0; k < t.Length; k += 3) { int x = t[k + 1]; t[k + 1] = t[k + 2]; t[k + 2] = x; } ring.triangles = t; ring.RecalculateNormals(); }
+            ring.RecalculateBounds();
+            return ring;
+        }
+
         void Start()
         {
             if (player == null) player = FindAnyObjectByType<PlayerController>();

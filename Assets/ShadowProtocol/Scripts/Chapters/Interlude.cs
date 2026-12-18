@@ -123,14 +123,19 @@ namespace ShadowProtocol.Chapters
                 it.pic.sizeDelta = aspect >= 16f / 9f ? new Vector2(1080f * aspect, 1080f) : new Vector2(1920f, 1920f / aspect);
             }
             // 아래쪽 어둡게(자막 읽기)
-            var shade = NewImage(go.transform, "Shade", new Color(0f, 0f, 0f, 0.62f));
-            var sr = shade.rectTransform; sr.anchorMin = new Vector2(0f, 0f); sr.anchorMax = new Vector2(1f, 0.3f); sr.offsetMin = sr.offsetMax = Vector2.zero;
+            // 2026-12-18: 위 경계가 딱 잘린 검은 네모가 싸 보였다 → 아래에서 위로 서서히 옅어지는 그라데이션(세로 256칸, smoothstep)
+            var shade = new GameObject("Shade").AddComponent<RawImage>();
+            shade.transform.SetParent(go.transform, false);
+            shade.raycastTarget = false;
+            shade.texture = ShadeTexture();
+            var sr = shade.rectTransform; sr.anchorMin = new Vector2(0f, 0f); sr.anchorMax = new Vector2(1f, 0.42f); sr.offsetMin = sr.offsetMax = Vector2.zero;
 
             Font font = null;
             try { font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Arial" }, 32); } catch { }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            var place = MakeText(go.transform, "새벽 5시 · 부두 앞 분식집", 26, new Color(0.85f, 0.78f, 0.62f), new Vector2(0.04f, 0.92f), TextAnchor.UpperLeft, font);
-            place.fontStyle = FontStyle.Bold;
+            // 2026-12-18 검토: 왼쪽 위에 두니 그림의 메뉴판과 겹쳐 안 읽혔다 → 아래 어두운 띠 안, 화자 이름 위 왼쪽
+            var place = MakeText(go.transform, "새벽 5시 · 부두 앞 분식집", 24, new Color(0.85f, 0.78f, 0.62f), new Vector2(0.04f, 0.33f), TextAnchor.LowerLeft, font);
+            place.fontStyle = FontStyle.Bold; place.rectTransform.pivot = new Vector2(0f, 0f);
             it.speaker = MakeText(go.transform, "", 30, new Color(1f, 0.78f, 0.45f), new Vector2(0.5f, 0.235f), TextAnchor.MiddleCenter, font);
             it.speaker.fontStyle = FontStyle.Bold;
             it.body = MakeText(go.transform, "", 36, new Color(0.95f, 0.95f, 0.93f), new Vector2(0.5f, 0.14f), TextAnchor.MiddleCenter, font);
@@ -138,6 +143,22 @@ namespace ShadowProtocol.Chapters
             hint.rectTransform.pivot = new Vector2(1f, 0f);
             it.Advance();
             Debug.Log($"[Chapter] 밤 사이 장면: {lines.Count}줄, 그림 {(tex != null)}");
+        }
+
+        static Texture2D shadeTex;
+        static Texture2D ShadeTexture()
+        {
+            if (shadeTex != null) return shadeTex;
+            shadeTex = new Texture2D(1, 256, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "InterludeShade" };
+            var px = new Color32[256];
+            for (int y = 0; y < 256; y++)
+            {
+                float t = 1f - y / 255f;            // 아래 1 → 위 0
+                float a = 0.72f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.7f)); // 아래 70%(자막 · 화자 이름 자리)는 진하게, 위 30%에서 0으로 부드럽게
+                px[y] = new Color32(0, 0, 0, (byte)Mathf.RoundToInt(a * 255f));
+            }
+            shadeTex.SetPixels32(px); shadeTex.Apply(false, true);
+            return shadeTex;
         }
 
         static Image NewImage(Transform p, string name, Color c)

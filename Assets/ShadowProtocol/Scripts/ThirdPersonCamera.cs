@@ -43,6 +43,8 @@ namespace ShadowProtocol
         [Header("Collision")]
         public float collisionRadius = 0.25f;
         public LayerMask collisionMask = ~0;
+        /// <summary>시험용(통과 점검): 실제로 시야를 재는 피벗</summary>
+        public Vector3 PivotPoint => smoothPivot;
         public float fadePlayerDistance = 1.3f;
         public float hidePlayerDistance = 0.45f;
 
