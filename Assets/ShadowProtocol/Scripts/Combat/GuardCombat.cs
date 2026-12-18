@@ -29,7 +29,9 @@ namespace ShadowProtocol
 
         static CombatSettings S => CombatSettings.Current;
 
-        GuardAI guard;
+        GuardAI guard; GuardPistol pistol;
+        /// <summary>시험용: 권총 든 채 봉 금지 검사가 권총에 연결됐는가</summary>
+        public bool PistolLinked { get { if (pistol == null) pistol = GetComponent<GuardPistol>(); return pistol != null; } }
         NavMeshAgent agent;
         GuardLocomotion loco;
         CombatAnim anim;
@@ -170,7 +172,9 @@ namespace ShadowProtocol
             switch (phase)
             {
                 case Phase.Ready:
-                    if (dist <= S.guardAttackRange && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < (Crowd() ? S.crowdSimultaneousAttackers : S.maxSimultaneousAttackers))
+                    // 권총을 손에 든 동안은 봉으로 치지 않는다: 총을 넣은 뒤(약 0.25초) 친다(사용자 지시 2026-12-18 "권총은 휘두르지 말고")
+                    if (pistol == null) pistol = GetComponent<GuardPistol>(); // 권총은 GuardGear.Boot(씬 로드 뒤)에서 늦게 붙는다 → Awake가 아니라 여기서 찾는다(검토 7차)
+                    if (dist <= S.guardAttackRange && (pistol == null || !pistol.IsDrawn) && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < (Crowd() ? S.crowdSimultaneousAttackers : S.maxSimultaneousAttackers))
                     {
                         phase = Phase.Windup;
                         timer = S.guardWindup;

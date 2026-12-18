@@ -13,10 +13,10 @@ namespace ShadowProtocol.EditorTools
     {
         static int stage; static double t0; static readonly StringBuilder rep = new StringBuilder();
         public static string Report => rep.ToString();
-        static GuardAI target; static bool gotRaise, gotStrike, gotRaiseMid, gotEnd; static float worstPen, worstFace = 9f;
+        static GuardAI target; static bool gotRaise, gotStrike, gotRaiseMid, gotEnd; static float worstPen, worstFace = 9f, hitGap = 9f, hitTilt, hitHead = 180f, armStretch;
         static void Log(string s) { rep.AppendLine(s); Debug.Log("[SwingProbe] " + s); }
 
-        public static void Begin() { stage = 0; rep.Clear(); target = null; gotRaise = gotStrike = gotRaiseMid = gotEnd = false; worstPen = 0f; worstFace = 9f; Directory.CreateDirectory(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Captures", "swing")); }
+        public static void Begin() { stage = 0; rep.Clear(); target = null; gotRaise = gotStrike = gotRaiseMid = gotEnd = false; worstPen = 0f; worstFace = 9f; hitGap = 9f; hitTilt = 0f; hitHead = 180f; armStretch = 0f; Directory.CreateDirectory(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Captures", "swing")); }
 
         static void Snap(GuardAI g, string name)
         {
@@ -78,6 +78,7 @@ namespace ShadowProtocol.EditorTools
                         var cc = pl.GetComponent<CharacterController>(); if (cc) cc.enabled = false;
                         pl.transform.SetPositionAndRotation(hit.position + Vector3.up * 0.05f, Quaternion.LookRotation(-dir));
                         if (cc) cc.enabled = true;
+                        var tpc = Object.FindFirstObjectByType<ThirdPersonCamera>(); if (tpc != null) tpc.SnapBehindPlayer(); // 순간이동 뒤 카메라가 따라가며 벽을 지나는 1틱 없앰(검토 11차)
                     }
                     if (target != null) break;
                 }
@@ -100,16 +101,19 @@ namespace ShadowProtocol.EditorTools
                 {
                     gotStrike = true; Snap(g, "3_strike.png");
                     var pc = PlayerCombat.Instance;
-                    Log($"{g.name} 타격 순간 사진(내려치기 진행 {sw.SwingK:0.00}), 주인공과 거리 {(pc != null ? Vector3.Distance(g.transform.position, pc.transform.position) : -1f):0.00}m, 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임");
+                    hitGap = sw.Gap; hitTilt = sw.HitTilt; hitHead = sw.HeadAim; Log($"{g.name} 타격 순간 사진(내려치기 진행 {sw.SwingK:0.00}), 봉과 몸(뼈 캡슐) 간격 {sw.Gap * 100f:0.0}cm, 봉 기울기 수평 아래 {sw.HitTilt:0}도, 머리-상대 각도 {sw.HeadAim:0}도(기준 {sw.HeadRef}, 서 있을 때 기준-몸 정면 {sw.HeadRestCheck:0}도), 상체 숙임 {sw.Lean:0}도, 파고듦 {sw.Lunge * 100f:0}cm, 주인공과 거리 {(pc != null ? Vector3.Distance(g.transform.position, pc.transform.position) : -1f):0.00}m, 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임");
                 }
                 if (sw.Stage == "풀어줌") { worstPen = Mathf.Max(worstPen, sw.MaxPenetration); worstFace = Mathf.Min(worstFace, sw.MinFaceDist); }
-                if (gotStrike && !gotEnd && sw.Stage == "풀어줌") { gotEnd = true; Snap(g, "4_follow.png"); Log($"{g.name} 끝 자세 사진, 이번 휘두르기 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임, 얼굴 최소 {sw.MinFaceDist * 100f:0}cm"); }
+                if (gotStrike && !gotEnd && sw.Stage == "풀어줌") { gotEnd = true; armStretch = Mathf.Max(armStretch, sw.MaxArmStretch); Snap(g, "4_follow.png"); Log($"{g.name} 끝 자세 사진, 팔 펴짐 최대 {sw.MaxArmStretch * 100f:0}%, 이번 휘두르기 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임, 얼굴 최소 {sw.MinFaceDist * 100f:0}cm"); }
             }
             if ((gotRaise && gotStrike && gotEnd) || t > 15 || GameManager.IsOver)
             {
                 // 판정(2026-12-18 검토 반영): 사진 4장 + 봉이 몸에 2cm 넘게 안 들어감 + 치켜들 때 손이 얼굴 앞 점에서 15cm 넘게 떨어짐
-                string why = !(gotRaise && gotStrike && gotEnd) ? $"사진 못 찍음(치켜듦 {gotRaise} 타격 {gotStrike} 끝 {gotEnd})" : worstPen > 0.02f ? $"봉이 몸에 {worstPen * 100f:0.0}cm 들어감" : worstFace < 0.15f ? $"치켜들 때 손이 얼굴에 {worstFace * 100f:0}cm까지 닿음" : "";
-                Log(why == "" ? $"통과: 치켜듦 · 타격 · 끝 자세 찍음, 봉 침범 최대 {worstPen * 100f:0.0}cm, 얼굴과 손 최소 {worstFace * 100f:0}cm" : "실패: " + why);
+                string why = !(gotRaise && gotStrike && gotEnd) ? $"사진 못 찍음(치켜듦 {gotRaise} 타격 {gotStrike} 끝 {gotEnd})" : worstPen > 0.02f ? $"봉이 몸에 {worstPen * 100f:0.0}cm 들어감" : worstFace < 0.15f ? $"치켜들 때 손이 얼굴에 {worstFace * 100f:0}cm까지 닿음" : hitGap > 0.03f ? $"타격 순간 봉이 몸에 {hitGap * 100f:0}cm 모자람"
+                    : hitTilt > 65f ? $"타격 순간 봉이 거의 세로({hitTilt:0}도) — 내려치는 면이 없음"
+                    : armStretch > 0.96f ? $"팔이 일자로 펴짐({armStretch * 100f:0}%)"
+                    : hitHead > 35f ? $"타격 순간 머리가 상대를 안 봄({hitHead:0}도)" : "";
+                Log(why == "" ? $"통과: 치켜듦 · 타격 · 끝 자세 찍음, 타격 순간 간격 {hitGap * 100f:0.0}cm, 봉 기울기 {hitTilt:0}도, 팔 펴짐 최대 {armStretch * 100f:0}%, 머리-상대 {hitHead:0}도, 봉 침범 최대 {worstPen * 100f:0.0}cm, 얼굴과 손 최소 {worstFace * 100f:0}cm" : "실패: " + why);
                 return false;
             }
             return true;

@@ -18,6 +18,45 @@ namespace ShadowProtocol.EditorTools
     [InitializeOnLoad]
     public static class ShadowProtocolPlaytest
     {
+        /// <summary>
+        /// 플레이를 「포커스 없이(Play Unfocused)」 시작한다: 게임 화면에 포커스를 주며 편집기 창이 화면 앞으로 올라오지 않게
+        /// (사용자 지시 2026-12-18 "유니티 창 홀드 안하고 플레이 돌려", "아예 창을 돌리지 말고 작업해"). 내부 속성이라 리플렉션, 못 찾으면 그냥 진행.
+        /// </summary>
+        static bool unfocusedLogged;
+        const string KOrigPlay = "sp.playtest.origPlayBehavior";
+        /// <summary>시험이 끝나면 게임 화면 플레이 방식을 원래대로</summary>
+        static void RestorePlayBehavior()
+        {
+            int orig = SessionState.GetInt(KOrigPlay, -1); if (orig < 0) return;
+            try
+            {
+                var t = typeof(EditorWindow).Assembly.GetType("UnityEditor.PlayModeView");
+                var prop = t?.GetProperty("enterPlayModeBehavior", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                if (prop != null) foreach (var v in Resources.FindObjectsOfTypeAll(t)) prop.SetValue(v, Enum.ToObject(prop.PropertyType, orig));
+            }
+            catch (Exception e) { Debug.Log("[시험] 플레이 방식 되돌리기 실패: " + e.Message); }
+            SessionState.EraseInt(KOrigPlay);
+        }
+        static void PlayUnfocused()
+        {
+            try
+            {
+                var t = typeof(EditorWindow).Assembly.GetType("UnityEditor.PlayModeView");
+                var prop = t?.GetProperty("enterPlayModeBehavior", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                if (prop == null) { if (!unfocusedLogged) { unfocusedLogged = true; Debug.Log("[시험] 포커스 없이 플레이: 속성을 못 찾음"); } return; }
+                object val = Enum.Parse(prop.PropertyType, "PlayUnfocused");
+                int n = 0;
+                foreach (var v in Resources.FindObjectsOfTypeAll(t))
+                {
+                    // 원래 값은 세션 상태에 저장(플레이 진입 때 도메인이 다시 불려 정적 변수는 지워진다) → Finish에서 되돌린다(검토 7차)
+                    if (SessionState.GetInt(KOrigPlay, -1) < 0) SessionState.SetInt(KOrigPlay, Convert.ToInt32(prop.GetValue(v)));
+                    prop.SetValue(v, val); n++;
+                }
+                if (!unfocusedLogged) { unfocusedLogged = true; Debug.Log($"[시험] 포커스 없이 플레이: 게임 화면 {n}개"); }
+            }
+            catch (Exception e) { if (!unfocusedLogged) { unfocusedLogged = true; Debug.Log("[시험] 포커스 없이 플레이 실패: " + e.Message); } }
+        }
+
         static float poolUntil = -1f; static double poolRealCap = -1;
         const string KIdx = "SP_PT_Idx", KPhase = "SP_PT_Phase", KOut = "SP_PT_Out", KErr = "SP_PT_Err", KExit = "SP_PT_Exit", KOnly = "SP_PT_Only", KAudit = "SP_PT_Audit", KReady = "SP_PT_Ready";
         /// <summary>처음 플레이 모드에 들어가기 전 기다리는 시간(초) — 아래 RunAll 주석</summary>
@@ -263,6 +302,7 @@ namespace ShadowProtocol.EditorTools
                     SessionState.SetString(KPhase, "settle");
                     settleFrames = 0;
                     EditorApplication.isPaused = false;
+                    PlayUnfocused();
                     EditorApplication.isPlaying = true;
                     break;
                 case "settle": // 플레이 모드 진입 뒤 몇 프레임 기다려 씬 초기화가 끝나게 한다
@@ -321,6 +361,7 @@ namespace ShadowProtocol.EditorTools
         {
             if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
             SessionState.SetBool("sp.playtest.running", false);
+            RestorePlayBehavior();
             Directory.CreateDirectory("Captures");
             File.WriteAllText(ReportPath, SessionState.GetString(KOut, ""));
             Debug.Log("[ShadowProtocol] 플레이 시험 보고서: " + Path.GetFullPath(ReportPath));
