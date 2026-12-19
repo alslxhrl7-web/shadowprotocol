@@ -14,11 +14,12 @@ namespace ShadowProtocol.EditorTools
     {
         static int stage; static double t0; static readonly StringBuilder rep = new StringBuilder();
         public static string Report => rep.ToString();
-        static GuardAI target; static float hp0; static bool shot1, shot2, gunSeen, holsterEmpty; static string gunNote = "";
+        static GuardAI target; static float hp0; static int drawShot; static bool shot1, shot2, gunSeen, holsterEmpty; static string gunNote = "";
         static string Dir => Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Captures", "pistol");
 
-        public static void Begin() { stage = 0; rep.Clear(); target = null; shot1 = shot2 = gunSeen = holsterEmpty = false; gunNote = ""; GuardPistol.Shots = 0; GuardPistol.Hits = 0; Directory.CreateDirectory(Dir); }
+        public static void Begin() { stage = 0; drawShot = 0; rep.Clear(); target = null; shot1 = shot2 = gunSeen = holsterEmpty = false; gunNote = ""; GuardPistol.Shots = 0; GuardPistol.Hits = 0; Directory.CreateDirectory(Dir); }
 
+        static string want = "";
         static void Log(string s) { rep.AppendLine(s); Debug.Log("[PistolProbe] " + s); }
 
         static void Place(PlayerController pl, Vector3 p, Vector3 face)
@@ -28,6 +29,22 @@ namespace ShadowProtocol.EditorTools
             if (cc) cc.enabled = true;
             // 게임 카메라를 주인공 등 뒤로 바로 맞춘다: 안 하면 따라가며 벽을 지나는 1틱이 생기고, 주인공 시점 사진에 경비가 안 담겼다(검토 10차)
             var tpc = Object.FindFirstObjectByType<ThirdPersonCamera>(); if (tpc != null) tpc.SnapBehindPlayer();
+        }
+
+        /// <summary>권총집 · 뽑는 동작 사진: 권총집(오른쪽 허리) 바깥 앞 · 뒤에서. dist를 키우면 몸 전체</summary>
+        static void HolsterShot(string file, float dist, float back)
+        {
+            var gg = target != null ? target.GetComponent<GuardGear>() : null; var cam = Camera.main;
+            if (gg == null || gg.holster == null || cam == null) return;
+            Vector3 p0 = cam.transform.position; Quaternion r0 = cam.transform.rotation; var T = target.transform;
+            Vector3 c = dist > 1f ? T.position + Vector3.up * 1.15f : gg.holster.transform.position;
+            Vector3 p = c + (T.right + T.forward * back).normalized * dist + Vector3.up * 0.18f;
+            cam.transform.position = p; cam.transform.LookAt(c);
+            var lg = new GameObject("PistolProbeLight"); var L = lg.AddComponent<Light>(); L.type = LightType.Point; L.range = 6f; L.intensity = 700f; L.shadows = LightShadows.None; lg.transform.position = p + Vector3.up * 0.4f;
+            var off = Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None).Where(x => x.enabled).ToList(); foreach (var cv in off) cv.enabled = false;
+            ShadowProtocolNoteShot.Grab(Path.Combine("pistol", file), 2);
+            foreach (var cv in off) cv.enabled = true;
+            Object.Destroy(lg); cam.transform.SetPositionAndRotation(p0, r0);
         }
 
         public static bool Step()
@@ -42,10 +59,12 @@ namespace ShadowProtocol.EditorTools
                 case 0:
                     if (t < 12) return true; // 시작 설명 글이 사라진 뒤(2초에 찍었더니 글 상자가 경비 상체 · 총을 덮었다, 2026-12-18 검토)
                     GuardGear.AttachAll();
+                    // Captures/pistol/want.txt에 경비 이름을 적으면 그 경비만 잰다(손 뼈대가 다른 경비를 골라 보려고)
+                    want = File.Exists(Path.Combine("Captures", "pistol", "want.txt")) ? File.ReadAllText(Path.Combine("Captures", "pistol", "want.txt")).Trim() : "";
                     // 사이에 벽 없는 9m 자리를 가진 경비를 고른다
-                    foreach (var g in GuardAI.All)
+                    foreach (var g in GuardAI.All.Where(x => x != null).OrderBy(x => x.name)) // 이름순: 시험마다 같은 경비(검토 11차)
                     {
-                        if (g == null || !g.isActiveAndEnabled || g.IsKnockedOut) continue;
+                        if (g == null || !g.isActiveAndEnabled || g.IsKnockedOut || (want != "" && g.name != want)) continue;
                         for (int a = 0; a < 8 && target == null; a++)
                         {
                             Vector3 dir = Quaternion.Euler(0f, a * 45f, 0f) * g.transform.forward;
@@ -58,6 +77,7 @@ namespace ShadowProtocol.EditorTools
                         }
                         if (target != null) break;
                     }
+                    if (target == null && t < 60) return true; // 순찰이 자리로 올 때까지 기다린다
                     if (target == null) { Log("실패: 9m 빈 자리 있는 경비 없음"); return false; }
                     hp0 = PlayerCombat.Instance != null ? PlayerCombat.Instance.Health : 0f;
                     pl.UseVirtualInput = true; pl.VirtualMove = Vector2.zero;
@@ -65,10 +85,15 @@ namespace ShadowProtocol.EditorTools
                     // 바로 경보로(2026-12-18): 시야가 짧은 경비(Guard_Door 10.4m)는 9m에서 '수상함'으로 다가오다 5m 안에서 경보가 돼 근접전으로 가서 권총을 못 쟀다
                     target.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(pl.transform.position - target.transform.position, Vector3.up));
                     target.JoinCombat(pl.transform.position);
+                    HolsterShot("holster_in.png", 0.6f, -0.5f); HolsterShot("holster_in_front.png", 0.6f, 0.6f);
                     stage = 1; t0 = EditorApplication.timeSinceStartup; return true;
                 case 1:
                     // 주인공은 그 자리에 서 있는다(도망치지 않음)
-                    GuardPistol aimer = null; foreach (var gp in Object.FindObjectsByType<GuardPistol>(FindObjectsSortMode.None)) if (gp.IsAiming) { aimer = gp; break; }
+                    var dp = target.GetComponent<GuardPistol>();
+                    // 뽑는 동작 사진: 편집기가 느려도 자세가 건너뛰지 않게 다 겨눌 때까지 한 장면을 1/30초로 고정
+                    Time.captureDeltaTime = shot1 || t > 20 ? 0f : 1f / 30f;
+                    foreach (var (n, at) in new[] { (0, 0.2f), (1, 0.42f), (2, 0.7f) }) if (!shot1 && drawShot == n && dp != null && dp.Draw >= at && dp.Draw < 0.95f) { drawShot++; HolsterShot($"draw_{n}.png", 2.0f, 0.9f); break; }
+                    GuardPistol aimer = null; foreach (var gp in Object.FindObjectsByType<GuardPistol>(FindObjectsSortMode.None)) if (gp.IsAiming && (gp.gameObject == target.gameObject || (want == "" && t > 6 && aimer == null))) aimer = gp; // 고른 경비 먼저, 6초 넘게 안 겨누면 다른 경비
                     if (!shot1 && aimer != null && aimer.GetComponent<GuardAI>() != null) target = aimer.GetComponent<GuardAI>(); // 첫 사진 뒤에는 고정(검토 4차: 다른 경비로 바뀌어 0발로 판정)
                     if (!shot1 && aimer != null)
                     { shot1 = true; ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_player_view.png")); }
@@ -109,11 +134,12 @@ namespace ShadowProtocol.EditorTools
                                 gunNote = $"총 범위 {rr.bounds.size.x * 100f:0}×{rr.bounds.size.y * 100f:0}×{rr.bounds.size.z * 100f:0}cm, 화면 자리 ({vp.x:0.00},{vp.y:0.00}), 손에서 {Vector3.Distance(rr.bounds.center, target.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.LeftHand).position) * 100f:0}cm";
                             }
                             holsterEmpty = gp.GunVisibleInHand;
+                            HolsterShot("holster_out.png", 0.6f, -0.5f);
                             var lg = new GameObject("PistolProbeLight"); var L = lg.AddComponent<Light>(); L.type = LightType.Point; L.range = 6f; L.intensity = 700f; L.shadows = LightShadows.None;
                             lg.transform.position = cam.transform.position + Vector3.up * 0.5f;
                             var canv = new System.Collections.Generic.List<Canvas>();
                             foreach (var cv in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None)) if (cv.enabled) { cv.enabled = false; canv.Add(cv); }
-                            ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_side.png"));
+                            ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_side.png"), 2);
                             // 손 확대(2026-12-18 검토 2차): 총 몸통에서 옆 0.45m, 조금 위 · 앞에서
                             if (rr != null)
                             {
@@ -121,21 +147,22 @@ namespace ShadowProtocol.EditorTools
                                 Vector3 hcam = gc + side * (Vector3.Dot(best - target.transform.position, side) >= 0f ? 0.45f : -0.45f) + Vector3.up * 0.12f + fw * 0.12f;
                                 cam.transform.position = hcam; cam.transform.LookAt(gc);
                                 lg.transform.position = hcam + Vector3.up * 0.4f;
-                                ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_hand.png"));
+                                ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_hand.png"), 2);
+                                // 엄지는 손등 반대쪽에 있어 위 사진에 안 보인다(검토 12차): 반대쪽 · 뒤 위에서 한 장씩
+                                Vector3 off = hcam - gc; Vector3 tcam = gc + off - 2f * Vector3.Dot(off, side) * side;
+                                cam.transform.position = tcam; cam.transform.LookAt(gc);
+                                lg.transform.position = tcam + Vector3.up * 0.4f;
+                                ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_hand_thumb.png"), 2);
+                                Vector3 bcam = gc - fw * 0.22f + Vector3.up * 0.28f + (tcam - gc).normalized * 0.28f;
+                                cam.transform.position = bcam; cam.transform.LookAt(gc);
+                                lg.transform.position = bcam + Vector3.up * 0.4f;
+                                ShadowProtocolNoteShot.Grab(Path.Combine("pistol", "aim_hand_back.png"), 2);
                             }
                             foreach (var cv in canv) cv.enabled = true;
                             Object.Destroy(lg);
                             cam.transform.SetPositionAndRotation(p0, r0);
-                            {   // 손에 든 총 재질 실측(2026-12-18 사진에서 총이 밝은 회색으로 보임)
-                                var gg9 = gp.transform.Find("GuardGear_Pistol"); var gs9 = new System.Text.StringBuilder();
-                                if (gg9 != null) foreach (var gr9 in gg9.GetComponentsInChildren<Renderer>(true).Take(3))
-                                {
-                                    var gm9 = gr9.sharedMaterial; var gb9 = new MaterialPropertyBlock(); gr9.GetPropertyBlock(gb9);
-                                    gs9.Append($"[{gr9.name} {(gm9 != null ? gm9.name + "/" + gm9.shader.name : "없음")} 색 {(gm9 != null && gm9.HasProperty("_BaseColor") ? gm9.GetColor("_BaseColor").ToString("F2") : "-")} 지도 {(gm9 != null && gm9.HasProperty("_BaseColorMap") && gm9.GetTexture("_BaseColorMap") != null)} 블록 {(!gb9.isEmpty)} 블록색 {(gb9.isEmpty ? "-" : gb9.GetColor("_BaseColor").ToString("F2"))}] ");
-                                }
-                                Log("총 재질: " + (gg9 == null ? "총 없음" : gs9.ToString()));
-                            }
-                            Log($"옆 사진: {gp.GunInfo} / {gunNote} / 꽂힌 총 숨김 {holsterEmpty} / 쥐는 점-손목 {gp.FistGap * 100f:0.0}cm / 손 기울기(돌리기 전) {gp.HandTilt:0}도 / 손가락 끝-손잡이 축 {gp.WrapDist * 100f:0.0}cm / 총 든 채 봉 금지 연결 {(target.GetComponent<GuardCombat>() != null && target.GetComponent<GuardCombat>().PistolLinked)}");
+                            if (rr != null) Log("총 재질: " + string.Join(", ", rr.sharedMaterials.Select(x => x != null ? x.name : "없음")));
+                            Log($"옆 사진: {gp.GunInfo} / {gunNote} / 꽂힌 총 숨김 {holsterEmpty} / 쥔 자세 {gp.GripName} / 검지 끝(총 로컬 cm) {(gp.TipL(0, 0.012f) * 100f).ToString("F1")} / 엄지 끝(총 로컬 cm) {(gp.TipL(4, 0.02f) * 100f).ToString("F1")} / 총 든 채 봉 금지 연결 {(target.GetComponent<GuardCombat>() != null && target.GetComponent<GuardCombat>().PistolLinked)}");
                         }
                     }
                     if (t < 12 && !GameManager.IsOver) return true;

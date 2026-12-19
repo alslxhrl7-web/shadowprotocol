@@ -16,11 +16,11 @@ namespace ShadowProtocol.EditorTools
         /// 화면(UI 포함)을 직접 그려 저장한다. 편집기가 뒤에 있으면 게임 창이 그려지지 않아 ScreenCapture가 플레이 중에 처리되지 않았다
         /// → 게임 카메라를 1920×1080 렌더 텍스처로 그리고, 화면 덮개(Overlay) 캔버스를 그동안만 그 카메라용(ScreenSpaceCamera)으로 바꿔 함께 그린다.
         /// </summary>
-        public static void Grab(string file)
+        public static void Grab(string file, int scale = 1) // scale 2 = 두 배 크기(가까이 찍은 사진의 계단 줄이기: 게임의 시간 누적 계단 제거는 이 사진에 안 걸린다)
         {
             var cam = Camera.main;
             if (cam == null) { Report += "카메라 없음\n"; return; }
-            const int W = 1920, H = 1080;
+            int W = 1920 * scale, H = 1080 * scale;
             var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
             var changed = new System.Collections.Generic.List<Canvas>();
             foreach (var c in Object.FindObjectsByType<Canvas>())

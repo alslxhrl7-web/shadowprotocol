@@ -7,8 +7,8 @@ namespace ShadowProtocol
     /// 경비 권총(2026-12-17 점검 「권총을 찼는데 왜 안 쏘나」): 경보 단계에서 주인공이 보이고 근접전 거리 밖(5~16m)이면
     /// 왼손으로 권총을 뽑아 겨눴다가(0.8초) 쏜다. 한 발 12, 다음 발까지 2.2초. 맞을 확률은 거리 · 앉기 · 달리기로 줄어든다.
     /// - 총소리는 소음(반경 25m)이라 다른 경비가 몰려온다. 총소리 자료가 없어 짧은 총성을 코드로 합성한다.
-    /// - 권총 모양: 손에 드는 총은 실제 치수 상자 부품 9개(BuildGun). 권총집 모델은 높이로 잘라 빈 권총집 + 꽂힌 총(뽑으면 숨김)으로 나눈다.
-    /// - 왼팔은 LateUpdate에서 어깨 → 주인공 방향으로 편다(절차 자세 · 장비 손 쥐기 뒤, 실행 순서 970).
+    /// - 권총 모양: 손에 든 총과 권총집에 꽂힌 총이 같은 모델(GuardGear/SP_GuardPistol). 뽑으면 꽂힌 총을 숨긴다.
+    /// - 왼팔은 LateUpdate에서 허리로 내려가 총을 잡고 어깨 높이로 올려 겨눈다(절차 자세 · 장비 손 쥐기 뒤, 실행 순서 970).
     /// GuardGear가 붙을 때 함께 붙는다.
     /// </summary>
     [DefaultExecutionOrder(970)]
@@ -17,21 +17,21 @@ namespace ShadowProtocol
         public static float MinRange = 5f, MaxRange = 16f, AimTime = 0.8f, Cooldown = 2.2f, Damage = 12f;
 
         GuardAI guard; GuardCombat combat; NavMeshAgent agent; Animator anim;
-        Transform upperArm, lowerArm, hand, idxK, litK, midTip;
-        /// <summary>주먹 가운데: 관절줄에서 손바닥 쪽 깊이 · 관절줄에서 손목 쪽으로 뺄 거리(m)</summary>
-        public static float FistDepth = 0.028f, FistBack = 0.012f;
-        /// <summary>손가락 뼈 중심선이 손잡이 축에서 떨어질 거리(m): 손잡이 반 두께 + 장갑 낀 손가락 반 두께</summary>
-        public static float WrapRadius = 0.036f;
-        Transform[,] fingers; Vector3 gripTopL, gripDirL;
-        /// <summary>시험용: 손가락 끝 마디가 손잡이 축에서 떨어진 평균 거리(m)</summary>
-        public float WrapDist { get; private set; }
-        /// <summary>시험용: 쥐는 점과 손목 뼈 사이 거리</summary>
-        public float FistGap { get; private set; }
-        /// <summary>시험용: 손 관절줄이 아래 방향에서 기운 각도(도)</summary>
-        public float HandTilt { get; private set; }
+        Transform upperArm, lowerArm, hand;
+        /// <summary>손가락 뼈 15개(검지 · 중지 · 약지 · 새끼 · 엄지 순)와 이 손 뼈대에 맞춘 쥔 자세</summary>
+        Transform[] fingers; Grip grip;
+        /// <summary>시험용: 쓰는 쥔 자세 이름</summary>
+        public string GripName => grip != null ? grip.name : "없음";
+        /// <summary>시험용: 검지(0) · 엄지(4) 같은 손가락 끝의 총 로컬 좌표(m)</summary>
+        public Vector3 TipL(int finger, float len)
+        {
+            if (gun == null || fingers == null || fingers[finger * 3 + 2] == null || fingers[finger * 3 + 1] == null) return Vector3.zero;
+            Vector3 b = fingers[finger * 3 + 2].position, d = (b - fingers[finger * 3 + 1].position).normalized;
+            return Quaternion.Inverse(gun.transform.rotation) * (b + d * len - gun.transform.position);
+        }
         GameObject gun; Transform muzzle;
         Light flash; LineRenderer tracer;
-        float aim, nextShot, flashT, blend;
+        float aim, nextShot, flashT, blend, kick;
         static AudioClip shotClip;
 
         /// <summary>시험용: 지금까지 쏜 수 · 맞힌 수</summary>
@@ -43,6 +43,8 @@ namespace ShadowProtocol
         public string GunInfo { get; private set; } = "-";
         /// <summary>팔을 다 펴고 겨누는 중</summary>
         public bool IsAiming => blend > 0.95f;
+        /// <summary>시험용: 뽑는 동작 진행(0 = 권총집, 1 = 겨눔)</summary>
+        public float Draw => blend;
         /// <summary>총이 손에 보이는가(뽑는 중 · 넣는 중 포함). 이 동안 봉으로 치지 않는다(사용자 지시 2026-12-18 "권총은 휘두르지 말고")</summary>
         public bool IsDrawn => gun != null && gun.activeSelf;
 
@@ -57,134 +59,56 @@ namespace ShadowProtocol
                 upperArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
                 lowerArm = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                 hand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
-                idxK = anim.GetBoneTransform(HumanBodyBones.LeftIndexProximal);
-                litK = anim.GetBoneTransform(HumanBodyBones.LeftLittleProximal);
-                midTip = anim.GetBoneTransform(HumanBodyBones.LeftMiddleDistal);
-                HumanBodyBones[,] fb = {
-                    { HumanBodyBones.LeftIndexProximal, HumanBodyBones.LeftIndexIntermediate, HumanBodyBones.LeftIndexDistal },
-                    { HumanBodyBones.LeftMiddleProximal, HumanBodyBones.LeftMiddleIntermediate, HumanBodyBones.LeftMiddleDistal },
-                    { HumanBodyBones.LeftRingProximal, HumanBodyBones.LeftRingIntermediate, HumanBodyBones.LeftRingDistal },
-                    { HumanBodyBones.LeftLittleProximal, HumanBodyBones.LeftLittleIntermediate, HumanBodyBones.LeftLittleDistal } };
-                fingers = new Transform[4, 3];
+                HumanBodyBones[] fb = {
+                    HumanBodyBones.LeftIndexProximal, HumanBodyBones.LeftIndexIntermediate, HumanBodyBones.LeftIndexDistal,
+                    HumanBodyBones.LeftMiddleProximal, HumanBodyBones.LeftMiddleIntermediate, HumanBodyBones.LeftMiddleDistal,
+                    HumanBodyBones.LeftRingProximal, HumanBodyBones.LeftRingIntermediate, HumanBodyBones.LeftRingDistal,
+                    HumanBodyBones.LeftLittleProximal, HumanBodyBones.LeftLittleIntermediate, HumanBodyBones.LeftLittleDistal,
+                    HumanBodyBones.LeftThumbProximal, HumanBodyBones.LeftThumbIntermediate, HumanBodyBones.LeftThumbDistal };
+                fingers = new Transform[fb.Length];
                 bool all = true;
-                for (int f = 0; f < 4 && all; f++) for (int k = 0; k < 3 && all; k++) { fingers[f, k] = anim.GetBoneTransform(fb[f, k]); if (fingers[f, k] == null) all = false; }
-                if (!all) fingers = null; // 손가락 뼈가 빠진 체형: 감지 않는다(검토 5차: 예전 코드는 null 뒤에도 배열에 접근)
+                for (int i = 0; i < fb.Length; i++) { fingers[i] = anim.GetBoneTransform(fb[i]); if (fingers[i] == null) all = false; }
+                grip = all ? FindGrip(hand, fingers[0]) : null;
             }
         }
 
         // ---------------- 총 만들기 ----------------
-        // 2026-12-18 검토(Fable 5.2 「겨눌 때 손에 총이 안 보이고 권총집엔 총이 그대로」):
-        // 권총집 모델(SP_GuardHolster)은 총 손잡이가 꽂힌 채 한 메시다. 처음 뽑을 때 메시를 높이로 잘라
-        //  - 빈 권총집(원래 자리) + 꽂힌 총(자식 HolsterGun, 뽑으면 숨김)으로 나누고
-        //  - 손에 드는 총은 이 메시를 쓰지 않고 상자 부품으로 짠다(2026-12-18 검토 3차, 아래 Box)
-        // 높이 축 = 가장 긴 축, 총 쪽 끝 = 옆으로 더 넓은 끝(손잡이가 뒤로 튀어나옴), 자르는 높이 = 아래에서 74%(블렌더 렌더로 확인).
+        // 총 로컬 = +Z 총구, +Y 위. 크기는 콤팩트 9mm 실물 치수 × 1.18(경비 손이 사람보다 커서, Tools/PistolGrip/pistol_build.py의 SC)
+        static readonly Vector3 HolsterGunPos = new Vector3(0.041f, 0.001f, 0.027f);   // 권총집 로컬: 총구 아래 · 슬라이드 앞(Tools/PistolGrip/holster.py의 GUNPOS)
+        static readonly Vector3 MuzzlePos = new Vector3(0f, 0.0139f, 0.1537f);          // 총열 끝에서 5mm 앞
         GameObject holsterGun;
-        Vector3 mMuzzle, mGripDown, mGrip; // 꽂힌 총 메시 로컬: 총구 방향 · 손잡이 아래 방향 · 손이 쥐는 점
-        float meshScale = 1f;
-        const float Cut = 0.74f;
 
         void BuildGun()
         {
             var gear = GetComponent<GuardGear>();
-            MeshFilter mf = gear != null && gear.holster != null ? gear.holster.GetComponentInChildren<MeshFilter>() : null;
-            var mr = mf != null ? mf.GetComponent<MeshRenderer>() : null;
-            if (mf == null || mr == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) { GunInfo = "권총집 메시 없음"; return; }
-            var src = mf.sharedMesh;
-            var v = src.vertices; var b = src.bounds;
-            int ax = 0; for (int k = 1; k < 3; k++) if (b.size[k] > b.size[ax]) ax = k;
-            int ax2 = -1; for (int k = 0; k < 3; k++) if (k != ax && (ax2 < 0 || b.size[k] > b.size[ax2])) ax2 = k;
-            float lo = b.min[ax], H = b.size[ax];
-            // 어느 끝이 총인가: 끝 20%에서 ax2 폭이 넓은 쪽
-            float aMin = 1e9f, aMax = -1e9f, cMin = 1e9f, cMax = -1e9f;
-            foreach (var p in v) { float t = (p[ax] - lo) / H; if (t > 0.8f) { aMin = Mathf.Min(aMin, p[ax2]); aMax = Mathf.Max(aMax, p[ax2]); } if (t < 0.2f) { cMin = Mathf.Min(cMin, p[ax2]); cMax = Mathf.Max(cMax, p[ax2]); } }
-            bool topHi = (aMax - aMin) >= (cMax - cMin);
-            float T(Vector3 p) => topHi ? (p[ax] - lo) / H : 1f - (p[ax] - lo) / H;
-            Vector3 up = Vector3.zero; up[ax] = topHi ? 1f : -1f;
-            // 권총집 기둥 가운데(ax2) = 아래 절반 정점 평균, 손잡이 방향 = 총 쪽 정점이 기둥에서 벗어난 쪽
-            float colSum = 0f; int colN = 0; float gunSum = 0f; int gunN = 0;
-            foreach (var p in v) { float t = T(p); if (t < 0.5f) { colSum += p[ax2]; colN++; } else if (t > Cut) { gunSum += p[ax2]; gunN++; } }
-            float col = colN > 0 ? colSum / colN : 0f, gunC = gunN > 0 ? gunSum / gunN : 0f;
-            Vector3 side = Vector3.zero; side[ax2] = gunC >= col ? 1f : -1f;
-            mMuzzle = -up;            // 꽂힐 때 총구는 아래(권총집 속)
-            mGripDown = side;         // 손잡이는 뒤로 튀어나와 있다 → 쥐면 손잡이 아래 방향
-            // 손이 쥐는 점: 총 쪽 정점 중 기둥에서 가장 먼 40%의 평균
-            float far = 0f; foreach (var p in v) if (T(p) > Cut) far = Mathf.Max(far, Vector3.Dot(p, side) - col * 1f);
-            Vector3 gs = Vector3.zero; int gn = 0;
-            foreach (var p in v) if (T(p) > Cut && Vector3.Dot(p, side) - col > far * 0.45f) { gs += p; gn++; }
-            mGrip = gn > 0 ? gs / gn : b.center;
+            if (gear == null || gear.holster == null) { GunInfo = "권총집 없음"; return; }
+            if (pistolPrefab == null) pistolPrefab = Resources.Load<GameObject>("GuardGear/SP_GuardPistol");
+            if (pistolPrefab == null) { Debug.LogError("[ShadowProtocol] GuardGear/SP_GuardPistol 프리팹 없음(메뉴 ShadowProtocol/Guard Pistol Assets)"); enabled = false; return; }
+            // 권총집에 꽂힌 총: 권총집과 같은 레이어 · 조명
+            var hold = gear.holster.GetComponentInChildren<Renderer>();
+            holsterGun = Instantiate(pistolPrefab, gear.holster.transform, false); holsterGun.name = "HolsterGun";
+            holsterGun.transform.localPosition = HolsterGunPos;
+            holsterGun.transform.localRotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+            foreach (var r in holsterGun.GetComponentsInChildren<Renderer>()) { r.gameObject.layer = gear.holster.layer; if (hold != null) r.renderingLayerMask = hold.renderingLayerMask; }
 
-            Mesh Part(bool gunPart)
-            {
-                var m = new Mesh { name = src.name + (gunPart ? "_Gun" : "_Empty"), indexFormat = src.indexFormat };
-                m.vertices = v; m.normals = src.normals; m.tangents = src.tangents; m.uv = src.uv;
-                m.subMeshCount = src.subMeshCount;
-                for (int sm = 0; sm < src.subMeshCount; sm++)
-                {
-                    var tri = src.GetTriangles(sm); var keep = new System.Collections.Generic.List<int>(tri.Length);
-                    for (int k = 0; k < tri.Length; k += 3)
-                    {
-                        float t = (T(v[tri[k]]) + T(v[tri[k + 1]]) + T(v[tri[k + 2]])) / 3f;
-                        if ((t > Cut) == gunPart) { keep.Add(tri[k]); keep.Add(tri[k + 1]); keep.Add(tri[k + 2]); }
-                    }
-                    m.SetTriangles(keep, sm);
-                }
-                m.RecalculateBounds();
-                return m;
-            }
-            var gunMesh = Part(true); ownedGun = gunMesh;
-            mf.sharedMesh = ownedEmpty = Part(false);
-            holsterGun = new GameObject("HolsterGun");
-            holsterGun.transform.SetParent(mf.transform, false);
-            holsterGun.layer = mf.gameObject.layer;
-            holsterGun.AddComponent<MeshFilter>().sharedMesh = gunMesh;
-            var hr = holsterGun.AddComponent<MeshRenderer>(); hr.sharedMaterials = mr.sharedMaterials; hr.renderingLayerMask = mr.renderingLayerMask; hr.shadowCastingMode = mr.shadowCastingMode;
-
-            // 손에 드는 총(2026-12-18 검토 3차 「손잡이가 권총집 조각이라 버클처럼 보이고 손목 쪽으로 누움 · 슬라이드와 손잡이 색이 따로 놂」):
-            // 권총집 조각을 쓰지 않고 실제 권총 치수 부품으로 짠다. 총 로컬 = +Z 총구, +Y 위. 한 재질(어두운 무광 금속)로 색을 맞춘다.
+            // 손에 든 총
             gun = new GameObject("GuardGear_Pistol");
             gun.transform.SetParent(transform, false);
-            gun.layer = mf.gameObject.layer;
-            meshScale = 1f;
-            var body = new GameObject("Body"); body.transform.SetParent(gun.transform, false); body.layer = gun.layer;
-            // 총이 밝은 회색 판으로 보이던 원인(2026-12-18 검토 8 · 9차): 재질이 아니라 가슴(Spine2) 손전등. 팔을 뻗으면 총이 빛줄기 약 50cm 앞에 들어가
-            // 검은 면도 스치는 반사로 회색이 됐다(검정 · 반사 0 재질로도 회색). → 총 부품만 조명 레이어 2(총 전용)에 두고,
-            // 총 양옆 위의 전용 조명 둘(GunKey, 총과 함께 켜지고 꺼짐)과 총구 섬광, 환경광만 받게 해 어두운 금속의 면 구분을 살린다(검토 10차 「음영 없는 검은 판」).
-            if (darkMat == null) darkMat = Resources.Load<Material>("GuardGear/GuardPistol_Dark");
-            var partMat = darkMat != null ? darkMat : mr.sharedMaterial;
-            void Box(string n, Vector3 c, Vector3 size, float tiltX = 0f)
-            {
-                var o = GameObject.CreatePrimitive(PrimitiveType.Cube); o.name = n; Destroy(o.GetComponent<Collider>());
-                o.transform.SetParent(body.transform, false); o.layer = gun.layer;
-                o.transform.localPosition = c; o.transform.localRotation = Quaternion.Euler(tiltX, 0f, 0f); o.transform.localScale = size;
-                var r = o.GetComponent<Renderer>(); r.sharedMaterial = partMat; r.renderingLayerMask = GunLightLayer; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            }
-            // 손잡이: 총구와 108도(아래로 갈수록 뒤로 18도), 윗면이 슬라이드 밑(y -0.018) 뒤쪽
-            const float GripTilt = 18f, GripLen = 0.115f;
-            Vector3 gTop = new Vector3(0f, -0.018f, -0.012f);
-            Vector3 gDir = new Vector3(0f, -Mathf.Cos(GripTilt * Mathf.Deg2Rad), -Mathf.Sin(GripTilt * Mathf.Deg2Rad));
-            Box("Slide", new Vector3(0f, 0.012f, 0.045f), new Vector3(0.026f, 0.030f, 0.185f));
-            Box("Frame", new Vector3(0f, -0.010f, 0.078f), new Vector3(0.022f, 0.016f, 0.105f));
-            Box("Grip", gTop + gDir * (GripLen * 0.5f), new Vector3(0.028f, GripLen, 0.048f), -GripTilt);
-            Box("MagBase", gTop + gDir * (GripLen + 0.004f), new Vector3(0.031f, 0.008f, 0.052f), -GripTilt);
-            Box("GuardFront", new Vector3(0f, -0.036f, 0.046f), new Vector3(0.009f, 0.030f, 0.007f));
-            Box("GuardLow", new Vector3(0f, -0.050f, 0.026f), new Vector3(0.009f, 0.006f, 0.046f));
-            Box("Trigger", new Vector3(0f, -0.032f, 0.020f), new Vector3(0.005f, 0.020f, 0.006f), 12f);
-            Box("SightRear", new Vector3(0f, 0.029f, -0.040f), new Vector3(0.020f, 0.005f, 0.006f));
-            Box("SightFront", new Vector3(0f, 0.029f, 0.130f), new Vector3(0.005f, 0.005f, 0.005f));
-            mMuzzle = Vector3.forward; mGripDown = Vector3.down;
-            gripTopL = gTop; gripDirL = gDir;
-            mGrip = gTop + gDir * 0.040f; // 손잡이 위쪽 가운데(주먹 가운데가 올 곳, 검지가 슬라이드 밑에 닿게)
+            gun.layer = gear.holster.layer;
+            var body = Instantiate(pistolPrefab, gun.transform, false); body.name = "Body";
             body.transform.localScale = Vector3.one / Mathf.Max(0.0001f, transform.lossyScale.x);
-            Vector3 cutC = new Vector3(0f, 0.012f, 0.1375f);
-            float len = 0f, ms = 1f;
-            muzzle = new GameObject("Muzzle").transform; muzzle.SetParent(body.transform, false); muzzle.localPosition = cutC + mMuzzle * (len + 0.005f / ms);
+            // 조명(2026-12-18 검토 8 · 9차): 팔을 뻗으면 총이 가슴 손전등 빛줄기 약 50cm 앞에 들어가 검은 면도 회색 판으로 보인다.
+            // → 손에 든 총만 조명 레이어 2(총 전용)에 두고 총 양옆 위의 전용 조명 둘(GunKey)과 총구 섬광, 환경광만 받게 한다
+            foreach (var r in body.GetComponentsInChildren<Renderer>()) { r.gameObject.layer = gun.layer; r.renderingLayerMask = GunLightLayer; }
+            muzzle = new GameObject("Muzzle").transform; muzzle.SetParent(body.transform, false); muzzle.localPosition = MuzzlePos;
             flash = muzzle.gameObject.AddComponent<Light>();
             flash.type = LightType.Point; flash.color = new Color(1f, 0.78f, 0.45f); flash.range = 6f; flash.intensity = 0f; flash.shadows = LightShadows.None;
-            // 총 부품은 조명 레이어 2(총 전용)에만 있으므로 섬광은 기본(0) + 2 레이어를 비춰 발사 순간 총도 번쩍이게(검토 9 · 11차)
+            // 섬광은 기본(0) + 2 레이어를 비춰 발사 순간 총도 번쩍이게(검토 9 · 11차)
             flash.renderingLayerMask = 1 | GunLightLayerInt;
             var fhd = flash.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
             if (fhd == null) fhd = flash.gameObject.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
-            // 총 전용 보조광 둘: 총 양옆 위에서 비춰 옆면 · 윗면이 읽히게(위 하나만 두니 보는 쪽 옆면이 빛과 나란해 검게 남음). 레이어 2만 → 경비 몸 · 주변은 안 비춤
+            fhd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)(1 | GunLightLayerInt);
+            // 총 전용 보조광 둘: 총 양옆 위에서 비춰 옆면 · 윗면이 읽히게. 레이어 2만 → 경비 몸 · 주변은 안 비춤
             foreach (float sx in new[] { -1f, 1f })
             {
                 var kg = new GameObject("GunKey"); kg.transform.SetParent(body.transform, false); kg.transform.localPosition = new Vector3(0.25f * sx, 0.16f, 0.08f);
@@ -193,20 +117,17 @@ namespace ShadowProtocol
                 var khd = kg.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
                 khd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)GunLightLayerInt; khd.affectsVolumetric = false;
             }
-            fhd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)(1 | GunLightLayerInt);
             tracer = muzzle.gameObject.AddComponent<LineRenderer>();
             tracer.positionCount = 2; tracer.startWidth = 0.012f; tracer.endWidth = 0.004f; tracer.enabled = false;
             if (tracerMat == null) tracerMat = new Material(Shader.Find("Sprites/Default"));
             tracer.sharedMaterial = tracerMat; tracer.startColor = new Color(1f, 0.85f, 0.5f, 0.9f); tracer.endColor = new Color(1f, 0.85f, 0.5f, 0f);
             tracer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             gun.SetActive(false);
-            GunInfo = $"권총집 나눔: 높이축 {ax} 총쪽 {(topHi ? "+" : "-")} 손잡이축 {ax2}{(side[ax2] > 0 ? "+" : "-")} / 손에 든 총: 부품 9개(슬라이드 18.5cm, 손잡이 108도)";
+            GunInfo = "콤팩트 9mm 모델(손 · 권총집 같은 모델)";
         }
-        static Material tracerMat, darkMat;
+        static Material tracerMat; static GameObject pistolPrefab;
         const float GunKeyCandela = 2.5f; // 자동 노출이라 밝은 곳에선 거의 검게(밝은 배경에 실루엣), 어두운 곳에선 짙은 회색 면이 드러남(사진으로 1.2 · 4 · 30 · 350cd 비교)
         const uint GunLightLayer = 1u << 2; const int GunLightLayerInt = 1 << 2; // 조명 레이어 2: 총 전용(다른 곳에서 안 씀)
-        Mesh ownedGun, ownedEmpty;
-        void OnDestroy() { if (ownedGun != null) Destroy(ownedGun); if (ownedEmpty != null) Destroy(ownedEmpty); } // 경비마다 만든 메시를 지운다(재질은 에셋을 같이 씀)
 
         bool WantsAim(out Vector3 target)
         {
@@ -226,8 +147,9 @@ namespace ShadowProtocol
             if (gun == null) { if (Time.frameCount % 15 == 0) BuildGun(); if (gun == null) return; } // 장비(권총집)가 붙은 뒤에 만든다
             if (flashT > 0f) { flashT -= Time.deltaTime; if (flashT <= 0f) { flash.intensity = 0f; tracer.enabled = false; } }
             bool want = WantsAim(out Vector3 target);
-            blend = Mathf.MoveTowards(blend, want ? 1f : 0f, Time.deltaTime * 4f);
-            bool drawn = blend > 0.05f && !guard.IsKnockedOut;
+            blend = Mathf.MoveTowards(blend, want ? 1f : 0f, Time.deltaTime * 2.2f); // 뽑아 겨누기까지 0.45초
+            kick = Mathf.MoveTowards(kick, 0f, Time.deltaTime * 6f);
+            bool drawn = blend > ReachEnd && !guard.IsKnockedOut;
             if (gun.activeSelf != drawn) { gun.SetActive(drawn); if (holsterGun != null) holsterGun.SetActive(!drawn); }
             if (!want) { if (aim > 0f && agent != null && agent.isOnNavMesh) agent.isStopped = false; aim = 0f; return; } // 겨누기를 그만두면 다시 쫓는다
             // 겨누는 동안 선다 · 몸을 돌린다
@@ -254,7 +176,7 @@ namespace ShadowProtocol
             bool hit = clear && Random.value < chance;
             Vector3 end = hit ? target : target + Random.insideUnitSphere * 0.9f + (target - from).normalized * 3f;
             tracer.SetPosition(0, from); tracer.SetPosition(1, end); tracer.enabled = true;
-            flash.intensity = 60000f; flashT = 0.06f;
+            flash.intensity = 60000f; flashT = 0.06f; kick = 1f;
             if (shotClip == null) shotClip = MakeShot();
             AudioSource.PlayClipAtPoint(shotClip, from, 1f);
             NoiseSystem.Emit(transform.position, 25f, gameObject);
@@ -267,76 +189,83 @@ namespace ShadowProtocol
             return Physics.Linecast(a, b, out RaycastHit h, ~0, QueryTriggerInteraction.Ignore) && h.collider != null && h.collider.transform.IsChildOf(pc.transform.root);
         }
 
+        /// <summary>뽑는 동작에서 빈손이 허리로 가는 구간의 끝(이때 총이 권총집에서 손으로 옮겨 온다)</summary>
+        const float ReachEnd = 0.4f;
+
         void LateUpdate()
         {
-            if (blend <= 0.01f || upperArm == null || lowerArm == null || hand == null || gun == null || !gun.activeSelf) return;
+            if (blend <= 0.01f || upperArm == null || lowerArm == null || hand == null || gun == null || guard.IsKnockedOut) return;
             var pc = PlayerCombat.Instance;
             if (pc == null) return;
-            Vector3 target = pc.transform.position + Vector3.up * 1.2f;
-            // 왼팔을 어깨 → 목표로 곧게 편다(위팔 · 아래팔 순서로 뼈 방향을 돌림)
-            Vector3 dir = (target - upperArm.position).normalized;
-            Quaternion q1 = Quaternion.FromToRotation(lowerArm.position - upperArm.position, dir);
-            upperArm.rotation = Quaternion.Slerp(Quaternion.identity, q1, blend) * upperArm.rotation;
-            Quaternion q2 = Quaternion.FromToRotation(hand.position - lowerArm.position, dir);
-            lowerArm.rotation = Quaternion.Slerp(Quaternion.identity, q2, blend) * lowerArm.rotation;
-            // 손목 · 손잡이(검토 4차 「손이 반쯤 편 갈퀴 모양이고 손잡이가 손바닥을 뚫음 · 손은 63도 기울었는데 총만 40도 돎」):
-            //  - 총은 똑바로(아래 방향에서 손 쪽으로 최대 15도만 기울임), 손목을 총에 맞춰 돌린다(관절줄 → 손잡이 방향)
-            //  - 쥐는 점 = 관절줄 가운데에서 손바닥 쪽 FistDepth, 손가락 네 개는 손잡이 둘레로 감는다(WrapFingers)
-            Vector3 down = Vector3.ProjectOnPlane(Vector3.down, dir).normalized;
-            Vector3 fist = hand.position + dir * 0.08f;
-            if (idxK != null && litK != null)
-            {
-                Vector3 line = Vector3.ProjectOnPlane(litK.position - idxK.position, dir);
-                if (line.sqrMagnitude > 1e-4f)
-                {
-                    Vector3 ln = line.normalized;
-                    HandTilt = Vector3.Angle(down, ln);
-                    down = Vector3.RotateTowards(down, ln, Mathf.Min(HandTilt, 15f) * Mathf.Deg2Rad, 0f).normalized;
-                    hand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(ln, down), blend) * hand.rotation;
-                }
-                Vector3 mid = (idxK.position + litK.position) * 0.5f;
-                Vector3 palm = midTip != null ? Vector3.ProjectOnPlane(Vector3.ProjectOnPlane(midTip.position - mid, down), dir) : Vector3.zero;
-                fist = mid + (palm.sqrMagnitude > 1e-6f ? palm.normalized * FistDepth : Vector3.zero) - dir * FistBack;
+            float w = Mathf.SmoothStep(0f, 1f, blend / ReachEnd), e = Mathf.SmoothStep(0f, 1f, (blend - ReachEnd) / (1f - ReachEnd));
+            Vector3 target = pc.transform.position + Vector3.up * 1.2f, sh = upperArm.position;
+            float arm = Vector3.Distance(sh, lowerArm.position) + Vector3.Distance(lowerArm.position, hand.position);
+            // 겨눈 손목 자리: 어깨 → 목표 방향, 어깨보다 조금 위(가늠자를 보는 높이). 팔꿈치는 살짝 굽힌다
+            Vector3 at = sh + ((target - sh).normalized * arm + Vector3.up * 0.06f).normalized * (arm * 0.98f);
+            Vector3 dir = (target - at).normalized;
+            // 허리 자리: 권총집(오른쪽 허리) 앞으로 가로질러 간다. 총은 앞 아래를 보고 나온다
+            Vector3 waist = holsterGun.transform.position + transform.forward * 0.24f - transform.right * 0.10f + Vector3.up * 0.06f;
+            Quaternion aimR = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(-7f * kick, 0f, 0f);
+            Quaternion waistR = Quaternion.LookRotation(Vector3.down + transform.forward * 0.6f, transform.forward);
+            Vector3 wrist = Vector3.Lerp(hand.position, Vector3.Lerp(waist, at - dir * (0.02f * kick), e), w);
+            Quaternion handR = hand.rotation, gunR = Quaternion.Slerp(waistR, aimR, e);
+            BendArm(wrist, Vector3.down * 0.8f - transform.right * 0.6f);
+            if (grip == null)
+            {   // 쥔 자세가 없는 손 뼈대: 총만 손 앞에 똑바로 붙인다
+                gun.transform.SetPositionAndRotation(hand.position + gunR * new Vector3(0f, 0.05f, 0.1f), gunR);
+                return;
             }
-            Quaternion R = Quaternion.LookRotation(dir, -down) * Quaternion.Inverse(Quaternion.LookRotation(mMuzzle, -mGripDown));
-            gun.transform.rotation = R;
-            gun.transform.position = fist - R * (mGrip * meshScale);
-            WrapFingers(gun.transform.position + R * gripTopL, R * gripDirL);
-            FistGap = Vector3.Distance(fist, hand.position);
+            // 손목을 돌려 총이 목표를 똑바로 겨누게 하고, 총은 손에 붙어 따라간다. 손가락은 맞춰 둔 자세로
+            Quaternion hr = hand.rotation = Quaternion.Slerp(handR, gunR * Quaternion.Inverse(grip.gunRot), w);
+            gun.transform.SetPositionAndRotation(hand.position + hr * grip.gunPos, hr * grip.gunRot);
+            for (int i = 0; i < fingers.Length; i++) fingers[i].rotation = Quaternion.Slerp(fingers[i].rotation, hr * grip.fingers[i], w);
+        }
+
+        /// <summary>왼손목이 wrist에 오도록 위팔 · 아래팔을 굽힌다. 팔꿈치는 pole 쪽</summary>
+        void BendArm(Vector3 wrist, Vector3 pole)
+        {
+            Vector3 s = upperArm.position; float a = Vector3.Distance(s, lowerArm.position), b = Vector3.Distance(lowerArm.position, hand.position);
+            Vector3 d = wrist - s; float l = Mathf.Clamp(d.magnitude, Mathf.Abs(a - b) + 0.01f, (a + b) * 0.995f); d.Normalize();
+            float x = (a * a - b * b + l * l) / (2f * l), y = Mathf.Sqrt(Mathf.Max(0f, a * a - x * x));
+            Vector3 elbow = s + d * x + Vector3.ProjectOnPlane(pole, d).normalized * y;
+            upperArm.rotation = Quaternion.FromToRotation(lowerArm.position - s, elbow - s) * upperArm.rotation;
+            lowerArm.rotation = Quaternion.FromToRotation(hand.position - lowerArm.position, s + d * l - lowerArm.position) * lowerArm.rotation;
         }
 
         /// <summary>
-        /// 손가락 네 개를 손잡이 둘레로 감는다: 마디마다(첫 · 둘째 · 끝) 손잡이 축 쪽으로 굽히는 각도를 -20~110도에서 찾아,
-        /// 다음 마디(끝 마디는 손가락 끝 어림)가 손잡이 축에서 WrapRadius에 오게 한다. 손잡이 속으로 들어가면 벌점.
+        /// 권총 쥔 자세(2026-12-19): 손 뼈대마다 실제 손 메시와 총 모델로 편집기 밖에서 맞춘 값(파고듦 최대 0.9mm, 검지는 방아쇠 앞, 엄지는 손잡이 뒤를 넘어 반대쪽 옆면, 나머지 셋은 손잡이를 감쌈).
+        /// 매 프레임 어림으로 감던 방식은 엄지가 슬라이드에 걸리고 손가락이 손잡이를 뚫었다. 총 모델을 바꾸면 다시 맞춰야 한다(Tools/PistolGrip).
+        /// 자리(m) · 회전은 모두 왼손 뼈 기준
         /// </summary>
-        void WrapFingers(Vector3 axisPt, Vector3 axisDir)
+        class Grip { public string name; public Vector3 indexL, gunPos; public Quaternion gunRot; public Quaternion[] fingers; }
+        static readonly Grip[] Grips =
         {
-            if (fingers == null) return;
-            float Dist(Vector3 p) => Vector3.ProjectOnPlane(p - axisPt, axisDir).magnitude;
-            float sum = 0f;
-            for (int f = 0; f < 4; f++)
-            {
-                for (int k = 0; k < 3; k++)
-                {
-                    Transform b = fingers[f, k];
-                    Vector3 child = k < 2 ? fingers[f, k + 1].position : b.position + (b.position - fingers[f, 1].position) * 0.75f;
-                    Vector3 seg = child - b.position; if (seg.sqrMagnitude < 1e-8f) continue;
-                    Vector3 toAxis = -Vector3.ProjectOnPlane(b.position - axisPt, axisDir);
-                    Vector3 axis = Vector3.Cross(seg, toAxis); if (axis.sqrMagnitude < 1e-10f) continue;
-                    axis.Normalize();
-                    float best = 0f, bestCost = 1e9f;
-                    for (float a = -20f; a <= 110f; a += 5f)
-                    {
-                        Vector3 c = b.position + Quaternion.AngleAxis(a, axis) * seg;
-                        float dd = Dist(c), cost = Mathf.Abs(dd - WrapRadius) + (dd < WrapRadius - 0.006f ? (WrapRadius - dd) * 4f : 0f) + Mathf.Abs(a) * 0.00002f;
-                        if (cost < bestCost) { bestCost = cost; best = a; }
-                    }
-                    b.rotation = Quaternion.AngleAxis(best * blend, axis) * b.rotation;
-                }
-                Transform d3 = fingers[f, 2];
-                sum += Dist(d3.position + (d3.position - fingers[f, 1].position) * 0.75f);
-            }
-            WrapDist = sum / 4f;
+            new Grip { name = "중무장 경비", indexL = new Vector3(-0.0601f, 0.1271f, -0.0056f),
+                gunPos = new Vector3(-0.0853f, 0.1259f, -0.0302f), gunRot = new Quaternion(-0.4886f, 0.5301f, 0.5682f, 0.3968f),
+                fingers = new[] { // 검지 · 중지 · 약지 · 새끼 · 엄지, 첫 · 둘째 · 끝 마디
+                    new Quaternion(-0.1213f, -0.0052f, -0.0352f, 0.9920f), new Quaternion(-0.4171f, 0.0083f, -0.0141f, 0.9087f), new Quaternion(-0.5408f, 0.0143f, -0.0039f, 0.8410f),
+                    new Quaternion(-0.5742f, 0.0074f, 0.0194f, 0.8184f), new Quaternion(0.9378f, -0.0154f, -0.0492f, -0.3434f), new Quaternion(0.9926f, -0.0179f, -0.0603f, 0.1040f),
+                    new Quaternion(-0.6107f, 0.0268f, -0.0097f, 0.7913f), new Quaternion(-0.6549f, 0.0295f, -0.0054f, 0.7551f), new Quaternion(0.8249f, -0.0399f, -0.0138f, -0.5637f),
+                    new Quaternion(-0.5247f, -0.0226f, 0.0892f, 0.8463f), new Quaternion(-0.6279f, -0.0304f, 0.0908f, 0.7724f), new Quaternion(0.8217f, 0.0463f, -0.0891f, -0.5610f),
+                    new Quaternion(-0.0234f, 0.6388f, -0.5088f, -0.5766f), new Quaternion(0.0293f, 0.7305f, -0.2714f, -0.6260f), new Quaternion(0.0677f, 0.7659f, -0.0796f, -0.6344f) } },
+            new Grip { name = "감독관형 경비", indexL = new Vector3(-0.0334f, 0.0112f, 0.1249f),
+                gunPos = new Vector3(-0.0703f, 0.0404f, 0.1370f), gunRot = new Quaternion(-0.0035f, -0.0224f, 0.7461f, 0.6654f),
+                fingers = new[] { // 검지 · 중지 · 약지 · 새끼 · 엄지, 첫 · 둘째 · 끝 마디
+                    new Quaternion(0.5236f, 0.2433f, 0.2311f, 0.7831f), new Quaternion(0.4954f, 0.2461f, 0.2235f, 0.8026f), new Quaternion(0.3674f, 0.2545f, 0.1879f, 0.8746f),
+                    new Quaternion(0.2487f, 0.2860f, 0.1562f, 0.9121f), new Quaternion(-0.1567f, 0.2652f, 0.0228f, 0.9511f), new Quaternion(-0.5213f, 0.1987f, -0.1102f, 0.8226f),
+                    new Quaternion(0.0602f, 0.0853f, 0.0876f, 0.9907f), new Quaternion(-0.0142f, 0.0798f, 0.0736f, 0.9940f), new Quaternion(-0.2103f, 0.0632f, 0.0346f, 0.9750f),
+                    new Quaternion(0.0245f, -0.2316f, 0.0738f, 0.9697f), new Quaternion(-0.0129f, -0.2343f, 0.0777f, 0.9690f), new Quaternion(-0.1502f, -0.2416f, 0.0908f, 0.9544f),
+                    new Quaternion(0.3193f, 0.0795f, 0.1944f, 0.9241f), new Quaternion(0.3626f, 0.1351f, 0.0589f, 0.9202f), new Quaternion(0.3493f, 0.1172f, 0.1035f, 0.9239f) } }
+        };
+
+        /// <summary>손 뼈대에 맞는 자세: 손목 → 검지 첫 관절 자리로 가린다(2cm 안). 없으면 null(손가락은 그대로 두고 총만 손에 붙임)</summary>
+        static Grip FindGrip(Transform hand, Transform index)
+        {
+            if (hand == null || index == null) return null;
+            Vector3 l = Quaternion.Inverse(hand.rotation) * (index.position - hand.position);
+            foreach (var g in Grips) if (Vector3.Distance(l, g.indexL) < 0.02f) return g;
+            Debug.LogWarning($"[ShadowProtocol] 권총 쥔 자세가 없는 손 뼈대: {hand.root.name}, 검지 자리 {l}");
+            return null;
         }
 
         /// <summary>짧은 총성: 처음 3ms 날카로운 잡음 + 120Hz 쿵 + 짧은 꼬리(0.35초)</summary>

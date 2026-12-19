@@ -89,6 +89,7 @@ namespace ShadowProtocol.EditorTools
             if (!AssetDatabase.IsValidFolder("Assets/ShadowProtocol/Resources/GuardGear")) AssetDatabase.CreateFolder("Assets/ShadowProtocol/Resources", "GuardGear");
             foreach (var n in Items)
             {
+                if (n == "SP_GuardHolster") continue; // 권총집 프리팹은 2026-12-19부터 메뉴 Guard Pistol Assets가 만든다(옛 FBX는 위 축 맞춤에만 쓴다)
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>($"{Dir}/{n}.fbx");
                 if (model == null) continue;
                 var root = new GameObject(n);

@@ -1,0 +1,16 @@
+            new Grip { name = "중무장 경비", indexL = new Vector3(-0.0601f, 0.1271f, -0.0056f),
+                gunPos = new Vector3(-0.0853f, 0.1259f, -0.0302f), gunRot = new Quaternion(-0.4886f, 0.5301f, 0.5682f, 0.3968f),
+                fingers = new[] { // 검지 · 중지 · 약지 · 새끼 · 엄지, 첫 · 둘째 · 끝 마디
+                    new Quaternion(-0.1213f, -0.0052f, -0.0352f, 0.9920f), new Quaternion(-0.4171f, 0.0083f, -0.0141f, 0.9087f), new Quaternion(-0.5408f, 0.0143f, -0.0039f, 0.8410f),
+                    new Quaternion(-0.5742f, 0.0074f, 0.0194f, 0.8184f), new Quaternion(0.9378f, -0.0154f, -0.0492f, -0.3434f), new Quaternion(0.9926f, -0.0179f, -0.0603f, 0.1040f),
+                    new Quaternion(-0.6107f, 0.0268f, -0.0097f, 0.7913f), new Quaternion(-0.6549f, 0.0295f, -0.0054f, 0.7551f), new Quaternion(0.8249f, -0.0399f, -0.0138f, -0.5637f),
+                    new Quaternion(-0.5247f, -0.0226f, 0.0892f, 0.8463f), new Quaternion(-0.6279f, -0.0304f, 0.0908f, 0.7724f), new Quaternion(0.8217f, 0.0463f, -0.0891f, -0.5610f),
+                    new Quaternion(-0.0234f, 0.6388f, -0.5088f, -0.5766f), new Quaternion(0.0293f, 0.7305f, -0.2714f, -0.6260f), new Quaternion(0.0677f, 0.7659f, -0.0796f, -0.6344f) } },
+            new Grip { name = "감독관형 경비", indexL = new Vector3(-0.0334f, 0.0112f, 0.1249f),
+                gunPos = new Vector3(-0.0703f, 0.0404f, 0.1370f), gunRot = new Quaternion(-0.0035f, -0.0224f, 0.7461f, 0.6654f),
+                fingers = new[] { // 검지 · 중지 · 약지 · 새끼 · 엄지, 첫 · 둘째 · 끝 마디
+                    new Quaternion(0.5236f, 0.2433f, 0.2311f, 0.7831f), new Quaternion(0.4954f, 0.2461f, 0.2235f, 0.8026f), new Quaternion(0.3674f, 0.2545f, 0.1879f, 0.8746f),
+                    new Quaternion(0.2487f, 0.2860f, 0.1562f, 0.9121f), new Quaternion(-0.1567f, 0.2652f, 0.0228f, 0.9511f), new Quaternion(-0.5213f, 0.1987f, -0.1102f, 0.8226f),
+                    new Quaternion(0.0602f, 0.0853f, 0.0876f, 0.9907f), new Quaternion(-0.0142f, 0.0798f, 0.0736f, 0.9940f), new Quaternion(-0.2103f, 0.0632f, 0.0346f, 0.9750f),
+                    new Quaternion(0.0245f, -0.2316f, 0.0738f, 0.9697f), new Quaternion(-0.0129f, -0.2343f, 0.0777f, 0.9690f), new Quaternion(-0.1502f, -0.2416f, 0.0908f, 0.9544f),
+                    new Quaternion(0.3193f, 0.0795f, 0.1944f, 0.9241f), new Quaternion(0.3626f, 0.1351f, 0.0589f, 0.9202f), new Quaternion(0.3493f, 0.1172f, 0.1035f, 0.9239f) } }

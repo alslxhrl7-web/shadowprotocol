@@ -1,0 +1,5 @@
+*.json
+*.npz
+*.obj
+*.png
+__pycache__/
