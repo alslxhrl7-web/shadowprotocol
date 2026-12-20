@@ -15,7 +15,8 @@ namespace ShadowProtocol.Chapters
     public static class NightLayout
     {
         public static readonly Vector3 Night1Start = new Vector3(-52f, 0f, 14f);
-        public static readonly Vector3 Night2Start = new Vector3(-19.5f, 0f, -1f);
+        // 2026-12-20: 하역문 정면(-19.5, -1)은 홀 통로 경비가 열린 문으로 보고 다가왔다 → 문 북쪽 벽 뒤
+        public static readonly Vector3 Night2Start = new Vector3(-18.5f, 0f, 5.6f);
         public static readonly Vector3 Night3Start = new Vector3(-19f, 0f, 12.9f);
 
         static readonly List<GameObject> spawned = new List<GameObject>();
@@ -33,16 +34,20 @@ namespace ShadowProtocol.Chapters
                     Shutter("Shutter_LoadingDoor", new Vector3(-15.35f, 2.2f, -1f), new Vector3(0.25f, 4.4f, 4.3f));
                     Shutter("Shutter_Vent", new Vector3(-15.35f, 0.65f, -7.9f), new Vector3(0.25f, 1.4f, 1.5f));
                     Shutter("Shutter_AnnexWest", new Vector3(-15.35f, 1.25f, 12.9f), new Vector3(0.25f, 2.5f, 2f));
-                    Reroute("Guard_West", new Vector3(-47f, 0f, 10f), new Vector3(-47f, 0f, -6f), new Vector3(-53f, 0f, 2f));
+                    // 2026-12-20: 북쪽 끝 10 → 0. 시작 자리 (-52, 14)에서 6.4m라 가끔 시작 5초 만에 들켜 쓰러졌다(시야 11.6). 
+                    // 같은 날 걸어서 시험: 문(-46, -4.4) 앞만 맴돌면 피해서 지나갈 틈이 2분 동안 없었다 → 남쪽 오토바이 쪽까지 크게 돌아 문이 비는 때를 만든다
+                    Reroute("Guard_West", new Vector3(-48f, 0f, -14f), new Vector3(-53f, 0f, -14f), new Vector3(-53f, 0f, -2f), new Vector3(-48f, 0f, 0f));
                     Reroute("Guard_Center", new Vector3(-33f, 0f, 8f), new Vector3(-24f, 0f, 10f), new Vector3(-22f, 0f, -12f), new Vector3(-33f, 0f, -12f));
+                    Rename("Guard_West", "부두 경비"); Rename("Guard_Center", "야드 순찰 경비"); // 홀 경비 둘이 이 밤엔 밖을 돈다
                     if (!fromCheckpoint) MovePlayer(Night1Start, 180f);
                     break;
                 case ChapterId.Night2Hall:
                     Shutter("Shutter_AnnexWest", new Vector3(-15.35f, 1.25f, 12.9f), new Vector3(0.25f, 2.5f, 2f));
                     // 실내 밤: 야드 경비(원래 x=-19 남북 순찰 — 하역문 밖 시작 지점을 그대로 지나감)를 홀 서쪽 통로로
-                    Reroute("Guard_Yard", new Vector3(-12f, 0f, 8f), new Vector3(-12f, 0f, -8f), new Vector3(-9f, 0f, -8f), new Vector3(-9f, 0f, 8f));
+                    Reroute("Guard_Yard", new Vector3(-12f, 0f, 4f), new Vector3(-12f, 0f, -8f), new Vector3(-9f, 0f, -8f), new Vector3(-9f, 0f, 4f)); // 2026-12-20: 북쪽 끝 8 → 4. 사무동 문(-5.3, 9.5) 4m 앞에서 돌아서 지나갈 틈이 거의 없었다
+                    Rename("Guard_Yard", "홀 통로 경비");
                     MoveExtraction(Night2Start);
-                    if (!fromCheckpoint) MovePlayer(Night2Start, 90f);
+                    if (!fromCheckpoint) MovePlayer(Night2Start, 150f);
                     break;
                 case ChapterId.Night3Vault:
                     // 원래 순찰(-19,-17)→(-19,17)→(-31,17)이 사무동 서쪽 문 앞 시작 지점을 지나간다 → 야드 남쪽 고리만(2026-12-20: 북쪽 끝 3 → -4. 3이면 시작 자리까지 9.9m라 시야 12.8m에 들어 가끔 시작하자마자 들켰다)
@@ -142,6 +147,12 @@ namespace ShadowProtocol.Chapters
             if (hd == null) hd = lamp.AddComponent<HDAdditionalLightData>();
             hd.affectsVolumetric = false;
             spawned.Add(lamp);
+        }
+
+        /// <summary>자리가 바뀐 경비의 호출 부호도 맞춘다(결과 화면에 「홀 서쪽 경비 (야드 북쪽)」처럼 이름과 장소가 어긋났다). 용역은 그대로</summary>
+        static void Rename(string guardName, string sign)
+        {
+            foreach (var g in GuardAI.All) if (g != null && g.gameObject.name == guardName && !g.callSign.StartsWith("용역")) g.callSign = sign;
         }
 
         static void Reroute(string guardName, params Vector3[] pts)

@@ -64,7 +64,7 @@ namespace ShadowProtocol
         readonly Queue<KeyValuePair<string, float>> radioQueue = new Queue<KeyValuePair<string, float>>();
         float radioTimer, tutorialTimer;
 
-        Text resultTitle, resultStats, resultGrade, resultGradeTitle, resultLog, resultChallenges, resultBest;
+        Text resultTitle, resultStats, resultValues, resultGrade, resultGradeTitle, resultLog, resultChallenges, resultBest;
         // 화면 겹침 정리(2026-12-12): 경비 방향 표시가 피해 갈 HUD 칸, 글 길이에 맞춰 늘어나는 목표 칸
         RectTransform objectiveFrame, gaugeFrameRt, minimapFrameRt, legendRt, statusFrameRt, radioRt, tutorialRt, bannerRt;
         const float ObjectiveMinHeight = 78f;
@@ -112,8 +112,47 @@ namespace ShadowProtocol
             }
         }
 
+        // ---------------- 사진 카드(2026-12-20): 첫째 밤 기록판 사진 · 둘째 밤 열쇠 본 ----------------
+        RectTransform photoRt; CanvasGroup photoGroup; RawImage photoImg; Text photoCap; Image flashImg; float photoAge = -1f, flashT;
+        const float PhotoW = 470f, PhotoH = 400f, PhotoStay = 6.5f;
+
+        public void ShowPhotoCard(Texture tex, string caption, bool flash)
+        {
+            if (photoRt == null || tex == null) return;
+            photoImg.texture = tex; photoCap.text = caption; photoAge = 0f;
+            noteAge = -1f; // 쪽지 카드와 같은 자리
+            if (flash) flashT = 0.35f;
+        }
+
+        void UpdatePhotoCard(float dt)
+        {
+            if (photoGroup == null) return;
+            flashT = Mathf.Max(0f, flashT - dt);
+            flashImg.color = new Color(1f, 1f, 1f, flashT / 0.35f * 0.55f);
+            var gmp = GameManager.Instance;
+            if (photoAge < 0f || (gmp != null && gmp.Flow != GameManager.FlowState.Playing)) { photoGroup.alpha = 0f; return; } // 일시정지 조작표와 겹치지 않게
+            photoAge += dt;
+            if (photoAge >= PhotoStay) { photoAge = -1f; photoGroup.alpha = 0f; return; }
+            float e = 1f - Mathf.Clamp01(photoAge / 0.3f); e = 1f - e * e * e;
+            photoRt.anchoredPosition = new Vector2(NoteRestX + (1f - e) * (PhotoW + 60f), NoteY);
+            photoGroup.alpha = Mathf.Clamp01(photoAge / 0.1f) * Mathf.Clamp01((PhotoStay - photoAge) / NoteFade);
+        }
+
+        void BuildPhotoCard(Transform h)
+        {
+            Vector2 right = new Vector2(1f, 0.5f), top = new Vector2(0.5f, 1f), mid = new Vector2(0.5f, 0.5f);
+            flashImg = Panel("Flash", h, mid, mid, Vector2.zero, new Vector2(4000f, 2400f), new Color(1f, 1f, 1f, 0f));
+            var card = Panel("PhotoCard", h, right, right, new Vector2(NoteRestX, NoteY), new Vector2(PhotoW, PhotoH), new Color(0.9f, 0.9f, 0.87f, 1f));
+            photoRt = card.rectTransform; photoRt.localRotation = Quaternion.Euler(0f, 0f, -1.6f);
+            photoGroup = card.gameObject.AddComponent<CanvasGroup>(); photoGroup.alpha = 0f; photoGroup.blocksRaycasts = false; photoGroup.interactable = false;
+            var rt = NewRect("Shot", card.transform, top, top, new Vector2(0f, -14f), new Vector2(PhotoW - 28f, 300f));
+            photoImg = rt.gameObject.AddComponent<RawImage>(); photoImg.raycastTarget = false;
+            photoCap = PaperLabel(card.transform, "", 20, new Color(0.14f, 0.13f, 0.12f), TextAnchor.MiddleCenter, 322f, 64f, FontStyle.Bold);
+        }
+
         void UpdateNoteCard(float dt)
         {
+            UpdatePhotoCard(dt);
             if (noteGroup == null) return;
             if (noteAge < 0f) { if (noteGroup.alpha != 0f) noteGroup.alpha = 0f; return; }
             noteAge += dt;
@@ -322,9 +361,9 @@ namespace ShadowProtocol
                 int n = tools.Throwables;
                 string kind = n > 0 ? ThrowablePickup.KindName(tools.NextKind) : "-";
                 throwText.text = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat
-                    ? "<color=#FF8A70>전투 중</color>   좌클릭 주먹(기절) · Space 구르기 · 우클릭 막기(직전에 누르면 반격)"
+                    ? "<color=#FF8A70>전투 중</color>   좌클릭 베기(기절) · E 숨통 끊기(죽임) · Space 구르기 · 우클릭 막기"
                     : !PlayerTools.ThrowingEnabled
-                    ? "<color=#9FC>Z 휘파람</color> 경비 부르기 · <color=#9FC>E</color> 등 뒤에서 암살 · <color=#9FC>F</color> 쓰러진 경비 끌기"
+                    ? "<color=#9FC>Z 휘파람</color> 경비 부르기 · " + (string.IsNullOrEmpty(tools.Prompt) && !Chapters.ChapterObjective.AnyBusy ? "<color=#9FC>E</color> 등 뒤에서 암살 · " : "") + "<color=#9FC>F</color> 쓰러진 경비 끌기" // 가운데에 [E] 안내가 뜨면 E 설명은 하나만
                     : n > 0
                     ? $"던질 물건 <b>{n}/{tools.maxThrowables}</b> ({kind})   <color=#9FC>우클릭 조준 · 좌클릭 던지기 · G</color>"
                     : $"던질 물건 <b>0/{tools.maxThrowables}</b>   <color=#889>바닥의 병·캔을 주울 수 있다</color>";
@@ -359,6 +398,7 @@ namespace ShadowProtocol
             bool cardUp = storyTimer > 0.3f;
             if (tutorialTimer > 0f && !cardUp) tutorialTimer -= dt;
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = Mathf.Min(tutorialTimer, 0.5f); // 전투 중엔 잠입 도움말을 걷는다
+            if (Chapters.ChapterObjective.AnyBusy) cardUp = true; // 기록판 · 열쇠함을 들여다보는 동안
             tutorialGroup.alpha = cardUp ? 0f : Mathf.Clamp01(tutorialTimer / 0.5f);
 
             UpdateNoteCard(dt);
@@ -499,6 +539,7 @@ namespace ShadowProtocol
             if (tutorialGroup != null && tutorialGroup.alpha > 0.05f) AddHudRect(tutorialRt, "도움말");
             if (bannerGroup != null && bannerGroup.alpha > 0.05f) AddHudRect(bannerRt, "배너");
             if (noteGroup != null && noteGroup.alpha > 0.05f) AddHudRect(noteCardRt, "쪽지 카드");
+            if (photoGroup != null && photoGroup.alpha > 0.05f) AddHudRect(photoRt, "사진 카드");
             return hudRects;
         }
 
@@ -621,7 +662,8 @@ namespace ShadowProtocol
             // 밤 결과는 뒤 3D 장면(바짝 붙은 물체 등)이 비치지 않게 더 어둡게. 결말은 장면이 보이게 그대로
             var rsImg = resultScreen != null ? resultScreen.GetComponent<Image>() : null;
             if (rsImg != null) rsImg.color = new Color(0f, 0f, 0f, won && night ? 0.95f : 0.62f);
-            resultTitle.color = !won ? new Color(1f, 0.35f, 0.3f) : StoryDirector.Bloody ? new Color(1f, 0.42f, 0.36f) : new Color(0.4f, 1f, 0.6f);
+            // 2026-12-20: 밤을 무사히 끝냈으면 죽인 수와 상관없이 성공색(빨간 제목이 실패처럼 보였다). 죽인 수는 아래 줄에서만 빨갛게
+            resultTitle.color = !won ? new Color(1f, 0.35f, 0.3f) : !night && StoryDirector.Bloody ? new Color(1f, 0.42f, 0.36f) : new Color(0.4f, 1f, 0.6f);
             string g = gm.Grade;
             // 2026-12-12: 실패면 등급("-")을 200 크기로 그려 흰 막대만 떴다 → 등급 칸을 통째로 숨긴다
             resultGrade.gameObject.SetActive(won);
@@ -629,13 +671,19 @@ namespace ShadowProtocol
             resultGrade.text = g;
             resultGrade.color = g == "S" ? new Color(1f, 0.85f, 0.3f) : g == "A" ? new Color(0.4f, 1f, 0.6f) : g == "B" ? Accent : new Color(0.8f, 0.8f, 0.85f);
             string undetected = gm.Detections == 0 ? "<color=#7CFFB0>예 (한 번도 들키지 않음)</color>" : "아니오";
+            // 둘째 밤부터는 이번 밤 수 옆에 사흘 누적을 나란히(아르고스 판정은 누적 기준이라 숫자가 두 벌로 보였다)
+            int allK = Chapters.ChapterRunner.CampaignKillsIncludingNow, allKo = Chapters.ChapterRunner.CampaignKnockoutsIncludingNow;
+            bool later = Chapters.ChapterRunner.Campaign && (int)Chapters.ChapterRunner.Active > 1;
+            string sumK = later ? $"   <color=#8FB8C8>(지금까지 모두 {allK}명)</color>" : "", sumKo = later ? $"   <color=#8FB8C8>(지금까지 모두 {allKo}명)</color>" : "";
             resultStats.text =
-                $"시간            <b>{FormatTime(gm.Elapsed)}</b>\n" +
-                $"발각 횟수       <b>{gm.Detections}</b>\n" +
-                $"죽인 경비       <b>{(KillLedger.Kills > 0 ? "<color=#FF6A5A>" + KillLedger.Kills + "</color>" : "0")}</b>\n" +
-                $"기절시킨 경비   <b>{KillLedger.Knockouts}</b>\n" +
-                $"미발각          <b>{undetected}</b>\n" +
-                (won ? $"점수            <b>{gm.Score}</b>" : $"사유            <b>{gm.CaughtBy}에게 {gm.LostReason}</b>");
+                "시간\n발각 횟수\n죽인 경비\n기절시킨 경비\n미발각\n" + (won ? "점수" : "사유");
+            resultValues.text = // 값은 따로 한 칸(빈칸으로 맞추면 글자 폭이 달라 줄이 어긋났다)
+                $"<b>{FormatTime(gm.Elapsed)}</b>\n" +
+                $"<b>{gm.Detections}</b>\n" +
+                $"<b>{(KillLedger.Kills > 0 ? "<color=#FF6A5A>" + KillLedger.Kills + "</color>" : "0")}</b>{sumK}\n" +
+                $"<b>{KillLedger.Knockouts}</b>{sumKo}\n" +
+                $"<b>{undetected}</b>\n" +
+                (won ? $"<b>{gm.Score}</b>" : $"<b>{gm.CaughtBy}에게 {gm.LostReason}</b>");
             var hist = PlayerBehaviorLog.History;
             var lines = new List<string>();
             for (int i = Mathf.Max(0, hist.Count - 5); i < hist.Count; i++) lines.Add(hist[i]);
@@ -1006,6 +1054,7 @@ namespace ShadowProtocol
             Panel("TutAccent", tutBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 130f), new Color(1f, 0.85f, 0.3f));
             tutorialText = Label(tutBg.transform, "", 21, Color.white, TextAnchor.MiddleLeft, mid, mid, new Vector2(6f, 0f), new Vector2(570f, 124f));
 
+            BuildPhotoCard(h);
             BuildNoteCard(h); // 쪽지 카드(오른쪽 가운데, 2026-12-14)
         }
 
@@ -1177,7 +1226,7 @@ namespace ShadowProtocol
                 "<b><color=#59D9FF>기본 조작</color></b>\n" +
                 "WASD 이동 · Shift 달리기 · Ctrl/C 앉기(앉은 채 이동 = 앉아 걷기)\n" +
                 "E 등 뒤에서 암살 · Q 고스트 비전 · Esc 일시정지\n" +
-                "<color=#FF8A70>칼은 죽이고, 주먹은 기절시킨다. 죽인 수가 결말을 가른다.</color>\n\n" +
+                "<color=#FF8A70>등 뒤 암살과 숨통 끊기(E)는 죽인다. 맞서 싸워 벤 경비는 기절한다. 죽인 수가 결말을 가른다.</color>\n\n" +
                 "<color=#8FA3AE>무장 경비 6명(진압봉 · 권총). 나머지는 현장에서 직접 알아낼 것.</color>",
                 26, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(50f, -130f), new Vector2(860f, 700f));
             float mw = 660f, mh = mw * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
@@ -1212,17 +1261,36 @@ namespace ShadowProtocol
 
         void BuildPause()
         {
-            pauseScreen = Screen("PauseScreen", new Color(0f, 0f, 0f, 0.55f));
+            pauseScreen = Screen("PauseScreen", new Color(0f, 0f, 0f, 0.93f)); // 0.55는 뒤의 노란 구역 표지 · 전등이 글자 위로 비쳤다(선형 색 공간)
             var c = new Vector2(0.5f, 0.5f);
-            var f = Panel("PauseFrame", pauseScreen.transform, c, c, Vector2.zero, new Vector2(560f, 640f), PanelColor).transform; // 크레딧 버튼을 빼며 한 칸(80) 줄임
+            var f = Panel("PauseFrame", pauseScreen.transform, c, c, new Vector2(-310f, 0f), new Vector2(560f, 640f), PanelColor).transform; // 크레딧 버튼을 빼며 한 칸(80) 줄임
             Vector2 top = new Vector2(0.5f, 1f);
-            Label(f, "일시정지", 48, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -50f), new Vector2(500f, 70f), FontStyle.Bold);
+            Label(f, "일시정지", 48, Accent, TextAnchor.MiddleCenter, top, top, new Vector2(0f, -34f), new Vector2(500f, 70f), FontStyle.Bold);
             MakeButton(f, "계속하기", top, new Vector2(0f, -150f), new Vector2(420f, 64f), () => GameManager.Instance?.Resume());
             MakeButton(f, "설정", top, new Vector2(0f, -230f), new Vector2(420f, 64f), () => { settingsOpen = true; RefreshSettingsControls(); });
             pauseCheckpoint = MakeButton(f, "체크포인트에서 재시작", top, new Vector2(0f, -310f), new Vector2(420f, 64f), () => GameManager.Instance?.Restart());
             MakeButton(f, "처음부터 다시", top, new Vector2(0f, -390f), new Vector2(420f, 64f), () => GameManager.Instance?.RestartFromBeginning());
             // 2026-12-14: 크레딧(제작 도구·공정 글) 버튼을 뺐다
             MakeButton(f, "타이틀로", top, new Vector2(0f, -470f), new Vector2(420f, 64f), () => GameManager.Instance?.QuitToTitle());
+            // 2026-12-20: 조작표 한 장. 브리핑은 짧게 두고, 들킨 순간 무엇을 눌러야 하는지는 여기서 언제든 본다
+            var kf = Panel("PauseControls", pauseScreen.transform, c, c, new Vector2(310f, 0f), new Vector2(600f, 640f), PanelColor).transform;
+            Label(kf, "조작", 34, Accent, TextAnchor.MiddleLeft, top, top, new Vector2(0f, -34f), new Vector2(520f, 50f), FontStyle.Bold);
+            float ky = -96f;
+            foreach (var (head, rows) in new[]
+            {
+                ("움직임", new[] { ("WASD", "이동"), ("Shift", "달리기(소리가 크다)"), ("Ctrl / C", "앉기"), ("Space", "뛰어넘기 · 올라가기") }),
+                ("숨어서", new[] { ("E", "등 뒤 암살(죽임) · 살펴보기 · 목표 하기"), ("F", "쓰러진 경비 끌기"), ("Z", "휘파람으로 부르기"), ("Q", "고스트 비전"), ("Tab", "위에서 보기") }),
+                ("들켰을 때", new[] { ("좌클릭", "베기(기절)"), ("우클릭", "막기 · 직전에 누르면 반격"), ("Space", "구르기"), ("E", "비틀거리는 경비 숨통 끊기(죽임)") }),
+            })
+            {
+                Label(kf, head, 20, new Color(1f, 0.78f, 0.5f), TextAnchor.MiddleLeft, top, top, new Vector2(0f, ky), new Vector2(520f, 28f), FontStyle.Bold); ky -= 32f;
+                foreach (var (key, what) in rows)
+                {
+                    Label(kf, key, 20, new Color(0.6f, 1f, 0.8f), TextAnchor.MiddleLeft, top, top, new Vector2(-200f, ky), new Vector2(120f, 28f), FontStyle.Bold);
+                    Label(kf, what, 20, Color.white, TextAnchor.MiddleLeft, top, top, new Vector2(70f, ky), new Vector2(380f, 28f)); ky -= 30f;
+                }
+                ky -= 12f;
+            }
             Label(f, "P / Esc : 계속", 20, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 30f), new Vector2(500f, 30f));
         }
 
@@ -1369,8 +1437,10 @@ namespace ShadowProtocol
             resultGrade = Label(f, "S", 200, Color.white, TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -80f), new Vector2(260f, 240f), FontStyle.Bold);
             // 2026-12-11: 결말 문구 칸(위) 추가 → 기록·AI 기록을 아래로, 창 780 → 920
             resultStory = Label(f, "", 21, new Color(0.9f, 0.92f, 0.95f), TextAnchor.UpperLeft, tl, tl, new Vector2(64f, -128f), new Vector2(780f, 130f));
-            resultStats = Label(f, "", 28, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -270f), new Vector2(760f, 250f));
-            resultLog = Label(f, "", 19, new Color(0.8f, 0.88f, 0.92f), TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -540f), new Vector2(770f, 190f));
+            resultStats = Label(f, "", 28, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -230f), new Vector2(200f, 250f));
+            resultStats.color = new Color(0.72f, 0.82f, 0.88f);
+            resultValues = Label(f, "", 28, Color.white, TextAnchor.UpperLeft, tl, tl, new Vector2(290f, -230f), new Vector2(560f, 250f));
+            resultLog = Label(f, "", 21, new Color(0.8f, 0.88f, 0.92f), TextAnchor.UpperLeft, tl, tl, new Vector2(70f, -500f), new Vector2(780f, 270f));
             // 2026-12-11 도전 과제·최고 기록(등급 아래 오른쪽 칸). 로그 폭 1050 → 770
             resultChallenges = Label(f, "", 19, Color.white, TextAnchor.UpperLeft, tr, tr, new Vector2(-30f, -330f), new Vector2(300f, 420f));
             resultBest = Label(f, "", 17, new Color(0.75f, 0.85f, 0.9f), TextAnchor.UpperCenter, tr, tr, new Vector2(-60f, -300f), new Vector2(260f, 28f));
@@ -1381,7 +1451,7 @@ namespace ShadowProtocol
             resultNext.gameObject.SetActive(false);
             resultRestart = MakeButton(f, "처음부터 다시", b, new Vector2(0f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.RestartFromBeginning());
             MakeButton(f, "타이틀로", b, new Vector2(370f, 70f), new Vector2(340f, 64f), () => GameManager.Instance?.QuitToTitle());
-            Label(f, "R : 다시 시도", 18, new Color(0.6f, 0.7f, 0.75f), TextAnchor.MiddleRight, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-40f, 20f), new Vector2(300f, 26f));
+            Label(f, "R : 다시 하기", 18, new Color(0.6f, 0.7f, 0.75f), TextAnchor.MiddleRight, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-40f, 8f), new Vector2(300f, 26f));
         }
     
 

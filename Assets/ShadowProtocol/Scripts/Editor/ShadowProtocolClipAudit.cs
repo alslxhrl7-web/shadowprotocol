@@ -170,6 +170,7 @@ namespace ShadowProtocol.EditorTools
                 float depth = -Vector3.Dot(p - wv, wn);
                 if (depth > worst) { worst = depth; wp = p; }
             }
+            if (worst > 0.02f) { var ci = an.GetCurrentAnimatorClipInfo(0); var pcb = PlayerCombat.Instance; curNote = $"동작 {(ci.Length > 0 ? ci[0].clip.name : "-")} {an.GetCurrentAnimatorStateInfo(0).normalizedTime:0.00}, 전투 {(pcb != null && pcb.InCombat)}, 판 끝남 {GameManager.IsOver}"; }
             if (worst > 0.02f) Add(knife, "칼날 ↔ 몸", wp, worst);
         }
     }

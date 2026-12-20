@@ -61,9 +61,15 @@ namespace ShadowProtocol.Chapters
                 foreach (var rend in g.GetComponentsInChildren<Renderer>())
                 {
                     if (rend is ParticleSystemRenderer || rend.gameObject.name.StartsWith("GuardGear_")) continue;
-                    rend.GetPropertyBlock(block);
-                    block.SetColor("_BaseColor", new Color(0.62f, 0.66f, 0.5f, 1f));
-                    rend.SetPropertyBlock(block);
+                    // 2026-12-20: 색을 덮어쓰면 검은 권총 · 권총집이 밝은 올리브색으로 빛났다 → 재질마다 원래 색에 곱한다
+                    var mats = rend.sharedMaterials;
+                    for (int i = 0; i < mats.Length; i++)
+                    {
+                        if (mats[i] == null || !mats[i].HasProperty("_BaseColor")) continue;
+                        rend.GetPropertyBlock(block, i);
+                        block.SetColor("_BaseColor", mats[i].GetColor("_BaseColor") * new Color(0.62f, 0.66f, 0.5f, 1f));
+                        rend.SetPropertyBlock(block, i);
+                    }
                 }
             }
             AlertLevel = (int)night > 1 ? AlertLevelFor(night) : 0;

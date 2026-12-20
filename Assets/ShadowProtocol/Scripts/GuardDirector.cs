@@ -238,7 +238,7 @@ namespace ShadowProtocol
                 for (int i = 0; i < scale.Length; i++) scale[i] = g.designWaitScale != null && i < g.designWaitScale.Length ? g.designWaitScale[i] : 1f;
                 scale[bestI] = Mathf.Max(scale[bestI], heatWaitScale);
                 g.pointWaitScale = scale;
-                Log($"순찰 가중치: {g.callSign} → {ZoneName(g.patrolPoints[bestI].position)} 지점 대기 {heatWaitScale:0.#}배 (히트 {bestHeat:0}초)");
+                Log($"순찰 강화: {g.callSign} → {ZoneName(g.patrolPoints[bestI].position)} 지점 대기 {heatWaitScale:0.#}배 (침입자가 머문 시간 {bestHeat:0}초)");
             }
         }
 
@@ -381,7 +381,7 @@ namespace ShadowProtocol
         void OnKnockedOut(GuardAI g)
         {
             if (!pendingChecks.Contains(g)) pendingChecks.Add(g);
-            Log($"기절: {g.callSign} ({ZoneName(g.transform.position)}) — {koCheckDelay:0}초 뒤 무전 확인 예정");
+            Log($"{(g.IsDead ? "죽음" : "기절")}: {g.callSign}, {ZoneName(g.transform.position)}에서 — {koCheckDelay:0}초 뒤 무전 확인 예정");
         }
 
         void DispatchCheck(GuardAI ko)

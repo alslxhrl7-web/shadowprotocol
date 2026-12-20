@@ -11,7 +11,7 @@ namespace ShadowProtocol
     /// 5판: 화면(밤 항구·레이저·무장 경비)의 무게에 맞춰 목표를 "아침 9시에 폐기될 사고 기록"으로 바꿨다(사용자 지시 2026-12-11).
     /// 게임 장치와 이야기를 묶는다: 적응형 경비 AI가 플레이어 행동을 배울수록 침입자를 좁혀 가고(미확인 → 내부 구조를 아는 자 → 전문 침입자),
     /// 금고에서 GHOST-7이라고 맞힌다. 그 기록을 지우지 않고 남긴 것도 아르고스였다.
-    /// 6판(2026-12-14, 사용자 "그냥 19세로 가자" · "이야기줄거리도 바꾸고"): 칼 = 죽임, 주먹 = 기절(KillLedger).
+    /// 6판(2026-12-14, 사용자 "그냥 19세로 가자" · "이야기줄거리도 바꾸고"): 등 뒤 암살 · 숨통 끊기(E) = 죽임, 전투 베기 = 기절(KillLedger).
     /// 마더는 살인을 시키지도 막지도 않고, 아르고스는 죽인 수를 그대로 기록해 판정한다.
     /// 결말은 기록을 보낼 곳(선택 1·2) × 죽인 수(0명 = 유령, 1명 이상 = 피의 밤)로 갈린다.
     /// </summary>
@@ -216,12 +216,12 @@ namespace ShadowProtocol
                 if (lastKills >= 3) StartCoroutine(Lines("kill3", 1.6f, (Mother + "셋. ……나도 세고 있어.", 3.5f)));
                 AddCertainty(9, "경비를 칼로 살해 — 급소 한 번", "kill");
             }
-            // 주먹 = 기절(KillLedger.Knockouts). 기절한 경비는 이 판 안에서 다시 일어나지 않는다(깨어나는 기능 없음 — GuardAI.IsDead 주석).
+            // 전투 베기 = 기절(KillLedger.Knockouts). 기절한 경비는 이 판 안에서 다시 일어나지 않는다(깨어나는 기능 없음 — GuardAI.IsDead 주석).
             // 그래서 대사는 깨어남을 예고하지 않는다. 칼과의 차이는 마더가 세지 않는 것 · 아르고스 판정 · 결말 장면(구급차가 오는가)으로 드러난다
             if (KillLedger.Knockouts > lastKo)
             {
                 lastKo = KillLedger.Knockouts;
-                StartCoroutine(Lines("ko1", 1.4f, (Mother + "주먹으로 눕혔어? 숨은 붙어 있네. ……그건 안 셀게.", 5f)));
+                StartCoroutine(Lines("ko1", 1.4f, (Mother + "베고도 숨은 붙여 뒀네. ……그건 안 셀게.", 5f)));
                 AddCertainty(7, "경비를 죽이지 않고 쓰러뜨림", "ko");
             }
             // 첫 발각

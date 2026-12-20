@@ -21,7 +21,7 @@ namespace ShadowProtocol.EditorTools
 
         public static void Begin()
         {
-            stage = 0; wait = 0; rep.Clear(); seen.Clear(); screenShotTaken = false;
+            stage = 0; wait = 0; act = 0; rep.Clear(); seen.Clear(); screenShotTaken = false;
             Directory.CreateDirectory(Dir);
             string save = Path.Combine(Dir, "test_campaign.json");
             foreach (var f in new[] { save, save + ".bak" }) if (File.Exists(f)) File.Delete(f);
@@ -30,7 +30,7 @@ namespace ShadowProtocol.EditorTools
 
         static void Shot(string name) { ShadowProtocolNoteShot.Grab(Path.Combine("nights", name)); rep.AppendLine("사진 " + name); }
         /// <summary>실제 게임처럼 화면 덮개(Overlay) UI를 3D 위에 따로 그린 Game 창 그대로 찍는다(Shot은 UI를 카메라 앞 판으로 바꿔 3D와 함께 찍어서, 가까운 물체·불빛 번짐이 UI 위에 얹힌다)</summary>
-        static void ShotScreen(string name) { ScreenCapture.CaptureScreenshot(Path.Combine(Dir, name)); rep.AppendLine("화면 사진 " + name); }
+        static void ShotScreen(string name) { ScreenCapture.CaptureScreenshot(Path.Combine(Dir, name), 2); rep.AppendLine("화면 사진 " + name); }
         static bool screenShotTaken;
         static void Log(string s) { rep.AppendLine(s); Debug.Log("[NightProbe] " + s); }
 
@@ -44,6 +44,9 @@ namespace ShadowProtocol.EditorTools
             cam.transform.SetPositionAndRotation(p0, r0);
         }
 
+        /// <summary>걸어온 사람처럼 목표물을 보고 선다</summary>
+        static void Face(float yaw) { var pl = Object.FindAnyObjectByType<PlayerController>(); if (pl != null) pl.transform.rotation = Quaternion.Euler(0f, yaw, 0f); var tc = Object.FindAnyObjectByType<ThirdPersonCamera>(); if (tc != null) tc.SetAngles(yaw, 12f); }
+
         static void Teleport(Vector3 p)
         {
             var pl = Object.FindAnyObjectByType<PlayerController>();
@@ -55,6 +58,54 @@ namespace ShadowProtocol.EditorTools
         }
 
         static readonly System.Collections.Generic.Dictionary<string, Vector4> seen = new System.Collections.Generic.Dictionary<string, Vector4>();
+        // 2026-12-20: 목표는 소품 앞에서 E. 소품 · 하는 모습 · 카드를 차례로 찍는다
+        static int act;
+        /// <summary>시작 자리에 35초 가만히 있는다: 가끔만 들켜서(마지막 밤 13번 중 3번, 첫째 밤 1번) 경비별 의심 최대 · 가장 가까운 거리를 남긴다</summary>
+        static float watch0;
+        static bool Watch(string night)
+        {
+            var gm = GameManager.Instance; var pl = Object.FindAnyObjectByType<PlayerController>();
+            if (seen.Count == 0) watch0 = Time.time;
+            foreach (var g in GuardAI.All)
+            {
+                float dg = Vector3.Distance(g.transform.position, pl.transform.position);
+                if (!seen.TryGetValue(g.name, out var q)) q = new Vector4(0f, 999f, 1f, 0f);
+                if (q.x <= 0.02f && (g.Suspicion > 0.02f || g.State != GuardState.Patrol)) Log($"처음 의심: {g.name} 시작 {EditorApplication.timeSinceStartup - t0:0.0}초 뒤, 자리 {g.transform.position}, 거리 {dg:0.0}m, 상태 {g.State}");
+                seen[g.name] = new Vector4(Mathf.Max(q.x, g.State == GuardState.Alert ? 1f : g.Suspicion), Mathf.Min(q.y, dg), 1f, g.viewDistance);
+            }
+            if (Time.time - watch0 < 35f && !GameManager.IsOver) return false;
+            var sb = new StringBuilder(); foreach (var kv in seen) sb.Append($" {kv.Key} 의심 {kv.Value.x:0.00} 최단 {kv.Value.y:0.0}m(시야 {kv.Value.w:0.0})");
+            Log($"{night} 시작 자리 35초: 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")},{sb}"); seen.Clear();
+            return true;
+        }
+
+        static void PropShot(string pre, Vector3 front)
+        {
+            var o = Object.FindAnyObjectByType<ChapterObjective>(); if (o == null) return;
+            foreach (Transform t in o.transform) { Vector3 side = Vector3.Cross(Vector3.up, front); ShotFrom(pre + "a_prop.png", t.position + front * 1.0f + side * 0.30f, t.position); ShotFrom(pre + "a_prop_far.png", t.position + front * 2.6f + side * 1.2f + Vector3.up * 0.25f, t.position - Vector3.up * 0.2f); }
+        }
+
+        static bool Objective(string pre, Vector3 front, float shotAt)
+        {
+            var o = Object.FindAnyObjectByType<ChapterObjective>(); var pl = Object.FindAnyObjectByType<PlayerController>();
+            if (o == null || pl == null) return false;
+            Transform prop = null; foreach (Transform t in o.transform) prop = t;
+            Vector3 at = prop != null ? prop.position : o.transform.position + Vector3.up * 1.4f;
+            if (act == 0 && Elapsed(1.2))
+            {
+                foreach (var g in new System.Collections.Generic.List<GuardAI>(GuardAI.All)) { g.enabled = false; var ag = g.GetComponent<UnityEngine.AI.NavMeshAgent>(); if (ag != null && ag.isOnNavMesh) ag.isStopped = true; } // 사진 찍는 동안 경비를 세운다(걸어서 깨는 것은 「첫째 · 둘째 밤 걸어서」가 본다)
+                Log($"{pre}: 안내 「{pl.GetComponent<PlayerTools>().Prompt}」, 소품까지 {Vector3.Distance(pl.transform.position, at):0.00}m"); ShotScreen(pre + "as_prompt_screen.png"); act = 1; return true;
+            }
+            if (act == 1 && Elapsed(1.8)) { o.Interact(pl.GetComponent<PlayerTools>()); act = 2; return true; }
+            if (act == 2 && o.Busy && o.Progress > shotAt)
+            {
+                ShotScreen(pre + "bs_act_screen.png");
+                Vector3 side = Vector3.Cross(Vector3.up, front), c = pl.transform.position + Vector3.up * 1.35f - front * 0.1f;
+                Vector3 h = pl.transform.position + Vector3.up * 1.4f - front * 0.4f; ShotFrom(pre + "b_act_side.png", h - side * 1.0f + front * 0.15f + Vector3.up * 0.1f, h); ShotFrom(pre + "b_act_left.png", h + side * 0.42f + front * 0.45f + Vector3.up * 0.25f, h); ShotFrom(pre + "b_act_front.png", h + side * 0.12f + front * 0.12f + Vector3.up * 0.55f, h); ShotFrom(pre + "b_act_back.png", c + front * 1.0f - side * 1.1f + Vector3.up * 0.35f, h); act = 3; return true;
+            }
+            return true;
+        }
+
         static int f0;
         // 편집기가 뒤에 있으면 게임 프레임이 느리게 돈다 → 실제 시간과 게임 프레임 수(초당 30프레임으로 셈) 둘 다 채워야 넘어간다
         static bool Elapsed(double sec) => EditorApplication.timeSinceStartup - t0 > sec && Time.frameCount - f0 >= Mathf.Max(6, (int)(sec * 30));
@@ -83,7 +134,8 @@ namespace ShadowProtocol.EditorTools
                     gm.OpenBriefing(); Next(); return true;
                 case 3:
                     if (!Elapsed(1.5)) return true;
-                    Shot("03_briefing_night1.png");
+                    if (act == 0) { act = 1; ShotScreen("03s_briefing_night1_screen.png"); t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; return true; }
+                    act = 0; Shot("03_briefing_night1.png");
                     Log($"브리핑 밤 {(int)ChapterRunner.Active}, 목표 문구: {gm.CurrentObjective}");
                     gm.StartMission(); Next(); return true;
                 case 4:
@@ -91,6 +143,7 @@ namespace ShadowProtocol.EditorTools
                     Shot("04_title_card.png"); Next(); return true;
                 case 5:
                     if (!Elapsed(4)) return true;
+                    if (!Watch("첫째 밤")) return true;
                     Shot("04b_night1_start.png");
                     ShotFrom("04c_night1_shutter.png", new Vector3(-23f, 1.9f, -2.5f), new Vector3(-15.4f, 1.6f, -1f));
                     // 경비 하나 죽이고 하나 기절(실제 처치와 같게 장부에도 센다)
@@ -100,17 +153,23 @@ namespace ShadowProtocol.EditorTools
                         if (g.gameObject.name == "Guard_West") { g.KnockOut(); KillLedger.KnockOut(); }
                     }
                     Log($"첫째 밤 시작: 금고 목표 꺼짐 {!Object.FindAnyObjectByType<GoalZone>()?.enabled}, 목표 지점 {ChapterRunner.ObjectivePos}");
-                    Teleport(ChapterRunner.ObjectivePos);
+                    act = 0; PropShot("05", Vector3.forward);
+                    Teleport(ChapterRunner.ObjectivePos); Face(180f);
                     Next(); return true;
                 case 6:
                     if (gm.Phase != GameManager.MissionPhase.Extract)
                     {
+                        Objective("05", Vector3.forward, 0.5f);
                         if (Elapsed(60)) { Log("실패: 목표 지점에서 60초 안에 완료 안 됨"); return false; }
                         if (GameManager.IsOver) { Log("실패: 목표 전에 판이 끝남 " + gm.LostReason); return false; }
                         return true;
                     }
+                    if (act < 9) { act = 9; t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; return true; }
+                    if (act == 9) { if (!Elapsed(0.2)) return true; act = 10; ShotScreen("05s_goal_done_screen.png"); t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; return true; } // 카드가 들어올 틈
+                    if (!Elapsed(0.3)) return true;
+                    act = 0;
                     Log($"목표 완료 → 복귀 단계, 목표 문구: {gm.CurrentObjective}");
-                    Shot("05_goal_done.png"); ShotScreen("05s_goal_done_screen.png");
+                    Shot("05_goal_done.png");
                     var ez = Object.FindAnyObjectByType<ExtractionZone>();
                     Teleport(ez.transform.position);
                     Next(); return true;
@@ -136,10 +195,10 @@ namespace ShadowProtocol.EditorTools
                     Log($"둘째 밤 브리핑: 밤 {(int)ChapterRunner.Active}, 목표 문구: {gm.CurrentObjective}");
                     gm.StartMission(); Next(); return true;
                 case 9:
-                    if (!Elapsed(6)) return true;
+                    if (!Watch("둘째 밤")) return true;
                     var sb = new StringBuilder();
                     foreach (var g in GuardAI.All) sb.Append($"{g.gameObject.name}={g.callSign}(시야 {g.viewDistance:0.0}) ");
-                    Log($"둘째 밤 경비: {sb} 경계 단계 {GuardRoster.AlertLevel}, 시작 6초 뒤 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")}");
+                    Log($"둘째 밤 경비: {sb} 경계 단계 {GuardRoster.AlertLevel}, 시작 35초 뒤 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")}");
                     Shot("08_night2_radio.png");
                     // 용역 경비 사진: 사진기를 Guard_West(첫째 밤에 기절 → 용역) 앞으로
                     foreach (var g in GuardAI.All)
@@ -163,10 +222,18 @@ namespace ShadowProtocol.EditorTools
                         }
                     Shot("09_contract_guard.png");
                     ShotFrom("09b_night2_annex_shutter.png", new Vector3(-21.5f, 1.8f, 11f), new Vector3(-15.4f, 1.3f, 12.9f));
-                    Teleport(ChapterRunner.ObjectivePos);
+                    PropShot("09c", Vector3.right); { var tp = Object.FindAnyObjectByType<ThirdPersonCamera>(FindObjectsInactive.Include); if (tp != null) tp.enabled = true; } // 경비 사진 때 끈 사진기를 되살린다
+                    Teleport(ChapterRunner.ObjectivePos); Face(270f);
                     Next(); return true;
                 case 11:
-                    if (gm.Phase != GameManager.MissionPhase.Extract) { if (Elapsed(60)) { Log("실패: 둘째 밤 목표 60초 안에 완료 안 됨"); return false; } return true; }
+                    if (gm.Phase != GameManager.MissionPhase.Extract) { Objective("09c", Vector3.right, 0.5f); if (Elapsed(60)) { Log("실패: 둘째 밤 목표 60초 안에 완료 안 됨"); return false; } return true; }
+                    if (act < 9) { act = 9; t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; return true; }
+                    if (act == 9 && Elapsed(0.2)) { act = 10; Shot("09d_goal_done.png"); ShotScreen("09ds_goal_done_screen.png"); t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; return true; }
+                    if (act == 10) { if (EditorApplication.timeSinceStartup - t0 < 1) return true; gm.Pause(); act = 105; t0 = EditorApplication.timeSinceStartup; return true; }
+                    if (act == 105) { if (EditorApplication.timeSinceStartup - t0 < 1) return true; ShotScreen("09e_pause_screen.png"); act = 11; t0 = EditorApplication.timeSinceStartup; return true; }
+                    if (act == 11) { if (EditorApplication.timeSinceStartup - t0 < 1) return true; gm.Resume(); act = 12; return true; }
+                    if (act < 12) return true;
+                    act = 0;
                     Log($"둘째 밤 목표 완료, 복귀 문구: {gm.CurrentObjective}");
                     Teleport(Object.FindAnyObjectByType<ExtractionZone>().transform.position);
                     Next(); return true;
@@ -185,15 +252,8 @@ namespace ShadowProtocol.EditorTools
                     if (!Elapsed(4)) return true;
                     gm.StartMission(); Next(); return true;
                 case 14:
-                    // 2026-12-20: 가끔만 들켜서(13번 중 3번) 누가 보는지 남긴다 — 경비별 의심 최대 · 가장 가까운 거리, 순찰 한 바퀴(35초) 동안
+                    if (!Watch("마지막 밤")) return true;
                     var pl = Object.FindAnyObjectByType<PlayerController>();
-                    foreach (var g in GuardAI.All)
-                    {
-                        float dg = Vector3.Distance(g.transform.position, pl.transform.position); seen.TryGetValue(g.name, out var q0);
-                        if (q0.z <= 0f) q0 = new Vector4(0f, 999f, 1f, 0f); if (q0.x <= 0.02f && (g.Suspicion > 0.02f || g.State != GuardState.Patrol)) Log($"처음 의심: {g.name} 시작 {EditorApplication.timeSinceStartup - t0:0.0}초 뒤, 자리 {g.transform.position}, 거리 {dg:0.0}m, 상태 {g.State}"); seen[g.name] = new Vector4(Mathf.Max(q0.x, g.State == GuardState.Alert ? 1f : g.Suspicion), Mathf.Min(q0.y, dg), 1f, g.viewDistance);
-                    }
-                    if (!Elapsed(35)) return true;
-                    foreach (var kv in seen) Log($"마지막 밤 시작 자리: {kv.Key} 의심 최대 {kv.Value.x:0.00}, 가장 가까이 {kv.Value.y:0.0}m, 시야 {kv.Value.w:0.0}m"); seen.Clear();
                     Log($"마지막 밤 시작 위치 {pl.transform.position}, 목표 문구: {gm.CurrentObjective}, 금고 목표 켜짐 {Object.FindAnyObjectByType<GoalZone>()?.enabled}, 시작 35초 뒤 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")}");
                     Shot("11_night3_start.png");
                     return false;

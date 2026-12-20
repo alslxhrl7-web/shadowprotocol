@@ -3,63 +3,213 @@ using UnityEngine.AI;
 
 namespace ShadowProtocol.Chapters
 {
-    /// <summary>첫째·둘째 밤 목표 지점: 초록 표시 안에 1.5초 머물면 완료 → 탈출 단계(부두로 복귀)</summary>
-    public class ChapterObjective : MonoBehaviour
+    /// <summary>
+    /// 첫째·둘째 밤 목표(2026-12-20 다시 만듦). 예전: 초록 원 안에 1.5초 서 있기 — 찍을 기록판도, 본뜰 열쇠도 화면에 없었다.
+    ///  첫째 밤: 야드 컨테이너 벽의 크레인 7 기록함 앞에서 E → 소형 사진기를 들어 찍는다(번쩍임 + 사진 카드)
+    ///  둘째 밤: 경비실 사물함의 열쇠함 앞에서 E → 열쇠를 점토 통에 눌러 본을 뜬다(열쇠는 제자리로, 본 사진 카드)
+    /// 하는 동안 움직이거나 들키면 처음부터. 소품은 Resources/NightProps(메뉴 ShadowProtocol/Night Props).
+    /// </summary>
+    public class ChapterObjective : PuzzleInteractable
     {
-        public const float Radius = 1.4f;
-        public const float HoldSeconds = 1.5f;
-        string label;
-        float held;
-        GameObject marker, beacon;
-        PlayerController player;
+        const string Dir = "NightProps/";
+        static readonly Vector3 BoardPos = new Vector3(-26f, 1.42f, -6.79f), KeyBoxPos = new Vector3(-14.405f, 1.36f, 16.2f);
 
-        public static GameObject Spawn(Vector3 hint, string label)
+        public bool Busy { get; private set; }
+        /// <summary>목표 동작 중: 화면 왼쪽 도움말을 걷는다(기록지를 가렸다)</summary>
+        public static bool AnyBusy { get; private set; }
+        Vector3 camPos, camLook;
+        public float Progress => Busy ? Mathf.Clamp01(t / duration) : 0f;
+
+        bool photo, shot;
+        float t, duration;
+        Vector3 startPos, look;
+        GameObject prop, held;
+        Transform key; Vector3 keyRest, keyMid; Quaternion keyRot;
+        PlayerController player;
+        PlayerReach reach;
+
+        public static GameObject Spawn(Vector3 stand, bool photo)
         {
-            Vector3 p = hint;
-            if (NavMesh.SamplePosition(hint, out var hit, 6f, NavMesh.AllAreas)) p = hit.position;
+            Vector3 p = NavMesh.SamplePosition(stand, out var hit, 2f, NavMesh.AllAreas) ? hit.position : stand;
             var go = new GameObject("ChapterObjective");
             go.transform.position = p;
             var o = go.AddComponent<ChapterObjective>();
-            o.label = label;
-            // 탈출 지점과 같은 초록 표시·빛을 복제해 쓴다(새 재질·새 조명 설정을 만들지 않는다)
-            var ez = FindAnyObjectByType<ExtractionZone>();
-            if (ez != null)
+            o.photo = photo; o.radius = 1.15f; o.duration = photo ? 1.7f : 3.2f;
+            o.puzzleId = photo ? "CraneLog" : "KeyMould"; o.puzzleLabel = photo ? "크레인 7 기록판" : "사무동 열쇠";
+            var pre = Resources.Load<GameObject>(Dir + (photo ? "NP_LogBoard" : "NP_KeyBox"));
+            o.look = photo ? BoardPos : KeyBoxPos;
+            if (pre != null)
             {
-                if (ez.marker != null) o.marker = Clone(ez.marker.gameObject, ez.transform, go.transform, p);
-                if (ez.beacon != null) o.beacon = Clone(ez.beacon.gameObject, ez.transform, go.transform, p);
+                o.prop = Instantiate(pre, o.look, Quaternion.LookRotation(photo ? Vector3.forward : Vector3.right), go.transform);
+                foreach (var c in o.prop.GetComponentsInChildren<Transform>(true)) if (c.name == "OfficeKey") { o.key = c; o.keyRest = c.position; o.keyRot = c.rotation; var kr = c.GetComponentInChildren<Renderer>(); o.keyMid = (kr != null ? kr.bounds.center : c.position) - c.position; }
+                if (o.key != null) o.look = o.key.position;
             }
-            Debug.Log($"[Chapter] 목표 지점 {p} ({label})");
+            else Debug.LogError("[Chapter] 목표 소품 없음: " + Dir);
+            Debug.Log($"[Chapter] 목표 지점 {p} ({o.puzzleLabel})");
             return go;
-        }
-
-        static GameObject Clone(GameObject src, Transform zone, Transform parent, Vector3 at)
-        {
-            if (src.transform == zone) return null; // 표시가 탈출 구역 자체면 복제하지 않는다
-            var c = Instantiate(src, parent);
-            foreach (var z in c.GetComponentsInChildren<ExtractionZone>(true)) Destroy(z);
-            c.transform.position = at + (src.transform.position - zone.position);
-            c.SetActive(true);
-            foreach (var r in c.GetComponentsInChildren<Renderer>(true)) r.enabled = true;
-            foreach (var l in c.GetComponentsInChildren<Light>(true)) l.enabled = true;
-            return c;
         }
 
         void Start() { player = FindAnyObjectByType<PlayerController>(); }
 
+        static bool Open { get { var gm = GameManager.Instance; return gm != null && gm.Phase == GameManager.MissionPhase.Infiltrate; } }
+        public override bool Available => !Busy && Open;
+        public override string PromptText => photo ? "[E] 기록판 찍기" : "[E] 열쇠 본뜨기";
+
+        public override void Interact(PlayerTools tools)
+        {
+            if (Busy || player == null || !Open) return;
+            Busy = true; shot = false; t = 0f; startPos = player.transform.position;
+            reach = player.GetComponent<PlayerReach>(); if (reach == null) reach = player.gameObject.AddComponent<PlayerReach>();
+            var pre = Resources.Load<GameObject>(Dir + (photo ? "NP_HeldCam" : "NP_HeldTin"));
+            if (pre != null) held = Instantiate(pre);
+            reach.Begin(look, photo, held != null ? held.transform : null);
+            AnyBusy = true;
+            // 등 뒤에서는 몸이 소품을 가린다 → 왼쪽 어깨 위에서 손과 소품을 함께 본다
+            Vector3 f = look - startPos; f.y = 0f; f.Normalize(); Vector3 left = Vector3.Cross(f, Vector3.up), h = startPos + Vector3.up * 1.42f;
+            camPos = h + left * 0.44f + f * (photo ? -0.22f : 0.06f) + Vector3.up * 0.24f; camLook = Vector3.Lerp(h + f * 0.45f, look, 0.6f) + Vector3.up * (photo ? 0.07f : 0f); // 위쪽 안내 띠가 이름판을 덮지 않게
+            Frame();
+        }
+
+        void Frame()
+        {
+            var tc = Camera.main != null ? Camera.main.GetComponent<ThirdPersonCamera>() : null;
+            if (tc != null && !tc.IsTopDown) tc.CinematicShot(camPos, camLook, 0.25f, 0.2f, 0.5f);
+        }
+
+        void Stop()
+        {
+            Busy = AnyBusy = false;
+            if (reach != null) reach.End();
+            if (held != null) Destroy(held, 0.35f);
+            held = null;
+            if (key != null) key.SetPositionAndRotation(keyRest, keyRot);
+        }
+
+        protected override void OnDisable() { if (Busy) Stop(); base.OnDisable(); }
+
         void Update()
         {
+            if (!Busy || player == null) return;
             var gm = GameManager.Instance;
-            if (gm == null || player == null) return;
-            if (gm.Phase != GameManager.MissionPhase.Infiltrate) { Destroy(gameObject); return; }
-            if (!GameManager.GameplayActive) return;
-            Vector3 d = player.transform.position - transform.position; d.y = 0f;
-            if (d.magnitude <= Radius && Mathf.Abs(player.transform.position.y - transform.position.y) < 1.6f)
-            {
-                held += Time.deltaTime;
-                gm.ShowBanner(label + $" {Mathf.Min(100, Mathf.RoundToInt(held / HoldSeconds * 100f))}%", 0.3f);
-                if (held >= HoldSeconds) gm.ChapterGoalReached(ChapterRunner.GoalBanner);
+            if (!GameManager.GameplayActive) { if (GameManager.IsOver) Stop(); return; } // 일시정지는 그대로 기다린다
+            Vector3 d = player.transform.position - startPos; d.y = 0f;
+            var pc = PlayerCombat.Instance;
+            if (d.magnitude > 0.3f || (pc != null && pc.InCombat)) { Stop(); gm.ShowBanner(photo ? "손이 흔들렸다 — 다시 찍어라" : "본이 뭉개졌다 — 다시 떠라", 1.6f); return; }
+            Vector3 f = look - player.transform.position; f.y = 0f;
+            player.FaceDirection = f;
+            t += Time.deltaTime;
+            Frame();
+            float p = t / duration;
+            gm.ShowBanner(photo ? (shot || p >= 0.72f ? "찍었다" : "초점을 맞춘다…") : "열쇠를 점토에 누른다…", 0.3f);
+            if (!photo && key != null)
+            {   // 고리에서 들어 → 점토 통에 누르고 → 제자리로
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.18f, 0.36f, p)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.74f, 0.94f, p)));
+                if (held != null)
+                {   // 눕혀서 점토 면에 붙인다: 걸린 열쇠의 아래 → 통 긴 쪽, 앞면 → 위
+                    Vector3 n0 = -f.normalized, side = Vector3.Cross(Vector3.up, f).normalized;
+                    Quaternion lie = Quaternion.LookRotation(Vector3.up, side) * Quaternion.Inverse(Quaternion.LookRotation(n0, Vector3.up));
+                    Vector3 laid = held.transform.position + Vector3.up * 0.0035f - lie * keyMid;
+                    key.SetPositionAndRotation(Vector3.Lerp(keyRest, laid, k), Quaternion.Slerp(Quaternion.identity, lie, k) * keyRot);
+                }
             }
-            else held = Mathf.Max(0f, held - Time.deltaTime * 2f);
+            if (photo && !shot && p >= 0.72f) { shot = true; Card(true); }
+            if (p < 1f) return;
+            if (!photo) Card(false);
+            Stop();
+            gm.ChapterGoalReached(ChapterRunner.GoalBanner);
+            GuardDirector.Say("<color=#FF9EC8>마더</color>  " + (photo ? "두 시 십사 분. 서명란이 비어 있네. ……됐어, 돌아와." : "본만 떴지? 그래. 내일 밤, 사무동 문은 네가 연다."), 5f);
+            Debug.Log($"[Chapter] 목표 완료: {puzzleLabel}");
         }
+
+        void Card(bool flash)
+        {
+            if (GameUI.Instance == null) return;
+            GameUI.Instance.ShowPhotoCard(Resources.Load<Texture2D>(Dir + (photo ? "NP_Photo_Log" : "NP_Photo_Key")),
+                photo ? "02:14  안전 정지 해제 — 서명 없음" : "사무동 열쇠, 본", flash);
+        }
+    }
+
+    /// <summary>목표물 앞에서 오른손을 들어 뻗는다. 걷기·대기 동작과 자세 보정(해부학 지킴이 900)이 끝난 뒤에 팔만 덧입힌다.</summary>
+    [DefaultExecutionOrder(940)]
+    public class PlayerReach : MonoBehaviour
+    {
+        Transform up, low, hand, item;
+        Transform idx, lit;
+        readonly Transform[,] fin = new Transform[4, 3];
+        readonly Transform[] thumb = new Transform[3];
+        Vector3 look; bool photo, on; float w;
+
+        void Awake()
+        {
+            var a = GetComponentInChildren<Animator>();
+            if (a == null || !a.isHuman) return;
+            up = a.GetBoneTransform(HumanBodyBones.RightUpperArm); low = a.GetBoneTransform(HumanBodyBones.RightLowerArm); hand = a.GetBoneTransform(HumanBodyBones.RightHand);
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) fin[i, j] = a.GetBoneTransform(HumanBodyBones.RightIndexProximal + i * 3 + j);
+            for (int j = 0; j < 3; j++) thumb[j] = a.GetBoneTransform(HumanBodyBones.RightThumbProximal + j);
+            idx = fin[0, 0]; lit = fin[3, 0];
+        }
+
+        public void Begin(Vector3 lookAt, bool isPhoto, Transform held) { look = lookAt; photo = isPhoto; item = held; on = true; }
+        public void End() { on = false; }
+
+        void LateUpdate()
+        {
+            w = Mathf.MoveTowards(w, on ? 1f : 0f, Time.deltaTime / 0.3f);
+            if (w <= 0f || hand == null) return;
+            float e = Mathf.SmoothStep(0f, 1f, w);
+            Vector3 fwd = look - transform.position; fwd.y = 0f; fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd), sh = up.position;
+            // 사진: 눈높이보다 조금 아래, 얼굴 앞으로 든다 / 열쇠: 열쇠 바로 아래 앞쪽에 점토 통을 댄다
+            float len = (low.position - up.position).magnitude + (hand.position - low.position).magnitude;
+            Vector3 goal = photo ? sh + fwd * 0.36f - right * 0.12f + Vector3.up * 0.06f : look - fwd * 0.22f + Vector3.down * 0.07f;
+            goal = sh + Vector3.ClampMagnitude(goal - sh, len * 0.96f);
+            Quaternion q0 = up.rotation, q1 = low.rotation, q2 = hand.rotation;
+            CharacterProceduralPose.TwoBoneIK(up, low, hand, goal, sh + right * 0.45f + Vector3.down * 0.6f, 1f);
+            Quaternion a0 = up.rotation, a1 = low.rotation;
+            up.rotation = Quaternion.Slerp(q0, a0, e); low.rotation = Quaternion.Slerp(q1, a1, e); hand.rotation = q2;
+            if (idx == null || lit == null) return;
+            // 손 방향: 사진기는 손바닥이 안쪽(왼쪽)을 보고 손가락이 앞면을 감는다 / 점토 통은 손바닥을 위로 해 얹는다
+            Vector3 fDir = photo ? (fwd + Vector3.up * 0.08f).normalized : fwd, nDir = photo ? -right : Vector3.up;
+            Quaternion grip = Quaternion.LookRotation(fDir, nDir) * Quaternion.Inverse(Quaternion.LookRotation(FingerDir(), PalmDir())) * q2;
+            // 손목만 비틀리지 않게 아래팔이 절반을 나눠 돈다
+            Vector3 axis = (hand.position - low.position).normalized;
+            Quaternion d = grip * Quaternion.Inverse(q2); float tw = 2f * Mathf.Atan2(Vector3.Dot(new Vector3(d.x, d.y, d.z), axis), d.w) * Mathf.Rad2Deg; tw = Mathf.DeltaAngle(0f, tw);
+            low.rotation = Quaternion.AngleAxis(tw * 0.5f * e, axis) * low.rotation;
+            hand.rotation = Quaternion.Slerp(q2, grip, e);
+            Vector3 f = FingerDir(), n = PalmDir();
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = 0f;
+                for (int j = 0; j < 3; j++)
+                {
+                    var b = fin[i, j]; if (b == null || b.childCount == 0) continue;
+                    ang += photo ? (i == 0 ? (j == 0 ? 68f : 14f) : (j == 0 ? 35f : 50f)) : // 사진기: 검지는 윗면 셔터에 얹고 나머지는 앞면을 감는다
+                         (j == 0 ? 8f : 18f);
+                    Vector3 to = Quaternion.AngleAxis(ang, Vector3.Cross(f, n)) * f;
+                    b.rotation = Quaternion.Slerp(b.rotation, Quaternion.FromToRotation(b.GetChild(0).position - b.position, to) * b.rotation, e);
+                }
+            }
+            Vector3 top = (idx.position - lit.position).normalized; // 검지 쪽
+            if (photo) for (int j = 0; j < 3; j++)
+            {   // 엄지는 사진기 뒷면을 받친다
+                var b = thumb[j]; if (b == null || b.childCount == 0) continue;
+                Vector3 to = (n * (j == 0 ? 0.55f : 1f) + f * (j == 0 ? 0.6f : 0.35f) + top * 0.25f).normalized;
+                b.rotation = Quaternion.Slerp(b.rotation, Quaternion.FromToRotation(b.GetChild(0).position - b.position, to) * b.rotation, e);
+            }
+            else for (int j = 0; j < 3; j++)
+            {   // 통 옆면에 엄지를 붙인다
+                var b = thumb[j]; if (b == null || b.childCount == 0) continue;
+                Vector3 to = (f + n * (j == 0 ? 0.45f : 0.2f) - top * (j == 0 ? -0.15f : 0.25f)).normalized;
+                b.rotation = Quaternion.Slerp(b.rotation, Quaternion.FromToRotation(b.GetChild(0).position - b.position, to) * b.rotation, e);
+            }
+            if (item == null) return;
+            Vector3 knuckle = (idx.position + lit.position) * 0.5f; // 손가락이 시작하는 자리
+            if (photo) { item.rotation = Quaternion.LookRotation((look - knuckle).normalized); item.position = knuckle + n * 0.064f + top * ((idx.position - lit.position).magnitude * 0.5f - 0.038f) + f * 0.014f; }
+            else { item.rotation = Quaternion.LookRotation(-fwd); /* 뚜껑은 먼 쪽: 점토 면이 화면에 보인다 */ item.position = knuckle + n * 0.036f + f * 0.015f; }
+            item.localScale = Vector3.one * (e > 0.25f ? 1f : 0f);
+        }
+
+        Vector3 FingerDir() => ((idx.position + lit.position) * 0.5f - hand.position).normalized;
+        Vector3 PalmDir() => Vector3.Cross(lit.position - idx.position, FingerDir()).normalized;
     }
 }

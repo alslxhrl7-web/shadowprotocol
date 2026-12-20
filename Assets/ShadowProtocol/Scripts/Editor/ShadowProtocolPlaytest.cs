@@ -62,7 +62,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>처음 플레이 모드에 들어가기 전 기다리는 시간(초) — 아래 RunAll 주석</summary>
         const float StartQuiet = 15f;
         const string ReportPath = "Captures/playtest_report.txt";
-        const double CaseTimeout = 900; // 실제 시간(초)
+        const double CaseTimeout = 1800; // 실제 시간(초)
 
         struct Case { public string name; public Action start; public Func<bool> running; public Func<string> report; }
 
@@ -177,6 +177,8 @@ namespace ShadowProtocol.EditorTools
             Probe("경비 달리기 사진",() => { ShadowProtocolGuardRunShots.Pick = ""; ShadowProtocolGuardRunShots.Begin(); }, () => ShadowProtocolGuardRunShots.Step(), () => ShadowProtocolGuardRunShots.Report),
             Probe("시작 화면 사진", () => ShadowProtocolTitleShots.Begin(), () => ShadowProtocolTitleShots.Step(), () => ShadowProtocolTitleShots.Report),
             Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
+            NightWalk("첫째 밤 걸어서", 1, () => ShadowProtocolBotRoutes.Night1Walk()),
+            NightWalk("둘째 밤 걸어서", 2, () => ShadowProtocolBotRoutes.Night2Walk()),
             Probe("사흘 밤 흐름", () => ShadowProtocolNightProbe.Begin(), () => ShadowProtocolNightProbe.Step(), () => ShadowProtocolNightProbe.Report),
             Probe("경비 장비 사진", () => ShadowProtocolGearShots.Begin(), () => ShadowProtocolGearShots.Step(), () => ShadowProtocolGearShots.Report),
             Probe("경비 권총", () => ShadowProtocolPistolProbe.Begin(), () => ShadowProtocolPistolProbe.Step(), () => ShadowProtocolPistolProbe.Report),
@@ -212,6 +214,36 @@ namespace ShadowProtocol.EditorTools
             start = () => { ShadowProtocolBot.FramesPerTick = 8; ShadowProtocolBot.Run(name, route()); },
             running = () => ShadowProtocolBot.Running,
             report = () => ShadowProtocolBot.Log.ToString(),
+        };
+        static RenderTexture walkRt; static int walkTry, walkSeed; static bool walkWait; static string walkLog;
+        static Case NightWalk(string name, int night, Func<System.Collections.Generic.List<ShadowProtocolBot.Step>> route) => new Case
+        {
+            name = name,
+            start = () =>
+            {
+                string save = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "nights", "walk_campaign.json");
+                foreach (var f in new[] { save, save + ".bak" }) if (File.Exists(f)) File.Delete(f);
+                Chapters.ChapterRunner.UseTestSave(save); Chapters.ChapterRunner.Data.next = night;
+                Chapters.ChapterRunner.PlayNight((Chapters.ChapterId)night);
+                if (GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) GameManager.Instance.QuitToTitle();
+                walkTry = 1; walkWait = false; walkLog = ""; ShadowProtocolBot.Tactics = false; // 제압 · 휘파람 없이 피해서만
+                walkSeed = System.DateTime.Now.Minute * 60 + System.DateTime.Now.Second; ShadowProtocolBot.SetHuman(true, walkSeed); ShadowProtocolBot.FramesPerTick = 8; ShadowProtocolBot.Run(name, route());
+            },
+            running = () =>
+            {
+                var wc = Camera.main; // 그림은 사진 찍을 때만 필요하다 → 평소엔 아주 작게 그려 빨리 돌린다
+                if (wc != null && wc.targetTexture == null) { if (walkRt == null) walkRt = new RenderTexture(96, 54, 24); wc.targetTexture = walkRt; }
+                if (ShadowProtocolBot.Running) return true;
+                var gm = GameManager.Instance;
+                if (walkWait)
+                {   // 사람처럼 「처음부터 다시」 뒤 씬이 다시 열리기를 기다린다
+                    if (gm == null || gm.CurrentResult != GameManager.Result.Playing) return true;
+                    walkWait = false; walkTry++; ShadowProtocolBot.SetHuman(true, walkSeed + walkTry); ShadowProtocolBot.Run(name, route()); return true;
+                }
+                if (!ShadowProtocolBot.Status.StartsWith("LOST") || walkTry >= 4) return false;
+                walkLog += $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; walkWait = true; EditorApplication.isPaused = false; gm.RestartFromBeginning(); return true;
+            },
+            report = () => { if (Camera.main != null) Camera.main.targetTexture = null; ShadowProtocolBot.SetHuman(false, 0); ShadowProtocolBot.Tactics = true; return $"우연값 {walkSeed}\n" + walkLog + $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; },
         };
         static Case Probe(string name, Action start, Func<bool> running, Func<string> report) => new Case { name = name, start = start, running = running, report = report };
 

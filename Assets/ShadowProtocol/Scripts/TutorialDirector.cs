@@ -86,7 +86,7 @@ namespace ShadowProtocol
                 Vector3 toPlayer = player.transform.position - nearest.transform.position;
                 toPlayer.y = 0f;
                 if (Vector3.Angle(nearest.transform.forward, toPlayer) > 100f &&
-                    Try("takedown", "<b>암살</b>  들키지 않은 경비의 등 뒤에서 [E] — 칼은 <color=#FF6A5A>죽인다</color>. 싸울 때 주먹은 기절만 시킨다.\n[F]로 쓰러진 경비를 끌어 숨긴다. 발견되거나 무전에 답이 없으면 동료가 온다.")) return;
+                    Try("takedown", "<b>암살</b>  들키지 않은 경비의 등 뒤에서 [E] — <color=#FF6A5A>죽는다</color>. 맞서 싸워 벤 경비는 기절만 한다.\n[F]로 쓰러진 경비를 끌어 숨긴다. 발견되거나 무전에 답이 없으면 동료가 온다.")) return;
             }
         }
     }

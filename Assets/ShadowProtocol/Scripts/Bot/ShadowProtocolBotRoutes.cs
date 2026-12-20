@@ -77,6 +77,48 @@ namespace ShadowProtocol.EditorTools
         /// (사람처럼. 적응형 지휘가 잡힌 자리로 순찰을 옮겨 같은 길은 같은 자리에서 또 잡혔다, 빌드 49)</summary>
         public static bool HallFloor;
 
+        /// <summary>2026-12-20 밤 목표: 소품 앞에서 안내가 뜨면 E. 흔들려 취소되면 다시 누른다</summary>
+        static Step PressGoal()
+        {
+            float next = 0f; int tries = 0;
+            return new Step
+            {
+                name = "밤 목표 E",
+                tick = () =>
+                {
+                    var gm = GameManager.Instance;
+                    if (gm.Phase != GameManager.MissionPhase.Infiltrate) { Log.AppendLine($"    목표 완료, 누른 횟수 {tries}"); return true; }
+                    var o = Object.FindAnyObjectByType<Chapters.ChapterObjective>(); var tl = Object.FindAnyObjectByType<PlayerTools>();
+                    var pl = Object.FindAnyObjectByType<PlayerController>(); pl.VirtualMove = Vector2.zero;
+                    if (o == null || o.Busy || Time.time < next) return false;
+                    if (tl.Prompt != null && tl.Prompt.Contains(o.PromptText)) { tries++; next = Time.time + 1f; o.Interact(tl); }
+                    return false;
+                }
+            };
+        }
+
+        /// <summary>첫째 밤을 처음부터 걸어서: 북쪽 부두 → 출입문 → 기록판 → 오토바이</summary>
+        public static List<Step> Night1Walk()
+        {
+            var s = new List<Step>(); ShadowProtocolBot.HidePoints.Clear();
+            AddMoves(s, new[] { V(-52f, 8f), V(-46.2f, -4.4f), V(-41.6f, -4.4f), V(-38.6f, -4.4f), V(-31f, -0.4f), V(-28f, -5.2f), V(-26f, -6.05f) });
+            s.Add(PressGoal());
+            AddMoves(s, new[] { V(-31f, -0.4f), V(-38.6f, -4.4f), V(-41.6f, -4.4f), V(-46.2f, -4.4f), V(-46.6f, -11.4f), Start });
+            s.Add(WaitSeconds(6f));
+            return s;
+        }
+
+        /// <summary>둘째 밤을 처음부터 걸어서: 하역문 → 홀 서쪽 → 사무동 복도 → 경비실 열쇠함 → 같은 길로 복귀</summary>
+        public static List<Step> Night2Walk()
+        {
+            var s = new List<Step>(); SetHidePoints();
+            var go = new[] { V(-17.5f, -1f), V(-5.3f, 12.7f), V(-11.3f, 13.2f), V(-13.7f, 16.2f) }; // 홀 통로는 한 번에 건넌다(중간 자리는 순찰 길 위)
+            AddMoves(s, go); s.Add(PressGoal());
+            var back = Rev(go); back.RemoveAt(0); AddMoves(s, back); s.Add(Move(Chapters.NightLayout.Night2Start));
+            s.Add(WaitSeconds(6f));
+            return s;
+        }
+
         public static List<Step> HallQuiet()
         {
             var s = new List<Step>();

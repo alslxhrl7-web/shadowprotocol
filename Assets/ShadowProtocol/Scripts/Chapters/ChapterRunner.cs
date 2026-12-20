@@ -79,16 +79,15 @@ namespace ShadowProtocol.Chapters
 
         /// <summary>마지막 밤이 아니면 이 밤의 목표 문구(탈출 전)</summary>
         public static string ObjectiveText => Active == ChapterId.Night1Yard
-            ? "목표: 야드의 크레인 7 정지 기록판을 찍어라(초록 표시)"
-            : "목표: 경비실 사물함에서 사무동 열쇠를 본떠라(초록 표시)";
+            ? "목표: 야드 컨테이너에 걸린 크레인 7 정지 기록판을 찍어라"
+            : "목표: 경비실 사물함의 열쇠함에서 사무동 열쇠를 본떠라";
 
         public static string GoalBanner => Active == ChapterId.Night1Yard
-            ? "기록판 촬영 완료 — 02:14, 안전 정지 해제. 서명란은 비어 있다. 부두로 돌아가라"
-            : "열쇠 본뜨기 완료 — 내일 밤 사무동 문이 열린다. 하역문 밖으로 돌아가라";
+            ? "촬영 완료 — 부두의 오토바이로 돌아가라"
+            : "본뜨기 완료 — 하역문 밖으로 돌아가라";
 
         public static Vector3 ObjectivePos => ObjectiveHint;
-        static Vector3 ObjectiveHint => Active == ChapterId.Night1Yard ? new Vector3(-26f, 0f, -6f) : new Vector3(-14.7f, 0f, 15.3f);
-        static string ObjectiveLabel => Active == ChapterId.Night1Yard ? "기록판 촬영 중…" : "열쇠 본뜨는 중…";
+        static Vector3 ObjectiveHint => Active == ChapterId.Night1Yard ? new Vector3(-26f, 0f, -6.05f) : new Vector3(-13.7f, 0f, 16.2f);
 
         /// <summary>브리핑 본문(이야기 · 목표). 마지막 밤이면 null(GameUI의 원래 브리핑)</summary>
         public static string BriefingStory()
@@ -100,14 +99,14 @@ namespace ShadowProtocol.Chapters
                            "<color=#AFC4CF>그날 밤 기록은 모레 아침 9시에 폐기된다. 금고는 한 번에 못 연다 — 먼저 보고, 먼저 열쇠를 만든다.\n" +
                            "<color=#FF9EC8>마더</color>: \"오늘은 보기만 해. 크레인 7 기록판, 사진 한 장.\"</color>\n\n" +
                            "<b><color=#7CFFB0>첫째 밤 목표</color></b>\n" +
-                           "1. 부두에서 야드로 들어가 <b>크레인 7 정지 기록판</b> 촬영(그 자리에 잠깐 서 있기)\n" +
+                           "1. 부두에서 야드로 들어가 <b>크레인 7 정지 기록판</b> 촬영(기록함 앞에서 E)\n" +
                            "2. 서쪽 부두 <b>오토바이</b>로 복귀. 오늘 밤 창고 건물은 셔터가 내려져 있다\n\n";
                 case ChapterId.Night2Hall:
                     return "<color=#8FA3AE><i>기록판의 서명란은 비어 있었다. 누군가 02:14에 안전 정지를 풀었다.</i></color>\n" +
                            "<color=#AFC4CF>금고가 있는 서버실은 사무동을 지나야 한다. 사무동 열쇠는 경비실 사물함에 있다.\n" +
                            "<color=#FF9EC8>마더</color>: \"열쇠는 가져오지 마. 본만 떠. 없어진 걸 알면 내일 밤이 없다.\"</color>\n\n" +
                            "<b><color=#7CFFB0>둘째 밤 목표</color></b>\n" +
-                           "1. 하역문으로 홀에 들어가 <b>경비실 사물함</b>에서 사무동 열쇠 본뜨기\n" +
+                           "1. 하역문으로 홀에 들어가 <b>경비실 사물함</b>에서 사무동 열쇠 본뜨기(열쇠함 앞에서 E)\n" +
                            "2. 하역문 밖 <b>시작 지점</b>으로 복귀\n\n";
                 default:
                     return null;
@@ -205,7 +204,7 @@ namespace ShadowProtocol.Chapters
             foreach (var gz in FindObjectsByType<GoalZone>(FindObjectsSortMode.None)) gz.SetActiveGoal(IsFinal);
             if (objective != null) Destroy(objective);
             if (!IsFinal && gm != null && gm.Phase == GameManager.MissionPhase.Infiltrate)
-                objective = ChapterObjective.Spawn(ObjectiveHint, ObjectiveLabel);
+                objective = ChapterObjective.Spawn(ObjectiveHint, Active == ChapterId.Night1Yard);
             if (!FromMenu) return; // 자동 시험 · 기존 데모: 예전 그대로
             if (pendingNew) { pendingNew = false; Data = new CampaignData(); Save(); }
             bool fromCp = gm != null && gm.StartedFromCheckpoint;
