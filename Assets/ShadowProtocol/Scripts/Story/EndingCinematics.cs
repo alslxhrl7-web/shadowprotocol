@@ -86,7 +86,6 @@ namespace ShadowProtocol
         readonly List<Renderer> offRenderers = new List<Renderer>();
         readonly List<Light> offLights = new List<Light>();
         AudioSource audioSrc;
-        AudioClip staticClip;
 
         // 깜박이는 것들(구급차 경광등, 병원 형광등 · TV)
         struct Flasher { public Light light; public Material lens; public Color color; public float candela, nits, phase; public int kind; }
@@ -126,7 +125,6 @@ namespace ShadowProtocol
             {
                 audioSrc = gameObject.AddComponent<AudioSource>();
                 audioSrc.playOnAwake = false; audioSrc.spatialBlend = 0f; audioSrc.ignoreListenerPause = true;
-                staticClip = MakeStatic();
             }
             TakeScene();
             StartCoroutine(Run());
@@ -339,7 +337,6 @@ namespace ShadowProtocol
             float v = GameSettings.SfxVolume;
             var am = AudioManager.Instance;
             if (am != null && am.radioBeep != null) audioSrc.PlayOneShot(am.radioBeep, 0.4f * v);
-            if (staticClip != null) audioSrc.PlayOneShot(staticClip, 0.22f * v);
         }
 
         static string StripTags(string s)
@@ -1613,29 +1610,6 @@ namespace ShadowProtocol
         static void StripColliders(GameObject go)
         {
             foreach (var c in go.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Destroy(c); }
-        }
-
-        // ================= 소리 =================
-        /// <summary>무전 잡음 한 토막(0.5초, 실행 중에 만든다)</summary>
-        static AudioClip MakeStatic()
-        {
-            const int rate = 22050;
-            int n = rate / 2;
-            var data = new float[n];
-            var rnd = new System.Random(7);
-            float lp = 0f;
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / n;
-                float env = Mathf.Clamp01(t / 0.04f) * Mathf.Clamp01((1f - t) / 0.35f);
-                float w = (float)(rnd.NextDouble() * 2.0 - 1.0);
-                lp += (w - lp) * 0.45f;                       // 고음을 조금 깎는다
-                float crackle = rnd.NextDouble() < 0.004 ? 0.9f : 0f;
-                data[i] = (lp * 0.5f + crackle * w) * env;
-            }
-            var clip = AudioClip.Create("EndingRadioStatic", n, 1, rate, false);
-            clip.SetData(data, 0);
-            return clip;
         }
 
         // ================= 화면 덮개 =================

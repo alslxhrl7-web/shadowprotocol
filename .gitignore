@@ -63,3 +63,6 @@ Thumbs.db
 
 # VARCO Sound 원본 후보(가공 전). 가공 결과만 Assets/ShadowProtocol/Resources/VarcoAudio 에 둔다
 /VarcoSoundRaw/
+# VARCO Sound 2차 원본 후보(2026-12-19)
+/VarcoSoundRaw2/
+/Tools/VarcoSound/listen/

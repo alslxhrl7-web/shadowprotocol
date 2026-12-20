@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""VARCO Sound 원본을 게임용으로 다듬는다(2026-12-11).
+"""VARCO Sound 원본을 게임용으로 다듬는다(2026-12-11, 2차 2026-12-19: 크기는 귀에 들리는 크기(소리 난 구간 RMS)로 맞추고, 총소리는 한 발만 남긴다).
 
-쓰는 법:  python process.py <원본 폴더> <게임 폴더(Resources/VarcoAudio)> <듣기 폴더>
-원본 폴더:  <원본 폴더>/<게임 파일 이름>/1.wav 2.wav 3.wav (음악은 1.mp3 2.mp3)
+쓰는 법:  python process.py <원본 폴더> <게임 폴더(Resources/GameAudio)> <듣기 폴더>
+원본 폴더:  <원본 폴더>/<게임 파일 이름>/1.wav 2.wav 3.wav (음악은 1.mp3 2.mp3). 게임 폴더의 옛 wav · ogg · mp3는 지우고 새로 쓴다
 하는 일:
   loop   끝을 앞머리와 겹쳐(같은 세기 교차) 이음매 없이 반복되게. 후보 중 소리 크기가 가장 고른 것을 고른다.
   alarm  울림 주기를 찾아 주기의 정수배 길이로 자른다.
@@ -90,6 +90,40 @@ def norm_rms(x, db=-20.0, max_peak=0.9):
     return y * (max_peak / m) if m > max_peak else y
 
 
+LOUD = {  # 짧은 소리의 목표 크기(소리 난 구간 RMS, dB). 없으면 -20
+    "pistol_shot": -13, "hit_impact": -16, "guard_alert": -16, "body_fall": -18, "block_clang": -18, "bottle_break": -18, "breaker_off": -18, "sting_fail": -19,
+    "step_boot_concrete": -22, "step_asphalt": -22, "step_metal_grate": -21, "blade_swing": -22, "roll_cloth": -22, "paper_take": -25, "pickup": -24, "throw_whoosh": -24,
+    "keypad_press": -24, "radio_click": -24, "ui_confirm": -23, "ui_select": -26, "shell_drop": -24, "pistol_draw": -22, "gate_creak": -24, "crane_creak": -23, "ship_horn_far": -21,
+    "achievement": -22, "checkpoint": -22, "data_secured": -21, "sting_win": -20, "ghost_vision": -22}
+
+
+# 신호음은 늘 같은 소리여야 알아듣는다 → 후보 하나만 쓴다(번호는 파형 수치로 고름: 바로 시작하고, 뒤에서 다시 커지지 않는 것)
+PICK = {"ui_confirm": 1, "ui_select": 2, "keypad_ok": 1, "keypad_error": 2, "checkpoint": 2, "achievement": 1, "data_secured": 1, "sting_win": 1, "sting_fail": 2,
+        "guard_suspicious": 1, "guard_alert": 2, "ghost_vision": 2, "breaker_off": 1, "vault_door": 2, "bike_leave": 3, "whistle": 3}
+MIN_LEN = {"takedown": 0.3, "blade_swing": 0.2, "hit_impact": 0.25, "block_clang": 0.25, "vault_land": 0.4, "pistol_draw": 0.2, "keypad_press": 0.1, "throw_whoosh": 0.18}
+
+
+def cut_sub(x):
+    """힘이 거의 다 150Hz 아래면 작은 스피커에서 안 들린다 → 저음을 덜어 윗소리가 드러나게 한다."""
+    from scipy.signal import butter, sosfilt
+    s = np.abs(np.fft.rfft(x)) ** 2
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    return sosfilt(butter(1, 160, "high", fs=SR, output="sos"), x) if s[f < 150].sum() > 0.75 * s.sum() else x
+
+
+def norm_loud(x, name, peak=0.89):
+    """소리 난 구간의 크기를 맞추고, 튀는 정점은 부드럽게 눌러 깨지지 않게 한다."""
+    x = cut_sub(x)
+    e = env_db(x, 0.03)
+    e = e[e > e.max() - 20]
+    now = 10 * np.log10(np.mean(10 ** (e / 10)) + 1e-12)
+    y = x * 10 ** ((LOUD.get(name, -20) - now) / 20)
+    k = peak * 0.7
+    m = np.abs(y) > k
+    y[m] = np.sign(y[m]) * (k + (peak - k) * np.tanh((np.abs(y[m]) - k) / (peak - k)))
+    return y
+
+
 def make_loop(x, max_len):
     x = x[int(0.12 * SR) : len(x) - int(0.12 * SR)]  # 생성기가 붙인 앞뒤 줄임 제거
     if len(x) > max_len * SR:
@@ -167,7 +201,9 @@ def main(raw_dir, game_dir, listen_dir):
             os.remove(os.path.join(game_dir, f))
 
     for name, kind, max_len, where, _ in SFX:
-        files = raws(raw_dir, name)
+        if name == "pistol_shot_b":
+            continue  # 0.2초쯤 뒤에 다시 커져 두 발처럼 들릴 수 있어 쓰지 않는다(후보로만 들려준다)
+        files = raws(raw_dir, name) + (raws(raw_dir, "pistol_shot_b") if name == "pistol_shot" else [])
         if not files:
             report[name] = {"kind": kind, "where": where, "missing": True}
             continue
@@ -176,7 +212,7 @@ def main(raw_dir, game_dir, listen_dir):
         for f in files:
             x = load(f)
             info["raw"].append({"file": os.path.basename(f), "sec": round(len(x) / SR, 2), "peak": round(float(np.abs(x).max()), 3)})
-            write_mp3(os.path.join(listen_dir, "raw", name + "_" + os.path.splitext(os.path.basename(f))[0] + ".mp3"), norm_peak(x, 0.7))
+            write_mp3(os.path.join(listen_dir, "raw", name + "_" + os.path.splitext(os.path.basename(f))[0] + ("b" if "pistol_shot_b" in f else "") + ".mp3"), norm_peak(x, 0.7))
             cands.append(x)
 
         outs = []
@@ -212,7 +248,7 @@ def main(raw_dir, game_dir, listen_dir):
                 pool = [p for p in pool if p[2] > med * 0.35]  # 너무 작은 조각(잡음)은 뺀다
             pool = pool[:8]
             info["pieces_from"] = [info["raw"][p[0]]["file"] for p in pool]
-            outs = [norm_peak(fade(p[1], 0.003, 0.05), 0.8) for p in pool]
+            outs = [norm_loud(fade(p[1], 0.003, 0.05), name) for p in pool]
         else:  # shot
             scored = []
             for i, c in enumerate(cands):
@@ -231,8 +267,14 @@ def main(raw_dir, game_dir, listen_dir):
                 for a2, b2, pk in ev[1:2]:
                     if pk > pk0 - 6.0 and (b2 - a2) > 0.6 * (b - a):
                         scored.append((i, c[a2 : min(b2, a2 + int(max_len * SR))]))
+            if name in PICK:
+                scored = [s for s in scored if s[0] == PICK[name] - 1][:1] or scored[:1]
+                info["pick"] = info["raw"][scored[0][0]]["file"]
+            scored = [s for s in scored if len(s[1]) >= MIN_LEN.get(name, 0) * SR] or scored
+            if name == "pistol_shot":
+                scored = [s for s in scored if s[0] < 3]
             info["pieces_from"] = [info["raw"][i]["file"] for i, _ in scored]
-            outs = [norm_peak(fade(seg, 0.003, min(0.25, 0.25 * len(seg) / SR)), 0.85) for _, seg in scored]
+            outs = [norm_loud(fade(seg, 0.003, min(0.25, 0.25 * len(seg) / SR)), name) for _, seg in scored][:8]
 
         for j, y in enumerate(outs):
             fn = name + (".wav" if len(outs) == 1 else "_%d.wav" % j)

@@ -7,5 +7,5 @@ B=$(ls -d "/c/Program Files/Blender Foundation/"*/blender.exe | tail -1)
 for n in heavyguard_v2 supervisor_v2; do "$B" -b -P dump.py -- ../../Assets/ShadowProtocol/Models/CharactersFinal/${n}_final.fbx $n.json | grep -a MESH; done
 "$B" -b -P holster.py -- $(cd ../../Assets/ShadowProtocol/Models/Weapons/GuardPistol; pwd -W)/SP_PistolHolster.fbx $(cd ../../Assets/ShadowProtocol/Models/Weapons/GuardPistol; pwd -W)/SP_GuardPistol.fbx $(pwd -W)/holster | grep -a "HOL\|Error"
 $PY textures.py ../../Assets/ShadowProtocol/Models/Weapons/GuardPistol/
-$PY grip.py && $PY export.py
+$PY grip.py && $PY export.py && $PY final.py   # final.py = 손 메시 자료(hand_*.json), Unity 메뉴가 SP_Hand_*.asset으로 굽는다
 for n in heavyguard_v2 supervisor_v2; do "$B" -b -P rend.py -- $(pwd -W)/${n}_fit.obj $(pwd -W)/r_$n > /dev/null 2>&1; done

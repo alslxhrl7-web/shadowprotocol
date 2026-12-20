@@ -189,7 +189,7 @@ Material:
     - _LinkDetailsWithBase: 1
     - _MaterialID: 1
     - _Metallic: 0
-    - _MetallicRemapMax: 1
+    - _MetallicRemapMax: 0
     - _MetallicRemapMin: 0
     - _NormalMapSpace: 0
     - _NormalScale: 1
@@ -206,11 +206,11 @@ Material:
     - _ReceivesSSR: 1
     - _ReceivesSSRTransparent: 0
     - _RefractionModel: 0
-    - _Smoothness: 0.36
-    - _SmoothnessRemapMax: 1
+    - _Smoothness: 0.14
+    - _SmoothnessRemapMax: 0.38888887
     - _SmoothnessRemapMin: 0
-    - _SpecularAAScreenSpaceVariance: 0.15
-    - _SpecularAAThreshold: 0.2
+    - _SpecularAAScreenSpaceVariance: 0.35
+    - _SpecularAAThreshold: 0.45
     - _SpecularOcclusionMode: 1
     - _SrcBlend: 1
     - _StencilRef: 0
@@ -246,8 +246,8 @@ Material:
     - _ZTestTransparent: 4
     - _ZWrite: 1
     m_Colors:
-    - _BaseColor: {r: 0.085, g: 0.085, b: 0.088, a: 1}
-    - _Color: {r: 0.08499997, g: 0.08499997, b: 0.08799996, a: 1}
+    - _BaseColor: {r: 0.021, g: 0.021, b: 0.02, a: 1}
+    - _Color: {r: 0.021, g: 0.021, b: 0.02, a: 1}
     - _DiffusionProfileAsset: {r: 0, g: 0, b: 0, a: 0}
     - _DoubleSidedConstants: {r: 1, g: 1, b: -1, a: 0}
     - _EmissionColor: {r: 1, g: 1, b: 1, a: 1}

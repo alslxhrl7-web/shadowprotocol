@@ -80,7 +80,7 @@ namespace ShadowProtocol
 
             src = gameObject.AddComponent<AudioSource>();
             src.playOnAwake = false; src.spatialBlend = 0f; src.volume = 0.55f;
-            whistleClip = MakeWhistle();
+            whistleClip = VarcoSound.First("whistle");
         }
 
         bool CanAct => gm != null && GameManager.GameplayActive && player != null && player.InputEnabled && !player.UseVirtualInput
@@ -123,31 +123,6 @@ namespace ShadowProtocol
             GuardDirector.Say(StoryDirector.Self + "♪ 휘이익—", 1.6f);
             StoryDirector.Evidence(5, "휘파람으로 경비를 유인 — 순찰 패턴 숙지", "whistle");
             return true;
-        }
-
-        /// <summary>두 번 올라가는 짧은 휘파람(사인파 + 살짝 떨림, 바람 소리 섞음)</summary>
-        static AudioClip MakeWhistle()
-        {
-            const int rate = 44100; float len = 0.62f;
-            int n = (int)(rate * len);
-            var data = new float[n];
-            var rng = new System.Random(7);
-            double ph = 0;
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)rate;
-                bool first = t < 0.26f;
-                float lt = first ? t / 0.26f : (t - 0.3f) / 0.32f;
-                float f = first ? Mathf.Lerp(1650f, 2350f, Mathf.SmoothStep(0, 1, lt)) : Mathf.Lerp(1500f, 2600f, Mathf.SmoothStep(0, 1, Mathf.Clamp01(lt)));
-                f *= 1f + 0.006f * Mathf.Sin(t * 2f * Mathf.PI * 7f);
-                ph += 2 * System.Math.PI * f / rate;
-                float env = first ? Mathf.Sin(Mathf.Clamp01(lt) * Mathf.PI) : (t < 0.3f ? 0f : Mathf.Sin(Mathf.Clamp01(lt) * Mathf.PI) * Mathf.Pow(1f - Mathf.Clamp01(lt) * 0.4f, 1f));
-                float breath = ((float)rng.NextDouble() * 2f - 1f) * 0.06f;
-                data[i] = (float)System.Math.Sin(ph) * 0.42f * env + breath * env;
-            }
-            var c = AudioClip.Create("Whistle", n, 1, rate, false);
-            c.SetData(data, 0);
-            return c;
         }
 
         // ---------------- 겹쳐 그릴 대상 ----------------

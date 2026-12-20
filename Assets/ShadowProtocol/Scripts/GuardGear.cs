@@ -29,6 +29,7 @@ namespace ShadowProtocol
         public static float BatonOutward = 0.1f;  // 1차 0.12 → 2차 0.35(봉이 허벅지 앞을 가로질렀다) → 3차 0.1: 팔 벌림 8°·밀기 3.5cm와 함께 걷기 한 주기 측정으로 고름
         // 봉을 끝 쪽으로 밀어 손이 손잡이 끝(버트) 가까이를 쥐게 하는 거리(m). 3차: 걸을 때 버트가 허벅지에 닿았다
         public static float BatonSlide = 0.035f;
+        const float BatonLength = 0.88f; // 허리에 꽂았을 때 끝이 무릎 위에서 끝나게
         // 봉 든 오른팔을 몸 바깥으로 벌리는 각(°). 3차 측정: 걸을 때 팔이 뒤로 가면 손(버트 쪽)이 허벅지 살에 1.4cm 묻혔다 — 봉 각도·바깥 비율로는 안 풀려 팔을 벌린다
         public static float ArmOut = 8f;
         // 쓰러질 때 봉이 바닥까지 떨어지는 시간(초)
@@ -45,20 +46,20 @@ namespace ShadowProtocol
         struct Dims
         {
             public Vector3 hips, spine2;          // 뼈 머리 위치
-            public Vector3 holster;               // 권총집 원점(벨트 고리 안쪽 면)
+            public Vector3 holster;               // 권총집 원점(벨트 고리 안쪽 면). 왼쪽 허리: 오른손엔 봉이 있어 왼손으로 뽑는다
             public Vector3 flashlight;            // 손전등 원점(끈 뒷면)
         }
         static readonly Dims Heavy = new Dims
         {
             hips = new Vector3(0.004f, 0.012f, 1.063f), spine2 = new Vector3(0.004f, 0.012f, 1.497f),
-            holster = new Vector3(-0.268f, 0.015f, 1.093f),
-            flashlight = new Vector3(0.100f, -0.186f, 1.462f),
+            holster = new Vector3(0.210f, 0.082f, 0.965f),
+            flashlight = new Vector3(0.100f, -0.183f, 1.455f),
         };
         static readonly Dims Super = new Dims
         {
             hips = new Vector3(0.004f, 0.018f, 0.988f), spine2 = new Vector3(0.004f, 0.053f, 1.342f),
-            holster = new Vector3(-0.256f, 0.012f, 1.018f),
-            flashlight = new Vector3(0.100f, -0.133f, 1.312f),
+            holster = new Vector3(0.168f, 0.134f, 1.022f),
+            flashlight = new Vector3(-0.100f, -0.131f, 1.312f),
         };
 
         // ---------------- 붙이기 ----------------
@@ -105,6 +106,7 @@ namespace ShadowProtocol
         {
             guard = GetComponent<GuardAI>();
             anim = GetComponentInChildren<Animator>(true);
+            GuardHands.Apply(gameObject); // 손 모델 · 손가락 마디 자리(쥔 자세를 재기 전에)
             smr = FindBodyRenderer();
             Load();
             if (pBaton == null || pHolster == null || pLight == null)
@@ -130,8 +132,22 @@ namespace ShadowProtocol
             Quaternion rot = Quaternion.LookRotation(F, U);
 
             int layer = gameObject.layer; uint rl = smr.renderingLayerMask;
-            holster = Place(pHolster, bones[iHips], B(iHips), W(d.holster), rot, s, layer, rl);
-            flashlight = Place(pLight, bones[iSp2], B(iSp2), W(d.flashlight), rot, s, layer, rl);
+            // 중무장은 허벅지 권총집: 벨트 걸이 · 허벅지 띠(Tools/PistolGrip/leg.py)와 함께 왼쪽 허벅지 뼈에 매단다(골반에 매달면 다리가 움직일 때 떠 보인다)
+            int iLeg = sup ? -1 : Idx(bones, "LeftUpLeg"); var pLeg = iLeg >= 0 ? Resources.Load<GameObject>("GuardGear/SP_GuardHolsterLeg") : null; int iHol = pLeg != null ? iLeg : iHips;
+            // 위 축(골반 → 머리)은 머리가 앞으로 나온 만큼 기울어 허벅지에서 몇 cm 밀린다 → 중무장 권총집 · 띠는 모델 좌표 그대로 쓴다
+            Transform mr = anim.transform; Vector3 hp = W(d.holster), ex = mr.TransformPoint(new Vector3(-d.holster.x, d.holster.z, -d.holster.y)); Quaternion hr = rot;
+            if (pLeg != null) { Info += $"권총집 자리 바로잡음 {Vector3.Distance(hp, ex) * 100f:0.0}cm 기울기 {Quaternion.Angle(rot, mr.rotation):0.0}° "; if (Vector3.Distance(hp, ex) < 0.15f * s) { hp = ex; hr = mr.rotation; } }
+            holster = Place(pHolster, bones[iHol], B(iHol), hp, hr, s, layer, rl);
+            if (pLeg != null) SkinStrap(pLeg, smr.transform.worldToLocalMatrix * Matrix4x4.TRS(hp, hr, Vector3.one * s), layer, rl);
+            // 몸에 덧대는 부품(주머니 · 봉 고리 · 소맷단, Tools/PistolGrip/kit.py)과 봉을 꽂는 자리: 모두 모델 좌표
+            var pKit = Resources.Load<GameObject>(sup ? "GuardGear/SP_GuardKit_Super" : "GuardGear/SP_GuardKit_Heavy");
+            if (pKit != null) SkinStrap(pKit, smr.transform.worldToLocalMatrix * mr.localToWorldMatrix, layer, rl);
+            Vector3 sb = sup ? new Vector3(-0.226f, 0.085f, 1.105f) : new Vector3(-0.236f, 0.090f, 1.175f); hips = bones[iHips];
+            Matrix4x4 SL = B(iHips).inverse * Matrix4x4.TRS(mr.TransformPoint(new Vector3(-sb.x, sb.z, -sb.y)), mr.rotation * Quaternion.Euler(-90f, 0f, 0f), Vector3.one); stowP = SL.GetColumn(3); stowR = SL.rotation;
+            // 손전등: 조끼 경비는 오른쪽 가슴(왼손으로 뽑는 총 뒤에 겹쳐 보이지 않게), 중무장은 왼쪽 가슴(조끼 기울기만큼 8도 눕힘). 모델 좌표 그대로 두고 그 자리 조끼 면과 같은 뼈 비율로 움직인다
+            Vector3 fp = mr.TransformPoint(new Vector3(-d.flashlight.x, d.flashlight.z, -d.flashlight.y)); Info += $"손전등 자리 바로잡음 {Vector3.Distance(fp, W(d.flashlight)) * 100f:0.0}cm ";
+            flashlight = Place(pLight, bones[iSp2], B(iSp2), fp, sup ? mr.rotation : mr.rotation * Quaternion.Euler(-4f, 0f, 0f), s, layer, rl);
+            flashlight.AddComponent<GuardSkinRider>().Bind(smr, fp, 0.05f * s);
             MakeBeam(flashlight.transform);
 
             // 진압봉: 오른손 쥔 자세를 재고 그 자세의 손 기준 자리에 둔다
@@ -149,7 +165,7 @@ namespace ShadowProtocol
                 batonAxisLocal = hand.InverseTransformDirection(hand.rotation * aLocal).normalized;
                 batonGripLocal = baton.transform.localPosition;
                 ApplySlide();
-                baton.transform.localScale = Vector3.one * s / Mathf.Max(1e-4f, hand.lossyScale.x);
+                baton.transform.localScale = new Vector3(1f, 1f, BatonLength) * s / Mathf.Max(1e-4f, hand.lossyScale.x);
                 SetupRenderers(baton, layer, rl);
             }
             else Info += "봉: 손 근육 측정 실패 ";
@@ -172,6 +188,30 @@ namespace ShadowProtocol
             return -1;
         }
 
+        /// <summary>몸 면의 한 자리에 얹힌 장비를 그 자리 살과 같은 뼈 비율로 움직인다(뼈 하나에만 매달면 상체를 숙일 때 면에서 떠 보인다)</summary>
+        [DefaultExecutionOrder(20000)]
+        public class GuardSkinRider : MonoBehaviour
+        {
+            Transform[] b; Matrix4x4[] m; float[] w;
+            public void Bind(SkinnedMeshRenderer smr, Vector3 world, float radius)
+            {
+                var mesh = smr.sharedMesh; var v = mesh.vertices; var bw = mesh.boneWeights; var bp = mesh.bindposes; var bn = smr.bones; Vector3 p = smr.transform.InverseTransformPoint(world); float r = radius / Mathf.Max(1e-5f, smr.transform.lossyScale.x); var sum = new Dictionary<int, float>();
+                for (int i = 0; i < v.Length; i++) { float d = (v[i] - p).sqrMagnitude; if (d < r * r) AddWeight(sum, bw[i], Mathf.Exp(-4f * d / (r * r))); }
+                if (sum.Count == 0) { enabled = false; return; }
+                NoArms(sum, bn, 0f); var q = TopWeights(sum, new List<int>()); var ix = new[] { q.boneIndex0, q.boneIndex1, q.boneIndex2, q.boneIndex3 }; w = new[] { q.weight0, q.weight1, q.weight2, q.weight3 };
+                // 지금 놓인 자리(묶는 자세 기준)를 몸 메시 좌표로 바꿔 둔다
+                int own = System.Array.IndexOf(bn, transform.parent); Matrix4x4 L = (own >= 0 ? bp[own].inverse : Matrix4x4.identity) * Matrix4x4.TRS(transform.localPosition, transform.localRotation, transform.localScale);
+                if (own < 0) { enabled = false; return; }
+                b = new Transform[4]; m = new Matrix4x4[4]; for (int i = 0; i < 4; i++) { b[i] = bn[ix[i]]; m[i] = bp[ix[i]] * L; }
+            }
+            void LateUpdate()
+            {
+                if (b == null) return; Vector3 p = Vector3.zero, f = Vector3.zero, u = Vector3.zero;
+                for (int i = 0; i < 4; i++) { if (w[i] <= 0f || b[i] == null) continue; var M = b[i].localToWorldMatrix * m[i]; p += w[i] * (Vector3)M.GetColumn(3); f += w[i] * (Vector3)M.GetColumn(2); u += w[i] * (Vector3)M.GetColumn(1); }
+                if (f.sqrMagnitude > 1e-12f) transform.SetPositionAndRotation(p, Quaternion.LookRotation(f, u));
+            }
+        }
+
         static GameObject Place(GameObject prefab, Transform bone, Matrix4x4 boneBind, Vector3 pos, Quaternion rot, float s, int layer, uint rl)
         {
             var go = Instantiate(prefab, bone, false);
@@ -182,6 +222,76 @@ namespace ShadowProtocol
             go.transform.localScale = L.lossyScale;
             SetupRenderers(go, layer, rl);
             return go;
+        }
+
+        static readonly Dictionary<Mesh, Mesh> strapMesh = new Dictionary<Mesh, Mesh>();
+
+        /// <summary>허벅지 띠 · 벨트 걸이를 몸과 같은 뼈로 움직이는 스킨 메시로 만든다(딱딱한 채로 뼈에 달면 다리를 굽힐 때 살에 묻히거나 뜬다). 가중치는 가까운 몸 정점 3개의 평균</summary>
+        void SkinStrap(GameObject prefab, Matrix4x4 toBody, int layer, uint rl) { foreach (var mf in prefab.GetComponentsInChildren<MeshFilter>(true)) SkinPart(prefab, mf, toBody, layer, rl); }
+
+        /// <summary>반소매 끝이 아래팔을 따라가는 비율(x = 몸 가운데에서 팔 방향 m, 팔꿈치 0.45). 소맷단 · 소매 천이 같은 값을 써야 굽힐 때 서로 뚫지 않는다</summary>
+        public static float SleeveBend(float x) => Mathf.SmoothStep(0f, 1f, (x - 0.405f) / 0.09f);
+
+        public static void AddWeight(Dictionary<int, float> sum, BoneWeight x, float f)
+        {
+            void Add(int k, float g) { if (g > 0f) { sum.TryGetValue(k, out float o); sum[k] = o + g; } }
+            Add(x.boneIndex0, x.weight0 * f); Add(x.boneIndex1, x.weight1 * f); Add(x.boneIndex2, x.weight2 * f); Add(x.boneIndex3, x.weight3 * f);
+        }
+        /// <summary>겨드랑이 아래 몸통은 팔을 따라가지 않게 한다(팔을 뒤로 당기면 반사띠가 꺾였다). y = 모델 높이 m</summary>
+        public static void NoArms(Dictionary<int, float> sum, Transform[] bn, float y)
+        {
+            float f = Mathf.SmoothStep(0f, 1f, (y - 1.20f) / 0.12f); if (f >= 1f) return; float rest = 0f; var arm = new List<int>();
+            foreach (var kv in sum) { string n = bn[kv.Key] != null ? bn[kv.Key].name : ""; if (n.EndsWith("Arm") || n.Contains("Hand")) arm.Add(kv.Key); else rest += kv.Value; }
+            if (rest > 1e-4f) foreach (int k in arm) sum[k] *= f;
+        }
+        /// <summary>큰 것 넷만 남겨 합이 1이 되게</summary>
+        public static BoneWeight TopWeights(Dictionary<int, float> sum, List<int> key)
+        {
+            key.Clear(); key.AddRange(sum.Keys); key.Sort((p, q) => sum[q].CompareTo(sum[p])); int n = Mathf.Min(4, key.Count); float t = 0f; for (int k = 0; k < n; k++) t += sum[key[k]];
+            var r = new BoneWeight { boneIndex0 = key[0], weight0 = sum[key[0]] / t }; if (n > 1) { r.boneIndex1 = key[1]; r.weight1 = sum[key[1]] / t; } if (n > 2) { r.boneIndex2 = key[2]; r.weight2 = sum[key[2]] / t; } if (n > 3) { r.boneIndex3 = key[3]; r.weight3 = sum[key[3]] / t; }
+            return r;
+        }
+
+        void SkinPart(GameObject prefab, MeshFilter mf, Matrix4x4 toBody, int layer, uint rl)
+        {
+            var body = smr.sharedMesh; bool rigid = mf.name.StartsWith("Pouch") || mf.name.StartsWith("Ring"); // 딱딱한 것은 골반에만 붙인다
+            if (!strapMesh.TryGetValue(mf.sharedMesh, out var m) || m == null)
+            {
+                Matrix4x4 M = toBody * (prefab.transform.worldToLocalMatrix * mf.transform.localToWorldMatrix); m = Instantiate(mf.sharedMesh); m.name = "GuardGear_Strap"; Debug.Log("[권총] 덧댄 부품 " + mf.name + ": " + Info);
+                var v = m.vertices; var n = m.normals; var b = new Bounds(M.MultiplyPoint3x4(v[0]), Vector3.zero);
+                for (int i = 0; i < v.Length; i++) { v[i] = M.MultiplyPoint3x4(v[i]); n[i] = M.MultiplyVector(n[i]).normalized; b.Encapsulate(v[i]); }
+                b.Expand(b.size.magnitude * 0.2f); var bv = body.vertices; var bw = body.boneWeights; var near = new List<int>(); var bn = smr.bones; var other = new bool[bn.Length]; for (int i = 0; i < bn.Length; i++) other[i] = bn[i] != null && (mf.name.StartsWith("KneeR") ? bn[i].name.EndsWith("LeftUpLeg") || bn[i].name.EndsWith("LeftLeg") : !mf.name.StartsWith("Vest") && !mf.name.StartsWith("Belt") && !mf.name.StartsWith("PouchRight") && (bn[i].name.EndsWith("RightUpLeg") || bn[i].name.EndsWith("RightLeg"))); // 반대쪽 다리 살은 따라가지 않는다
+                for (int i = 0; i < bv.Length; i++) if (b.Contains(bv[i]) && !other[bw[i].boneIndex0]) near.Add(i);
+                // 조끼는 정점이 많다: 2.5cm 칸으로 나눠 가까운 몸 정점만 본다
+                var cell = new Dictionary<Vector3Int, List<int>>(); float cs = 0.025f * M.MultiplyVector(Vector3.right).magnitude; Vector3Int CK(Vector3 q) => new Vector3Int(Mathf.FloorToInt(q.x / cs), Mathf.FloorToInt(q.y / cs), Mathf.FloorToInt(q.z / cs));
+                foreach (int j in near) { var ck = CK(bv[j]); if (!cell.TryGetValue(ck, out var cl)) cell[ck] = cl = new List<int>(); cl.Add(j); }
+                var pick = new List<int>(); var w = new BoneWeight[v.Length]; var sum = new Dictionary<int, float>(); var key = new List<int>();
+                int ih = Idx(bn, "Hips"); bool cuff = mf.name.StartsWith("Cuff"), soft = mf.name.StartsWith("Vest") || mf.name.StartsWith("Belt") || mf.name.StartsWith("Knee"); var mv = mf.sharedMesh.vertices; Matrix4x4 toModel = prefab.transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                for (int i = 0; i < v.Length; i++)
+                {
+                    if (rigid) { w[i] = new BoneWeight { boneIndex0 = ih, weight0 = 1f }; continue; }
+                    if (cuff) { float x = toModel.MultiplyPoint3x4(mv[i]).x, f = SleeveBend(Mathf.Abs(x)); string sd = x < 0f ? "Left" : "Right"; w[i] = new BoneWeight { boneIndex0 = Idx(bn, sd + "Arm"), weight0 = 1f - f, boneIndex1 = Idx(bn, sd + "ForeArm"), weight1 = f }; continue; }
+                    if (soft)
+                    {   // 조끼 · 벨트: 둘레 살의 비율을 거리로 고르게 섞는다(가까운 세 점만 베끼면 띠 가장자리가 톱니처럼 깨진다)
+                        sum.Clear(); var cc = CK(v[i]); float sg = cs * 0.75f;
+                        for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) if (cell.TryGetValue(cc + new Vector3Int(x, y, z), out var cl3)) foreach (int j in cl3)
+                            AddWeight(sum, bw[j], Mathf.Exp(-(bv[j] - v[i]).sqrMagnitude / (sg * sg)));
+                        if (sum.Count > 0) { NoArms(sum, bn, toModel.MultiplyPoint3x4(mv[i]).y); w[i] = TopWeights(sum, key); continue; }
+                    }
+                    int a0 = -1, a1 = -1, a2 = -1; float d0 = 1e30f, d1 = 1e30f, d2 = 1e30f;
+                    pick.Clear(); var c0 = CK(v[i]); for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) if (cell.TryGetValue(c0 + new Vector3Int(x, y, z), out var cl2)) pick.AddRange(cl2);
+                    foreach (int j in pick.Count >= 3 ? pick : near) { float q = (bv[j] - v[i]).sqrMagnitude; if (q < d0) { d2 = d1; a2 = a1; d1 = d0; a1 = a0; d0 = q; a0 = j; } else if (q < d1) { d2 = d1; a2 = a1; d1 = q; a1 = j; } else if (q < d2) { d2 = q; a2 = j; } }
+                    sum.Clear(); void Add(int k, float f) { if (f > 0f) { sum.TryGetValue(k, out float o); sum[k] = o + f; } }
+                    foreach (int j in new[] { a0, a1, a2 }) if (j >= 0) { var x = bw[j]; Add(x.boneIndex0, x.weight0); Add(x.boneIndex1, x.weight1); Add(x.boneIndex2, x.weight2); Add(x.boneIndex3, x.weight3); }
+                    key.Clear(); key.AddRange(sum.Keys); key.Sort((p, q) => sum[q].CompareTo(sum[p])); float t = 0f; for (int k = 0; k < Mathf.Min(4, key.Count); k++) t += sum[key[k]]; if (t <= 0f) continue;
+                    var r = new BoneWeight { boneIndex0 = key[0], weight0 = sum[key[0]] / t };
+                    if (key.Count > 1) { r.boneIndex1 = key[1]; r.weight1 = sum[key[1]] / t; } if (key.Count > 2) { r.boneIndex2 = key[2]; r.weight2 = sum[key[2]] / t; } if (key.Count > 3) { r.boneIndex3 = key[3]; r.weight3 = sum[key[3]] / t; }
+                    w[i] = r;
+                }
+                m.vertices = v; m.normals = n; m.RecalculateTangents(); m.boneWeights = w; m.bindposes = body.bindposes; m.RecalculateBounds(); strapMesh[mf.sharedMesh] = m;
+            }
+            var go = new GameObject("GuardGear_" + mf.name); go.transform.SetParent(smr.transform.parent, false); go.transform.SetLocalPositionAndRotation(smr.transform.localPosition, smr.transform.localRotation); go.transform.localScale = smr.transform.localScale;
+            var sk = go.AddComponent<SkinnedMeshRenderer>(); sk.sharedMesh = m; sk.quality = SkinQuality.Bone4; smr.quality = SkinQuality.Bone4; /* 화질 설정의 2뼈로는 이웃 정점이 어긋나 반사띠가 계단이 된다 */ sk.bones = smr.bones; sk.rootBone = smr.rootBone; sk.localBounds = smr.localBounds; sk.sharedMaterials = mf.GetComponent<MeshRenderer>().sharedMaterials; SetupRenderers(go, layer, rl);
         }
 
         static void SetupRenderers(GameObject go, int layer, uint rl)
@@ -442,6 +552,35 @@ namespace ShadowProtocol
                 Vector3 arm = hand.position - upperArm.position, ax = Vector3.Cross(arm, transform.right);
                 if (ax.sqrMagnitude > 1e-8f) upperArm.rotation = Quaternion.AngleAxis(ArmOut * w, ax.normalized) * upperArm.rotation;
             }
+            TurnBaton(w);
+        }
+
+        /// <summary>권총을 뽑는 동안 봉 든 오른팔을 몸 옆으로 내린다(싸움 자세로 옆에 벌린 채 굳어 있으면 마네킹처럼 보인다). GuardPistol이 부른다</summary>
+        public void HoldLow(float w)
+        {
+            if (w <= 0f || dropped || hand == null || lowerArm == null || upperArm == null || baton == null) return;
+            Vector3 F = transform.forward, R = transform.right;
+            void Aim(Transform b, Transform to, Vector3 d) { b.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(to.position - b.position, d), w) * b.rotation; }
+            Aim(upperArm, lowerArm, Vector3.down + R * 0.30f - F * 0.14f);
+            Aim(lowerArm, hand, Vector3.down + R * 0.10f + F * 0.38f);
+            TurnBaton(w);
+        }
+
+        Transform hips; Vector3 stowP; Quaternion stowR; float stow;
+        /// <summary>시험용: 봉이 허리 고리에 꽂힌 정도(1 = 꽂힘)</summary>
+        public float Stowed => stow;
+        /// <summary>손에 든 봉에서 허리 고리 자리까지(세계 좌표). 봉을 쥔 손이 이만큼 따라가 꽂는다</summary>
+        public Vector3 StowDelta => dropped || baton == null || hips == null ? Vector3.zero : hips.TransformPoint(stowP) - baton.transform.position;
+        /// <summary>두 손으로 겨누는 동안 봉을 오른쪽 허리 고리에 꽂는다(1 = 꽂힘, 0 = 손에). GuardPistol이 매 프레임 부른다</summary>
+        public void Stow(float w)
+        {
+            if (dropped || baton == null || hand == null || hips == null || (w <= 0f && stow <= 0f)) return;
+            stow = w; ApplySlide(); var bt = baton.transform; bt.localRotation = Quaternion.FromToRotation(Vector3.back, batonAxisLocal);
+            if (w > 0f) bt.SetPositionAndRotation(Vector3.Lerp(bt.position, hips.TransformPoint(stowP), w), Quaternion.Slerp(bt.rotation, hips.rotation * stowR, w));
+        }
+
+        void TurnBaton(float w)
+        {
             Vector3 f = hand.position - lowerArm.position;
             if (f.sqrMagnitude < 1e-6f) return;
             f.Normalize();

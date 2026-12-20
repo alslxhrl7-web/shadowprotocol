@@ -7,6 +7,21 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: CuffNavy
+    second: {fileID: 2100000, guid: 7b7fc69aa8685b648b8e71120a3181b9, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Holster
+    second: {fileID: 2100000, guid: 1f292e95e26d7324e95e5dfbbbe42310, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Nylon
+    second: {fileID: 2100000, guid: 19658ed76eeb3194983e79beacecd35e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: Polymer
     second: {fileID: 2100000, guid: 72867139251337946b30d9125af044ed, type: 2}
   - first:
@@ -17,8 +32,23 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: PolymerIn
+    second: {fileID: 2100000, guid: b89868af5f186c14785b7faa08784d29, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: PouchCloth
+    second: {fileID: 2100000, guid: f5b774cf90aa62e4086788c1df0e584d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: SightWhite
     second: {fileID: 2100000, guid: d5fe1646252cf484080db037fe6ed0de, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: SlideTop
+    second: {fileID: 2100000, guid: d23ab619718ede54cb7d124b356ce1ff, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
@@ -27,8 +57,33 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: SteelEdge
+    second: {fileID: 2100000, guid: cab60662e9a7d1843b21314d5d240d00, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: SteelSlide
     second: {fileID: 2100000, guid: 2b471f8ab71cd3544970ebab325bbf5e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Strap
+    second: {fileID: 2100000, guid: fa2f9465265aa784b88c994eead4322f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: VestOrange
+    second: {fileID: 2100000, guid: feebe94a8c5e34d4e9ec70d58cf1edcf, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: VestSilver
+    second: {fileID: 2100000, guid: dc00a854d83741341969af7ff240e872, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: VestTrim
+    second: {fileID: 2100000, guid: f0305f376a49da946959c3e8f7e9d9ad, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0

@@ -204,9 +204,9 @@ Material:
     - _IridescenceThickness: 1
     - _LinkDetailsWithBase: 1
     - _MaterialID: 1
-    - _Metallic: 1
-    - _MetallicRemapMax: 1
-    - _MetallicRemapMin: 0
+    - _Metallic: 0.75
+    - _MetallicRemapMax: 0.75
+    - _MetallicRemapMin: 0.75
     - _NormalMapSpace: 0
     - _NormalScale: 1
     - _ObjectSpaceUVMapping: 0
@@ -222,11 +222,11 @@ Material:
     - _ReceivesSSR: 1
     - _ReceivesSSRTransparent: 0
     - _RefractionModel: 0
-    - _Smoothness: 0.6
-    - _SmoothnessRemapMax: 1
+    - _Smoothness: 0.5
+    - _SmoothnessRemapMax: 0.89285713
     - _SmoothnessRemapMin: 0
-    - _SpecularAAScreenSpaceVariance: 0.15
-    - _SpecularAAThreshold: 0.2
+    - _SpecularAAScreenSpaceVariance: 0.35
+    - _SpecularAAThreshold: 0.45
     - _SpecularOcclusionMode: 1
     - _SrcBlend: 1
     - _StencilRef: 0
@@ -262,8 +262,8 @@ Material:
     - _ZTestTransparent: 4
     - _ZWrite: 1
     m_Colors:
-    - _BaseColor: {r: 0.56, g: 0.56, b: 0.57, a: 1}
-    - _Color: {r: 0.56, g: 0.56, b: 0.56999993, a: 1}
+    - _BaseColor: {r: 0.2, g: 0.203, b: 0.21, a: 1}
+    - _Color: {r: 0.19999996, g: 0.20299995, b: 0.20999995, a: 1}
     - _DiffusionProfileAsset: {r: 0, g: 0, b: 0, a: 0}
     - _DoubleSidedConstants: {r: 1, g: 1, b: -1, a: 0}
     - _EmissionColor: {r: 1, g: 1, b: 1, a: 1}

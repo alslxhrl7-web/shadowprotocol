@@ -101,7 +101,7 @@ def main(listen):
     page = """<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GHOST-7 사운드 장면별 듣기</title>
-<meta name="claude:search" content="게임 GHOST-7 : 7번 창고에 들어간 효과음과 음악을 장면 순서로 모아 듣는 페이지입니다. 전부 이어 듣기 버튼으로 아홉 장면의 미리듣기를 차례로 재생하고, 항목마다 재생기로 낱개 소리와 원본 후보를 들어 볼 수 있습니다. 어두운 바탕의 세로 목록 형태입니다.">
+<meta name="claude:search" content="게임 GHOST-7 : 7번 창고에 넣을 새 효과음과 음악을 장면 순서로 모아 듣는 페이지입니다. 전부 이어 듣기 버튼으로 아홉 장면의 미리듣기를 차례로 재생하고, 항목마다 재생기로 낱개 소리와 원본 후보를 들어 볼 수 있습니다. 어두운 바탕의 세로 목록 형태입니다.">
 <style>
 :root{color-scheme:dark}
 body{margin:0;background:#0e1216;color:#d9e2ea;font:15px/1.55 "Malgun Gothic","Apple SD Gothic Neo",sans-serif}
@@ -125,7 +125,7 @@ details{margin-top:6px;color:#8fa1b3}
 .alt span{font-size:12px;color:#75869a}
 </style></head><body><main>
 <h1>GHOST-7 : 7번 창고 — 사운드 장면별 듣기</h1>
-<p class="lead">VARCO Sound로 만든 소리를 게임에 들어간 모습 그대로 장면 순서로 모았습니다. 아래 버튼 하나로 처음부터 끝까지 이어서 들을 수 있습니다.</p>
+<p class="lead">새로 만든 소리를 장면 순서로 모았습니다. <b>아직 게임에는 넣지 않았습니다.</b> 아래 버튼 하나로 처음부터 끝까지 이어서 들을 수 있습니다.</p>
 <p class="lead">어느 후보를 쓸지는 귀로 고른 것이 아니라 파형 수치(크기가 고른 정도, 소리가 난 구간)로 골랐습니다. 마음에 들지 않는 소리는 "원본 후보"를 들어 보고 파일 이름을 알려 주면 바꿉니다. 재생기가 여러 개인 항목은 게임에서 그중 하나가 무작위로 납니다.</p>
 <button id="all">▶ 전부 이어 듣기</button><button class="stop" id="stop">멈춤</button>
 <div id="now"></div>

@@ -45,8 +45,8 @@ namespace ShadowProtocol.Chapters
                     if (!fromCheckpoint) MovePlayer(Night2Start, 90f);
                     break;
                 case ChapterId.Night3Vault:
-                    // 원래 순찰(-19,-17)→(-19,17)→(-31,17)이 사무동 서쪽 문 앞 시작 지점을 지나간다 → 야드 남쪽 고리만
-                    Reroute("Guard_Yard", new Vector3(-19f, 0f, -17f), new Vector3(-19f, 0f, 3f), new Vector3(-31f, 0f, 3f), new Vector3(-28f, 0f, -9f));
+                    // 원래 순찰(-19,-17)→(-19,17)→(-31,17)이 사무동 서쪽 문 앞 시작 지점을 지나간다 → 야드 남쪽 고리만(2026-12-20: 북쪽 끝 3 → -4. 3이면 시작 자리까지 9.9m라 시야 12.8m에 들어 가끔 시작하자마자 들켰다)
+                    Reroute("Guard_Yard", new Vector3(-19f, 0f, -17f), new Vector3(-19f, 0f, -4f), new Vector3(-31f, 0f, -4f), new Vector3(-28f, 0f, -9f));
                     if (!fromCheckpoint) MovePlayer(Night3Start, 90f);
                     break;
             }

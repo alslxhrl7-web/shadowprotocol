@@ -32,6 +32,9 @@ namespace ShadowProtocol
         void Awake()
         {
             Instance = this;
+            // 씬에 이어진 옛 합성음은 쓰지 않는다(2026-12-19 사용자 지시). 새 소리는 AmbienceDirector가 이름으로 채운다
+            musicAmbient = musicTension = musicAlert = siren = null; stepConcrete = stepMetal = stepAsphalt = null;
+            guardSuspicious = guardAlert = radioBeep = dataJingle = winSting = failSting = bottleBreak = canLand = knockout = uiClick = pickup = throwWhoosh = checkpoint = null;
             amb = MakeLoop(musicAmbient);
             ten = MakeLoop(musicTension);
             alr = MakeLoop(musicAlert);

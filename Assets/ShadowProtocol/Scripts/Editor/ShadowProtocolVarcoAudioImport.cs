@@ -4,7 +4,7 @@ using UnityEngine;
 namespace ShadowProtocol.EditorTools
 {
     /// <summary>
-    /// Resources/VarcoAudio 아래 소리의 가져오기 설정(2026-12-11).
+    /// Resources/GameAudio 아래 소리의 가져오기 설정(2026-12-11).
     /// 음악(music_*)은 길어서 스트리밍, 환경음 · 반복음(amb_*, alarm_*, bike_idle, laser_hum, drag_body)은 압축한 채 메모리에,
     /// 나머지 짧은 효과음은 풀어서 메모리에 둔다. 3D로 트는 효과음은 모노로 합친다.
     /// </summary>
@@ -13,7 +13,7 @@ namespace ShadowProtocol.EditorTools
         void OnPreprocessAudio()
         {
             string path = assetPath.Replace('\\', '/');
-            if (!path.Contains("/Resources/VarcoAudio/")) return;
+            if (!path.Contains("/Resources/GameAudio/")) return;
             string name = System.IO.Path.GetFileNameWithoutExtension(path);
             var imp = (AudioImporter)assetImporter;
             var s = imp.defaultSampleSettings;

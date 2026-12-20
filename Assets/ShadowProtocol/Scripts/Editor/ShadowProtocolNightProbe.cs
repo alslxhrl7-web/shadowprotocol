@@ -21,7 +21,7 @@ namespace ShadowProtocol.EditorTools
 
         public static void Begin()
         {
-            stage = 0; wait = 0; rep.Clear(); screenShotTaken = false;
+            stage = 0; wait = 0; rep.Clear(); seen.Clear(); screenShotTaken = false;
             Directory.CreateDirectory(Dir);
             string save = Path.Combine(Dir, "test_campaign.json");
             foreach (var f in new[] { save, save + ".bak" }) if (File.Exists(f)) File.Delete(f);
@@ -54,6 +54,7 @@ namespace ShadowProtocol.EditorTools
             if (cc != null) cc.enabled = true;
         }
 
+        static readonly System.Collections.Generic.Dictionary<string, Vector4> seen = new System.Collections.Generic.Dictionary<string, Vector4>();
         static int f0;
         // 편집기가 뒤에 있으면 게임 프레임이 느리게 돈다 → 실제 시간과 게임 프레임 수(초당 30프레임으로 셈) 둘 다 채워야 넘어간다
         static bool Elapsed(double sec) => EditorApplication.timeSinceStartup - t0 > sec && Time.frameCount - f0 >= Mathf.Max(6, (int)(sec * 30));
@@ -184,9 +185,16 @@ namespace ShadowProtocol.EditorTools
                     if (!Elapsed(4)) return true;
                     gm.StartMission(); Next(); return true;
                 case 14:
-                    if (!Elapsed(10)) return true;
+                    // 2026-12-20: 가끔만 들켜서(13번 중 3번) 누가 보는지 남긴다 — 경비별 의심 최대 · 가장 가까운 거리, 순찰 한 바퀴(35초) 동안
                     var pl = Object.FindAnyObjectByType<PlayerController>();
-                    Log($"마지막 밤 시작 위치 {pl.transform.position}, 목표 문구: {gm.CurrentObjective}, 금고 목표 켜짐 {Object.FindAnyObjectByType<GoalZone>()?.enabled}, 시작 10초 뒤 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")}");
+                    foreach (var g in GuardAI.All)
+                    {
+                        float dg = Vector3.Distance(g.transform.position, pl.transform.position); seen.TryGetValue(g.name, out var q0);
+                        if (q0.z <= 0f) q0 = new Vector4(0f, 999f, 1f, 0f); if (q0.x <= 0.02f && (g.Suspicion > 0.02f || g.State != GuardState.Patrol)) Log($"처음 의심: {g.name} 시작 {EditorApplication.timeSinceStartup - t0:0.0}초 뒤, 자리 {g.transform.position}, 거리 {dg:0.0}m, 상태 {g.State}"); seen[g.name] = new Vector4(Mathf.Max(q0.x, g.State == GuardState.Alert ? 1f : g.Suspicion), Mathf.Min(q0.y, dg), 1f, g.viewDistance);
+                    }
+                    if (!Elapsed(35)) return true;
+                    foreach (var kv in seen) Log($"마지막 밤 시작 자리: {kv.Key} 의심 최대 {kv.Value.x:0.00}, 가장 가까이 {kv.Value.y:0.0}m, 시야 {kv.Value.w:0.0}m"); seen.Clear();
+                    Log($"마지막 밤 시작 위치 {pl.transform.position}, 목표 문구: {gm.CurrentObjective}, 금고 목표 켜짐 {Object.FindAnyObjectByType<GoalZone>()?.enabled}, 시작 35초 뒤 발각 {gm.Detections}{(gm.Detections > 0 ? " ← 실패: 시작하자마자 들킴" : "")}");
                     Shot("11_night3_start.png");
                     return false;
             }

@@ -11,7 +11,9 @@ namespace ShadowProtocol
     /// </summary>
     public static class VarcoSound
     {
-        const string Folder = "VarcoAudio/";
+        // 2026-12-19 사용자 "지금 만든 소리는 하나도 안 어울린다, 적용한 것 빼고 새로 만들어놔": 옛 소리(VarcoAudio · 합성음)는 더 읽지 않는다.
+        // 새 소리(Tools/SoundForge)는 사용자가 듣고 좋다고 하면 Resources/GameAudio에 넣는다. 파일이 없으면 그 소리는 안 난다
+        const string Folder = "GameAudio/";
         static readonly Dictionary<string, AudioClip[]> cache = new Dictionary<string, AudioClip[]>();
 
         public static AudioClip[] Set(string name)
@@ -34,7 +36,16 @@ namespace ShadowProtocol
 
         public static bool Has(string name) => Set(name).Length > 0;
         public static AudioClip First(string name) { var a = Set(name); return a.Length > 0 ? a[0] : null; }
-        public static AudioClip Any(string name) { var a = Set(name); return a.Length > 0 ? a[Random.Range(0, a.Length)] : null; }
+        public static AudioClip Any(string name) 
+        {
+            var a = Set(name);
+            if (a.Length < 2) return a.Length > 0 ? a[0] : null;
+            int i = Random.Range(0, a.Length);
+            if (lastPick.TryGetValue(name, out int p) && p == i) i = (i + 1 + Random.Range(0, a.Length - 1)) % a.Length; // 같은 녹음을 잇달아 틀지 않는다
+            lastPick[name] = i;
+            return a[i];
+        }
+        static readonly Dictionary<string, int> lastPick = new Dictionary<string, int>();
 
         /// <summary>자리에서 한 번 재생. 파일이 없으면 false(부르는 쪽이 옛 소리를 낸다).</summary>
         public static bool PlayAt(string name, Vector3 pos, float vol = 1f, float minDist = 1f, float maxDist = 20f, float pitchJitter = 0.04f)
@@ -124,8 +135,11 @@ namespace ShadowProtocol
             a = VarcoSound.Set("step_metal_grate"); if (a.Length > 0) am.stepMetal = a;
             a = VarcoSound.Set("step_asphalt"); if (a.Length > 0) am.stepAsphalt = a;
             var c = VarcoSound.First("takedown"); if (c != null) am.knockout = c;
-            c = VarcoSound.First("radio_chatter"); if (c != null) am.radioBeep = c;
-            c = VarcoSound.First("ui_confirm"); if (c != null) am.uiClick = c;
+            am.radioBeep = VarcoSound.First("radio_click"); // 무전은 말소리 없이 송신 딸깍만
+            am.uiClick = VarcoSound.First("ui_confirm");
+            am.guardSuspicious = VarcoSound.First("guard_suspicious"); am.guardAlert = VarcoSound.First("guard_alert"); am.dataJingle = VarcoSound.First("data_secured");
+            am.winSting = VarcoSound.First("sting_win"); am.failSting = VarcoSound.First("sting_fail"); am.bottleBreak = VarcoSound.First("bottle_break"); am.canLand = VarcoSound.First("can_land");
+            am.pickup = VarcoSound.First("pickup"); am.throwWhoosh = VarcoSound.First("throw_whoosh"); am.checkpoint = VarcoSound.First("checkpoint");
         }
 
         AudioSource Loop(string name, bool spatial)

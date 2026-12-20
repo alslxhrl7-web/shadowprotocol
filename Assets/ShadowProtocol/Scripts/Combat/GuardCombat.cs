@@ -193,11 +193,13 @@ namespace ShadowProtocol
             }
         }
 
+        public static int BatonHits;
+
         void Strike(PlayerCombat p, Vector3 to, float dist)
         {
             if (dist > S.guardAttackRange * S.guardHitReachScale || Vector3.Angle(transform.forward, to) > S.guardHitAngle) return; // 피했다
             if (Mathf.Abs(p.transform.position.y - transform.position.y) > S.heightTolerance || !CombatAnim.Clear(transform, p.transform)) return; // 높이 차·벽 너머
-            p.TakeHit(this, S.guardDamage);
+            float before = p.Health; p.TakeHit(this, S.guardDamage); if (p.Health < before) BatonHits++; // 시험 기록용: 실제로 체력이 깎인 봉만 센다
         }
 
         /// <summary>전투 중인 경비가 crowdFrom명 이상인가(2026-12-15): 1~2명은 한 명씩 넉넉한 간격으로, 3명부터는 둘이 함께 짧은 간격으로 친다</summary>
