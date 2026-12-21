@@ -357,20 +357,9 @@ namespace ShadowProtocol.EditorTools
                 string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), "Captures", "botshots", safe);
                 System.IO.Directory.CreateDirectory(dir);
                 const int W = 1600, H = 900;
-                var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
-                var changed = new List<Canvas>();
-                foreach (var c in UnityEngine.Object.FindObjectsByType<Canvas>())
-                    if (c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay && c.isActiveAndEnabled) { c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = cam; c.planeDistance = cam.nearClipPlane + 0.05f; changed.Add(c); }
-                var prevT = cam.targetTexture; cam.targetTexture = rt;
-                Canvas.ForceUpdateCanvases();
-                for (int k = 0; k < 2; k++) cam.Render();
-                var prev = RenderTexture.active; RenderTexture.active = rt;
-                var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
-                tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply();
-                RenderTexture.active = prev; cam.targetTexture = prevT;
-                foreach (var c in changed) { c.renderMode = RenderMode.ScreenSpaceOverlay; c.worldCamera = null; }
+                var tex = ShadowProtocol.UiShot.Capture(cam, W, H, 2); // 화면 글은 후처리 없이 얹는다(게임 화면과 같게)
                 System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, $"{tag}.jpg"), tex.EncodeToJPG(85));
-                UnityEngine.Object.DestroyImmediate(tex); UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(tex);
             }
             catch (Exception e) { Log.AppendLine("  사진 실패: " + e.Message); }
         }

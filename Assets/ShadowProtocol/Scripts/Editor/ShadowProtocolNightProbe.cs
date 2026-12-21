@@ -32,6 +32,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>실제 게임처럼 화면 덮개(Overlay) UI를 3D 위에 따로 그린 Game 창 그대로 찍는다(Shot은 UI를 카메라 앞 판으로 바꿔 3D와 함께 찍어서, 가까운 물체·불빛 번짐이 UI 위에 얹힌다)</summary>
         static void ShotScreen(string name) { ScreenCapture.CaptureScreenshot(Path.Combine(Dir, name), 2); rep.AppendLine("화면 사진 " + name); }
         static bool screenShotTaken;
+        static bool interludeJumped;
         static void Log(string s) { rep.AppendLine(s); Debug.Log("[NightProbe] " + s); }
 
         static void ShotFrom(string name, Vector3 camPos, Vector3 look)
@@ -187,7 +188,8 @@ namespace ShadowProtocol.EditorTools
                 case 8:
                     if (gm.Flow != GameManager.FlowState.Briefing) { if (Elapsed(30)) { Log("실패: 다음 밤 브리핑 안 열림 " + gm.Flow); return false; } return true; }
                     if (!Elapsed(2.5)) return true;
-                    if (Interlude.IsShowing) { Shot("06b_interlude_after_night1.png"); Log("밤 사이 장면(첫째 밤 뒤): " + Interlude.DebugState); Interlude.SkipForTest(); return true; }
+                    if (Interlude.IsShowing && !interludeJumped) { Interlude.JumpForTest("기록판 사진"); interludeJumped = true; t0 = EditorApplication.timeSinceStartup - 1.5; return true; } // 첫째 밤 사진이 이어지는 줄을 찍는다
+                    if (Interlude.IsShowing) { interludeJumped = false; Shot("06b_interlude_after_night1.png"); Log("밤 사이 장면(첫째 밤 뒤): " + Interlude.DebugState); Interlude.SkipForTest(); return true; }
                     if (!Elapsed(4)) return true;
                     if (!screenShotTaken) { Shot("07_briefing_night2.png"); ShotScreen("07s_briefing_night2_screen.png"); screenShotTaken = true; f0 = Time.frameCount; t0 = EditorApplication.timeSinceStartup - 3; return true; }
                     if (!Elapsed(4)) return true; // 화면 사진이 파일로 써질 틈

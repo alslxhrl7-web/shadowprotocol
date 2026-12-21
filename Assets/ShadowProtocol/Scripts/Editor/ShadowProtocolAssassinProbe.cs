@@ -157,6 +157,10 @@ namespace ShadowProtocol.EditorTools
             if (!air && !drag && !afterShot && !tools.InTakedown && guard.ShowDown && endFrame > 0 && Frame == endFrame - 2)
             {
                 afterShot = true;
+                // 2026-12-21 판단 보류 확인: 무릎 꿇은 주인공이 쓰러진 경비 몸을 뚫는지 재고, 위 · 네 옆에서 찍는다
+                ShadowProtocolHoldProbe.Log(ShadowProtocolHoldProbe.Overlap("암살 뒤(behind " + behind + ")", player.transform, guard.transform));
+                ShadowProtocolHoldProbe.Log(ShadowProtocolHoldProbe.Overlap("암살 뒤 반대로(behind " + behind + ")", guard.transform, player.transform));
+                ShadowProtocolHoldProbe.Log("암살 뒤 사진: " + ShadowProtocolHoldProbe.Shots("stab_b" + behind, (player.transform.position + guard.transform.position) * 0.5f + Vector3.up * 0.3f));
                 var hilt = player.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name.StartsWith("ghost7_sheathHilt"));
                 log.AppendLine($"F{Frame} 암살 뒤 칼집 손잡이 보임={(hilt != null && hilt.gameObject.activeInHierarchy)} 사진: " + ShadowProtocolPoseShot.Take("after_stab", 2.6f, 900, 1.15f).Replace("\n", " "));
             }

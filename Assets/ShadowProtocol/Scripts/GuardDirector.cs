@@ -418,7 +418,7 @@ namespace ShadowProtocol
             var drv = finder.GetComponentInChildren<CharacterAnimDriver>();
             if (drv != null) drv.Talk(3f);
             Say($"[무전] {finder.callSign}: {Josa.I(body.callSign)} 쓰러져 있다! 경보 발령, 전원 수색!", 4.5f);
-            Log($"기절체 발견: {Josa.I(finder.callSign)} {body.callSign} 발견 → 경보, {n}명 수색 합류");
+            Log($"기절한 경비 발견: {Josa.I(finder.callSign)} {body.callSign} 발견 → 경보, {n}명 수색 합류");
             var am = AudioManager.Instance;
             if (am != null) am.PlayAt(am.guardAlert, finder.transform.position + Vector3.up * 2f, 1f, 2f, 40f);
         }

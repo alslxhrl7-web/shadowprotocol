@@ -32,7 +32,7 @@ namespace ShadowProtocol.EditorTools
 
         public static void Begin()
         {
-            vi = -1; shots = 0; total = 0; warm = 0; Report = "";
+            vi = -1; shots = 0; total = 0; warm = 0; Report = ""; probedVariant = -1;
             Directory.CreateDirectory(Dir);
             foreach (var f in Directory.GetFiles(Dir, "*.jpg")) File.Delete(f);
             File.WriteAllText(Path.Combine(Dir, "log.txt"), "");
@@ -70,6 +70,15 @@ namespace ShadowProtocol.EditorTools
 
             // 화면이 어두운 순간(컷 사이 검은 막)은 건너뛴다. 제목 컷은 검은 바탕에 글이라 그대로 찍는다
             bool title = EndingCinematics.CutName == "제목";
+            // 2026-12-21 판단 보류 확인: 병원 긴 의자에 앉은 가족 둘이 서로 겹치는지 재고, 위 · 네 옆에서 찍는다(결말마다 한 번)
+            if (EndingCinematics.CutName.StartsWith("병원 복도(문") && probedVariant != vi && EndingCinematics.FadeAlpha < 0.35f)
+            {
+                probedVariant = vi;
+                var fa = GameObject.Find("Person0"); var fb = GameObject.Find("Person1");
+                ShadowProtocolHoldProbe.Log(ShadowProtocolHoldProbe.Overlap(Variants[vi].name + " 가족", fa ? fa.transform : null, fb ? fb.transform : null));
+                ShadowProtocolHoldProbe.Log(ShadowProtocolHoldProbe.Overlap(Variants[vi].name + " 가족 반대로", fb ? fb.transform : null, fa ? fa.transform : null));
+                if (fa && fb) ShadowProtocolHoldProbe.Log(Variants[vi].name + " 사진: " + ShadowProtocolHoldProbe.Shots("bench_" + Variants[vi].name, (fa.transform.position + fb.transform.position) * 0.5f + Vector3.up * 0.6f, 1.8f, 0.2f));
+            }
             if (EndingCinematics.Clock >= nextAt && (title || EndingCinematics.FadeAlpha < 0.35f))
             {
                 string stem = $"{Variants[vi].name}_{shots:00}_c{EndingCinematics.CutIndex}_t{EndingCinematics.Clock:00.0}";
@@ -90,6 +99,8 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>게임 카메라 화면만(UI 없음)</summary>
+        static int probedVariant = -1;
+
         static void ShootCamera(string path)
         {
             var cam = Camera.main;
@@ -102,16 +113,9 @@ namespace ShadowProtocol.EditorTools
         {
             var cam = Camera.main;
             if (cam == null) return;
-            var changed = new System.Collections.Generic.List<Canvas>();
-            foreach (var c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
-                if (c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay && c.isActiveAndEnabled)
-                {
-                    c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = cam; c.planeDistance = cam.nearClipPlane + 0.05f;
-                    changed.Add(c);
-                }
-            Canvas.ForceUpdateCanvases();
-            Save(cam, path, 1920, 1080, 3);
-            foreach (var c in changed) { c.renderMode = RenderMode.ScreenSpaceOverlay; c.worldCamera = null; }
+            var tex = ShadowProtocol.UiShot.Capture(cam, 1920, 1080, 3); // 화면 글은 후처리 없이 얹는다(게임 화면과 같게, 2026-12-21)
+            File.WriteAllBytes(path, tex.EncodeToJPG(88));
+            Object.DestroyImmediate(tex);
         }
 
         static void Save(Camera cam, string path, int w, int h, int renders)

@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 677bd9d13c159ff488b805413170a69f, type: 3}
+  m_Name: ShelfSet
+  m_EditorClassIdentifier: Assembly-CSharp::ShadowProtocol.PropVarietySet
+  meshes:
+  - {fileID: 4300000, guid: 3ae9c6ff5f6505e4d93f0ab8620b4e41, type: 2}
+  - {fileID: 4300000, guid: 9ce9f495f7b62b94182cc21fdb9822e3, type: 2}
+  - {fileID: 4300000, guid: 4e7f1d91809b7d145a5191455b59626f, type: 2}
+  materials:
+  - {fileID: 2100000, guid: d0cb582088a98cb429e6cfc808fb8bb4, type: 2}
+  - {fileID: 2100000, guid: a077b4de9207daf428b9c40dd0474abf, type: 2}
+  - {fileID: 2100000, guid: 26596456bec4c964783057746033d62d, type: 2}

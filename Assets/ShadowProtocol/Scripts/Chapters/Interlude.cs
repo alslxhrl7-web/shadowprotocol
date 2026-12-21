@@ -18,6 +18,15 @@ namespace ShadowProtocol.Chapters
         /// <summary>시험용: 지금 상태 한 줄</summary>
         public static string DebugState => current == null ? "없음" : $"{current.lines.Count}줄, 첫 줄 「{current.lines[0].who}: {current.lines[0].text}」, 그림 {(current.pic != null)}";
         /// <summary>시험용: 바로 닫기</summary>
+        /// <summary>시험 사진용: 글에 key가 든 줄로 바로 넘긴다(없으면 그대로)</summary>
+        public static void JumpForTest(string key)
+        {
+            if (current == null) return;
+            int i = current.lines.FindIndex(x => x.text.Contains(key));
+            if (i < 0) return;
+            current.index = i - 1; current.Advance();
+        }
+
         public static void SkipForTest() { if (current != null) { Destroy(current.gameObject); current = null; } }
         static Interlude current;
 
@@ -48,6 +57,7 @@ namespace ShadowProtocol.Chapters
                 {
                     l.Add(new Line("마더", "앉아. …손은 씻었니."));
                     l.Add(new Line("마더", "아침 뉴스에 나왔어. 7번 창고 야간 경비 사망. 이름이랑 나이까지."));
+                    l.Add(new Line("마더", "기록판 사진은 받았어. 02시 14분에 안전 정지가 풀렸는데, 서명란이 비어 있더라.")); // 2026-12-21 재검사: 이 갈래엔 첫째 밤 사진 이야기가 없었다
                     l.Add(new Line("마더", "나는 하라고도, 하지 말라고도 안 했어. 그건 네 몫이야."));
                     l.Add(new Line("마더", "오늘 밤엔 용역들이 그 자리를 채운다. 모르는 얼굴은 어디로 걸을지 몰라."));
                     l.Add(new Line("마더", "경비실 사물함. 사무동 열쇠야. 먹고 자."));
@@ -212,6 +222,8 @@ namespace ShadowProtocol.Chapters
             {
                 fadeT += dt;
                 group.alpha = Mathf.Clamp01(1f - fadeT / 0.9f);
+                // 2026-12-21 검사: 사라지는 동안 막간 글이 뒤 브리핑 글과 겹쳐 보였다 → 글은 바로 끈다(그림만 서서히)
+                foreach (var tx in GetComponentsInChildren<Text>()) tx.enabled = false;
                 if (fadeT > 0.9f) { current = null; Destroy(gameObject); }
                 return;
             }

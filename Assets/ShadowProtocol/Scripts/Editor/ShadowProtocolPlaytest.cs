@@ -62,7 +62,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>처음 플레이 모드에 들어가기 전 기다리는 시간(초) — 아래 RunAll 주석</summary>
         const float StartQuiet = 15f;
         const string ReportPath = "Captures/playtest_report.txt";
-        const double CaseTimeout = 1800; // 실제 시간(초)
+        const double CaseTimeout = 1980; // 실제 시간(초). 감시 장치는 35분(2100초)에 편집기를 다시 시작하므로 그 아래로(2026-12-21 마지막 밤 봇이 1800초에 끊겼다)
 
         struct Case { public string name; public Action start; public Func<bool> running; public Func<string> report; }
 

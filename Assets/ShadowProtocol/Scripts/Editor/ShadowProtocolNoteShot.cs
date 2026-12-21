@@ -21,22 +21,9 @@ namespace ShadowProtocol.EditorTools
             var cam = Camera.main;
             if (cam == null) { Report += "카메라 없음\n"; return; }
             int W = 1920 * scale, H = 1080 * scale;
-            var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
-            var changed = new System.Collections.Generic.List<Canvas>();
-            foreach (var c in Object.FindObjectsByType<Canvas>())
-                if (c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay && c.isActiveAndEnabled) { c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = cam; c.planeDistance = cam.nearClipPlane + 0.05f; changed.Add(c); }
-            var prevT = cam.targetTexture;
-            cam.targetTexture = rt;
-            Canvas.ForceUpdateCanvases();
-            for (int k = 0; k < 3; k++) cam.Render();
-            var prev = RenderTexture.active; RenderTexture.active = rt;
-            var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
-            tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply();
-            RenderTexture.active = prev;
-            cam.targetTexture = prevT;
-            foreach (var c in changed) { c.renderMode = RenderMode.ScreenSpaceOverlay; c.worldCamera = null; }
+            var tex = ShadowProtocol.UiShot.Capture(cam, W, H, 3); // 화면 글은 후처리 없이 얹는다(게임 화면과 같게)
             File.WriteAllBytes(Path.Combine(Dir, file), tex.EncodeToPNG());
-            Object.DestroyImmediate(tex); Object.DestroyImmediate(rt);
+            Object.DestroyImmediate(tex);
         }
 
         static int pauseFrames;

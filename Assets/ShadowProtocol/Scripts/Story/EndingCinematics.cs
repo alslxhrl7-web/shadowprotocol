@@ -1732,6 +1732,7 @@ namespace ShadowProtocol
             var cap = Rect("Caption", root, tl, tl, new Vector2(90f, -150f), new Vector2(1100f, 48f));
             captionGroup = cap.gameObject.AddComponent<CanvasGroup>();
             captionGroup.blocksRaycasts = false; captionGroup.interactable = false;
+            Box("Back", cap, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(-14f, 0f), new Vector2(600f, 54f), new Color(0f, 0f, 0f, 0.75f)); // 2026-12-21 검사: 밝은 조명 위에서 안 읽혔다
             Box("Mark", cap, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(5f, 34f), new Color(1f, 0.88f, 0.63f, 0.9f));
             caption = Label("T", cap, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(20f, 0f), new Vector2(1060f, 48f), 30, new Color(0.9f, 0.92f, 0.94f), TextAnchor.MiddleLeft);
             captionGroup.alpha = 0f;

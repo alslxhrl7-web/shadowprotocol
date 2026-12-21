@@ -102,7 +102,7 @@ namespace ShadowProtocol.Chapters
                            "1. 부두에서 야드로 들어가 <b>크레인 7 정지 기록판</b> 촬영(기록함 앞에서 E)\n" +
                            "2. 서쪽 부두 <b>오토바이</b>로 복귀. 오늘 밤 창고 건물은 셔터가 내려져 있다\n\n";
                 case ChapterId.Night2Hall:
-                    return "<color=#8FA3AE><i>기록판의 서명란은 비어 있었다. 누군가 02:14에 안전 정지를 풀었다.</i></color>\n" +
+                    return "<color=#8FA3AE><i>어젯밤 찍은 크레인 7 기록판 사진: 02:14 안전 정지 해제, 서명란은 빈칸. 누가 풀었는지는 금고 기록에 있다.</i></color>\n" +
                            "<color=#AFC4CF>금고가 있는 서버실은 사무동을 지나야 한다. 사무동 열쇠는 경비실 사물함에 있다.\n" +
                            "<color=#FF9EC8>마더</color>: \"열쇠는 가져오지 마. 본만 떠. 없어진 걸 알면 내일 밤이 없다.\"</color>\n\n" +
                            "<b><color=#7CFFB0>둘째 밤 목표</color></b>\n" +

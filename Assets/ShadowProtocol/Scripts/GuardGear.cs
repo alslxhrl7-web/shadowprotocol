@@ -619,6 +619,25 @@ namespace ShadowProtocol
                         r.SetPropertyBlock(mpb);
                     }
             }
+            if (lit && beam != null) LimitNearBeam();
+        }
+
+        // 2026-12-21 재검사(21번): 맞붙어 싸울 때 손전등(400cd)이 50cm 앞 주인공 몸을 1600lx로 비춰 옷이 하얗게 날아가고
+        // 그림의 어두운 무늬만 검은 조각으로 남았다 → 주인공이 NearDist보다 가까우면 몸에 닿는 밝기가 NearDist에서와 같게 줄인다
+        public static float NearDist = 6f, NearFloor = 0.03f;
+        static PlayerController nearPlayer;
+        void LimitNearBeam()
+        {
+            if (nearPlayer == null) nearPlayer = FindAnyObjectByType<PlayerController>();
+            float k = 1f;
+            if (nearPlayer != null)
+            {
+                Vector3 to = nearPlayer.transform.position + Vector3.up * 1.1f - beam.transform.position;
+                float d = to.magnitude;
+                if (d < NearDist && Vector3.Angle(beam.transform.forward, to) < beam.spotAngle * 0.5f + 15f)
+                    k = Mathf.Max(NearFloor, (d * d) / (NearDist * NearDist));
+            }
+            beam.intensity = LightCandela * k;
         }
     }
 }

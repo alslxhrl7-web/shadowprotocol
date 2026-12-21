@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 677bd9d13c159ff488b805413170a69f, type: 3}
+  m_Name: BinsSet
+  m_EditorClassIdentifier: Assembly-CSharp::ShadowProtocol.PropVarietySet
+  meshes:
+  - {fileID: 4300000, guid: 9b4fa4a15fc3cdd4da4152350dda26e6, type: 2}
+  - {fileID: 4300000, guid: 7fd83cd4ff9bac24790813560d190eac, type: 2}
+  - {fileID: 4300000, guid: 4c0c6eca09d4b4a4fa43553ac294446c, type: 2}
+  materials:
+  - {fileID: 2100000, guid: b85885fd0568e96458a5e0fcca2adc53, type: 2}
+  - {fileID: 2100000, guid: a137fa694b22c5f45a58d3e8d50d5726, type: 2}
+  - {fileID: 2100000, guid: cf10dfc02a3e4594590bc4b7586c6544, type: 2}

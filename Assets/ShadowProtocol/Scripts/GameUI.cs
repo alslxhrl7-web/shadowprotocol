@@ -94,6 +94,7 @@ namespace ShadowProtocol
             noteAge = 0f;
             float tilt = (Random.value < 0.5f ? -1f : 1f) * Random.Range(1.2f, 3f);
             noteCardRt.localRotation = Quaternion.Euler(0f, 0f, tilt);
+            noteCardRt.localScale = Vector3.one * 0.8f; // 2026-12-21 검사: 카드가 화면 오른쪽의 경비를 덮었다 → 작게
             noteCardRt.anchoredPosition = new Vector2(NoteRestX + NoteW + 60f, NoteY);
             noteGroup.alpha = 0f;
 
@@ -187,12 +188,12 @@ namespace ShadowProtocol
             var paper = Panel("Paper", edge.transform, mid, mid, Vector2.zero, new Vector2(NoteW - 10f, NoteH - 10f), new Color(0.95f, 0.91f, 0.78f, 1f));
             Color ink = new Color(0.2f, 0.15f, 0.1f);
 
-            notePlace = PaperLabel(paper.transform, "", 17, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 12f, 26f, FontStyle.Bold);
+            notePlace = PaperLabel(paper.transform, "", 21, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 9f, 32f, FontStyle.Bold);
             Panel("Rule1", paper.transform, top, top, new Vector2(0f, -44f), new Vector2(NoteW - 56f, 2f), new Color(0.4f, 0.32f, 0.22f, 0.35f));
-            noteBody = PaperLabel(paper.transform, "", 21, ink, TextAnchor.UpperLeft, 56f, 100f);
+            noteBody = PaperLabel(paper.transform, "", 23, ink, TextAnchor.UpperLeft, 54f, 108f); // 2026-12-21 재검사: 카드를 0.8배로 줄인 뒤 글이 작았다(1080 환산 14.4) → 키움
             noteBig = PaperLabel(paper.transform, "", 64, ink, TextAnchor.MiddleCenter, 168f, 84f, FontStyle.Bold);
             Panel("Rule2", paper.transform, top, top, new Vector2(0f, -266f), new Vector2(NoteW - 56f, 2f), new Color(0.4f, 0.32f, 0.22f, 0.35f));
-            noteCount = PaperLabel(paper.transform, "", 18, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 276f, 26f, FontStyle.Bold);
+            noteCount = PaperLabel(paper.transform, "", 25, new Color(0.4f, 0.32f, 0.22f), TextAnchor.MiddleCenter, 272f, 34f, FontStyle.Bold);
             for (int c = 0; c < 4; c++)
             {
                 var box = Panel("Slot" + c, paper.transform, top, top, new Vector2(-126f + c * 84f, -314f), new Vector2(76f, 56f), new Color(0.16f, 0.13f, 0.1f, 0.35f));
@@ -988,7 +989,7 @@ namespace ShadowProtocol
             mmGoal = Label(mmRt, "◆", 22, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmExtract = Label(mmRt, "◎", 24, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmPlayer = Label(mmRt, "▲", 20, Accent, TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(26f, 26f), FontStyle.Bold).rectTransform;
-            legendRt = Label(h, "지도  ·  ◆ 목표  ▲ 나  ◇ 본 적 있는 경비", 15, new Color(0.7f, 0.8f, 0.85f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 32f), new Vector2(mmW, 22f)).rectTransform;
+            legendRt = Label(h, "지도  ·  ◆ 목표  ▲ 나  ◇ 본 적 있는 경비", 18, new Color(0.82f, 0.9f, 0.94f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 32f), new Vector2(mmW, 22f)).rectTransform;
             // 2026-12-12: 목표 칸은 위에 붙이고 글 길이만큼 아래로 늘린다. 예전엔 높이 78 고정 + 가운데 정렬이라
             // "코드 조각" 줄이 붙어 네 줄이 되면 글이 위로 넘쳐 '현재 목표'가 지도 범례 밑에 깔렸다
             var objBg = Panel("ObjectiveFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -mmH - 60f), new Vector2(mmW + 12f, ObjectiveMinHeight), PanelColor);
@@ -1185,7 +1186,7 @@ namespace ShadowProtocol
                 bool fin = Chapters.ChapterRunner.IsFinal;
                 briefingGoalMark.text = fin ? "◆ 기록 금고" : id == Chapters.ChapterId.Night1Yard ? "◆ 크레인 7 기록판" : "◆ 경비실 사물함";
                 var w = fin ? goalPosition + new Vector3(0f, 0f, 1.8f) : Chapters.ChapterRunner.ObjectivePos + (id == Chapters.ChapterId.Night2Hall ? new Vector3(-1.5f, 0f, -2.6f) : new Vector3(0f, 0f, 1.8f)); // 둘째 밤: 「사무동」 글자와 겹치지 않게 아래로
-                briefingGoalMark.rectTransform.anchoredPosition = MapPos(w, briefingMapSize);
+                PlaceMark(briefingGoalMark, MapPos(w, briefingMapSize));
             }
             // 시작 · 탈출 표시: 밤마다 시작 자리와 돌아갈 자리가 다르다(메뉴로 들어온 판만)
             if (briefingExtractMark != null && briefingStartMark != null)
@@ -1194,10 +1195,18 @@ namespace ShadowProtocol
                 Vector3 ex = menu && id == Chapters.ChapterId.Night2Hall ? Chapters.NightLayout.Night2Start : extractPosition;
                 Vector3? st = !menu ? (Vector3?)null : id == Chapters.ChapterId.Night1Yard ? Chapters.NightLayout.Night1Start : id == Chapters.ChapterId.Night3Vault ? Chapters.NightLayout.Night3Start : (Vector3?)null;
                 briefingExtractMark.text = !menu ? "◎ 시작·탈출" : id == Chapters.ChapterId.Night2Hall ? "◎ 시작·복귀" : id == Chapters.ChapterId.Night1Yard ? "◎ 복귀(오토바이)" : "◎ 탈출(오토바이)";
-                briefingExtractMark.rectTransform.anchoredPosition = MapPos(ex + new Vector3(3f, 0f, -2.6f), briefingMapSize);
-                briefingStartMark.gameObject.SetActive(st.HasValue);
-                if (st.HasValue) briefingStartMark.rectTransform.anchoredPosition = MapPos(st.Value + new Vector3(0f, 0f, 2f), briefingMapSize);
+                PlaceMark(briefingExtractMark, MapPos(ex + new Vector3(3f, 0f, -2.6f), briefingMapSize));
+                briefingStartMark.transform.parent.gameObject.SetActive(st.HasValue);
+                if (st.HasValue) PlaceMark(briefingStartMark, MapPos(st.Value + new Vector3(0f, 0f, 2f), briefingMapSize));
             }
+        }
+
+        /// <summary>받침 위 지도 표시: 받침(부모)을 옮기고 너비를 글에 맞춘다</summary>
+        static void PlaceMark(Text t, Vector2 pos)
+        {
+            var plate = (RectTransform)t.transform.parent;
+            plate.anchoredPosition = pos;
+            plate.sizeDelta = new Vector2(t.preferredWidth + 14f, 24f);
         }
 
         Text briefingTitle;
@@ -1246,13 +1255,18 @@ namespace ShadowProtocol
             mark("사무동", new Vector3(-6f, 0f, 16.8f), zone, 18);
             mark("서버실", new Vector3(10.5f, 0f, 14f), zone, 18);
             // 2026-12-13: 들어가는 길(환기구 · 하역문 · 사무동 문 · 덕트 · 캣워크)은 지도에서 뺐다 — 현장에서 찾는다
-            mark("◆ 기록 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f), 16);
-            briefingGoalMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
-            mark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f), 16);
-            briefingExtractMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
-            mark("▲ 시작", extractPosition, new Color(0.35f, 0.85f, 1f), 16);
-            briefingStartMark = mapRt.GetChild(mapRt.childCount - 1).GetComponent<Text>();
-            briefingStartMark.gameObject.SetActive(false);
+            // 2026-12-21 재검사: 녹색 표시 글이 지도의 벽 선 · 상자 테두리 위에 걸쳐 읽기 어려웠다 → 어두운 받침 위에 올린다
+            System.Func<string, Vector3, Color, Text> plateMark = (txt, w, col) =>
+            {
+                var plate = Panel("MarkPlate", mapRt, Vector2.zero, new Vector2(0.5f, 0.5f), MapPos(w, new Vector2(mw, mh)), new Vector2(120f, 24f), new Color(0.02f, 0.04f, 0.05f, 0.82f));
+                var lt = Label(plate.transform, txt, 16, col, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(200f, 24f), FontStyle.Bold);
+                lt.horizontalOverflow = HorizontalWrapMode.Overflow;
+                return lt;
+            };
+            briefingGoalMark = plateMark("◆ 기록 금고", goalPosition + new Vector3(0f, 0f, 1.8f), new Color(0.3f, 1f, 0.55f));
+            briefingExtractMark = plateMark("◎ 시작·탈출", extractPosition + new Vector3(3f, 0f, -2.6f), new Color(0.3f, 1f, 0.55f));
+            briefingStartMark = plateMark("▲ 시작", extractPosition, new Color(0.35f, 0.85f, 1f));
+            briefingStartMark.transform.parent.gameObject.SetActive(false);
             MakeButton(f, "작전 개시", new Vector2(1f, 0f), new Vector2(-50f - 170f, 70f), new Vector2(340f, 70f), () => GameManager.Instance?.StartMission());
             MakeButton(f, "뒤로", new Vector2(1f, 0f), new Vector2(-50f - 340f - 30f - 110f, 70f), new Vector2(220f, 70f), () => GameManager.Instance?.BackToTitleScreen());
         }
