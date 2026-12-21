@@ -608,6 +608,7 @@ namespace ShadowProtocol
         [Tooltip("걷는 동안 골반을 올림(m): 줄인 보폭에서 뒷무릎이 바닥에 닿지 않게")]
         public float crouchStrideHipRaise = 0.06f;
         float crouchMoveW;
+        CharacterAnimDriver animDriver;
         /// <summary>지금 웅크려 걷기 보폭 배율(CharacterAnimDriver가 재생 속도를 이만큼 빠르게 해 발이 미끄러지지 않게)</summary>
         public float CrouchStrideNow => Mathf.Lerp(Mathf.Lerp(1f, crouchStrideScale, crouchMoveW * crouch), 1f, rawW); // 클립 그대로면 보폭도 클립 그대로
 
@@ -2178,13 +2179,18 @@ namespace ShadowProtocol
             slideArmHold = false;
             if (player != null)
             {
-                crouch = Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-8f * dt));
+                // 2026-12-21: 애니메이터 Crouch 값(CharacterAnimDriver, 정한 시간 SmoothStep)과 같은 곡선을 쓴다 — 예전 지수(8/초)는 첫 0.1초에 55%가 움직여
+                // 보정(골반 올림·보폭)이 클립보다 먼저 들어갔다
+                if (animDriver == null) animDriver = GetComponent<CharacterAnimDriver>();
+                float cb = animDriver != null ? animDriver.CrouchBlend : -1f;
+                crouch = cb >= 0f ? Mathf.Clamp01(cb) : Mathf.Lerp(crouch, player.IsCrouching ? 1f : 0f, 1f - Mathf.Exp(-8f * dt));
                 bool parkour = vaultWeight > 0.01f || slideWeight > 0.01f;
                 if (crouch > 0.01f && !parkour && assassinT < 0f) ApplyStealthCrouch(right, crouch);
                 runStyleW = 0f;
                 if (crouch < 0.99f && !parkour && assassinT < 0f) { ApplyStandStride(1f - crouch); ApplyStandingStyle(right, 1f - crouch); }
                 armClampNow = -1f;
                 if (!parkour && assassinT < 0f) { armClampNow = ApplySituationArms(dt, right); ClampArmSpread(fwd, armClampNow); }
+                ApplyCrouchWalkArms(dt, fwd, right, !parkour && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging);
                 ApplyCrouchRestHand(dt, fwd, right, !parkour && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging);
                 ApplyParkour(fwd, right);
                 ApplyAssassinate(dt, right);
@@ -2265,6 +2271,97 @@ namespace ShadowProtocol
                 ApplyRaw(dt, locomotion);
             }
             else { FinishGuardPose(dt); GuardFeetClearPass(dt); } // 2026-12-16 경비 흔드는 발 들기(CharacterProceduralPose.GuardFeet.cs)
+        }
+
+        // ---------------- 웅크려 걷기 팔 흔들기 · 반쯤 쥔 손(2026-12-21 Fable 지적) ----------------
+        // 「웅크려 걸을 때 왼팔이 굳어 있다」: VARCO 앉아 걷기 클립이 왼팔을 앞에 든 채 거의 움직이지 않는다(웅크려 영상 F84~F112).
+        // → 클립 팔의 평균 자리(몸통 기준 앞뒤 각의 이동 평균)는 그대로 두고, 그 둘레 흔들림을 걸음(두 발 앞뒤 차이)에 맞춘 약한 흔들림으로 바꾼다.
+        //   반대쪽 발이 앞에 있을 때 팔이 앞으로(사람 걸음). 오른팔도 같은 식이라 두 팔이 대칭으로 흔든다.
+        // 「손이 갈퀴처럼 펴져 있다」: 웅크려 있는 동안 네 손가락을 반쯤 접고 엄지를 붙인다(주먹 값의 crouchHandCurl배, 새끼 쪽일수록 더).
+        [Header("웅크려 걷기 팔·손(2026-12-21)")]
+        [Tooltip("웅크려 걸을 때 팔 앞뒤 흔들림 폭(도, 평균 자리에서 한쪽으로)")]
+        public float crouchArmSwing = 11f;
+        [Tooltip("클립 자체 흔들림을 이만큼 걸음 흔들림으로 바꾼다(0 = 클립 그대로, 1 = 전부 바꿈)")]
+        public float crouchArmReplace = 0.8f;
+        [Tooltip("두 발 앞뒤 차이가 이 거리(m)면 흔들림이 끝까지")]
+        public float crouchArmStrideRef = 0.22f;
+        [Tooltip("팔이 앞으로 온 만큼 팔꿈치를 더 굽힘(도/도)")]
+        public float crouchElbowSwing = 0.5f;
+        [Tooltip("웅크린 손 굽힘 = 주먹 값 × 이 배율(검지 기준, 새끼 쪽으로 갈수록 +0.08씩)")]
+        public float crouchHandCurl = 0.5f;
+        float crouchArmW, lArmMean = float.NaN, rArmMean = float.NaN, crouchGaitS, crouchHandW;
+        /// <summary>시험 기록용: 이번 프레임 덧입히기 전 클립 위팔 앞뒤 각(도, +앞)</summary>
+        [System.NonSerialized] public float ClipArmL, ClipArmR;
+
+        void ApplyCrouchWalkArms(float dt, Vector3 fwd, Vector3 right, bool allowed)
+        {
+            if (player == null || hips == null || chest == null || lFoot == null || rFoot == null) return;
+            bool fight = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat;
+            float v = player.PlanarVelocity.magnitude;
+            float want = allowed && !fight && player.IsCrouching ? crouch * Mathf.InverseLerp(0.2f, 0.5f, v) : 0f;
+            crouchArmW = Mathf.MoveTowards(crouchArmW, want, dt / 0.25f);
+            Vector3 down = (hips.position - chest.position).normalized;
+            float la = ArmFwdAngle(lUpperArm, lLowerArm, right, down), ra = ArmFwdAngle(rUpperArm, rLowerArm, right, down);
+            ClipArmL = la; ClipArmR = ra;
+            // 클립 팔의 평균 자리(0.6초 이동 평균) — 걷지 않을 때도 따라가 둔다
+            float k = 1f - Mathf.Exp(-dt / 0.6f);
+            lArmMean = float.IsNaN(lArmMean) ? la : Mathf.Lerp(lArmMean, la, k);
+            rArmMean = float.IsNaN(rArmMean) ? ra : Mathf.Lerp(rArmMean, ra, k);
+            if (crouchArmW < 0.001f) return;
+            // 걸음 위상: 오른발이 앞이면 +1(왼팔 앞으로), 왼발이 앞이면 −1
+            float d = Vector3.Dot(rFoot.position - lFoot.position, fwd) / Mathf.Max(0.05f, crouchArmStrideRef);
+            float s = (float)System.Math.Tanh(d * 1.3f);
+            crouchGaitS = Mathf.Lerp(crouchGaitS, s, 1f - Mathf.Exp(-dt / 0.05f)); // 디딘 발이 바뀌는 순간 팔이 튀지 않게
+            float w = Mathf.SmoothStep(0f, 1f, crouchArmW);
+            SwingCrouchArm(lUpperArm, lLowerArm, right, la, lArmMean, crouchArmSwing * crouchGaitS, w);
+            SwingCrouchArm(rUpperArm, rLowerArm, right, ra, rArmMean, -crouchArmSwing * crouchGaitS, w);
+        }
+
+        static float ArmFwdAngle(Transform upper, Transform lower, Vector3 right, Vector3 down)
+        {
+            if (upper == null || lower == null) return 0f;
+            Vector3 a = Vector3.ProjectOnPlane(lower.position - upper.position, right);
+            return a.sqrMagnitude > 1e-6f ? -Vector3.SignedAngle(down, a, right) : 0f; // + = 앞으로
+        }
+
+        void SwingCrouchArm(Transform upper, Transform lower, Vector3 right, float cur, float mean, float gait, float w)
+        {
+            if (upper == null || lower == null) return;
+            float clipDev = cur - mean;
+            float target = mean + Mathf.Lerp(clipDev, gait, crouchArmReplace);
+            float delta = (target - cur) * w; // + = 앞으로
+            Rotate(upper, right, -delta); // 오른쪽 축 기준 음의 회전이 앞으로
+            // 앞으로 올 때 팔꿈치를 조금 더 굽히고, 뒤로 갈 때는 클립 그대로(펴지 않는다)
+            float bend = Mathf.Max(0f, gait) * crouchElbowSwing * w;
+            if (bend > 0.01f) Rotate(lower, right, -bend);
+        }
+
+        void ApplyCrouchHands()
+        {
+            if (player == null || bodyLimits.Length == 0) return;
+            if (playerFingers == null) InitPlayerFists();
+            if (playerFingers.Length == 0) return;
+            float want = player.IsCrouching ? crouch : 0f;
+            crouchHandW = Mathf.MoveTowards(crouchHandW, want, Time.deltaTime / 0.2f);
+            if (crouchHandW < 0.001f) return;
+            float wAll = Mathf.SmoothStep(0f, 1f, crouchHandW);
+            foreach (var j in playerFingers)
+            {
+                // 무릎에 얹은 왼손(ApplyCrouchRestHand)은 손바닥으로 덮으니 덜 쥔다
+                float w = j.right ? wAll : wAll * (1f - 0.6f * restHandW);
+                if (w < 0.001f) continue;
+                float amt = crouchHandCurl + 0.08f * Mathf.Max(0, j.finger - 1);
+                float v = j.finger == 0 ? playerThumbFist[j.seg] * 0.6f : playerFist[j.seg] * amt;
+                Quaternion q = j.m.zero;
+                if (j.spread != null)
+                {
+                    float sv = Mathf.Clamp(j.finger == 0 ? playerThumbSpreadFist * 0.5f : playerFingerSpreadFist * 0.6f, -j.spread.lim, j.spread.lim);
+                    q *= Quaternion.AngleAxis(sv >= 0f ? sv * j.spread.aPos : -sv * j.spread.aNeg, j.spread.axis);
+                }
+                v = Mathf.Clamp(v, -j.m.lim, j.m.lim);
+                q *= Quaternion.AngleAxis(v >= 0f ? v * j.m.aPos : -v * j.m.aNeg, j.m.axis);
+                j.m.bone.localRotation = Quaternion.Slerp(j.m.bone.localRotation, q, w);
+            }
         }
 
         // ---------------- 앉아 대기: 왼손을 무릎에(2026-12-14) ----------------
@@ -2441,7 +2538,7 @@ namespace ShadowProtocol
             if (armClampNow > 0f) ClampArmSpreadExact(mover.forward, armClampNow + 3f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
             dbgArmExact = DbgAbd();
             RestoreClipLegsWhenTumbling();
-            ApplyPlayerFists(dt); ClearHandsFromThighs(); DbgArmAfterFinish(); // 2026-12-16 손-허벅지 겹침 방지(주먹 쥔 뒤 손 모양으로). 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
+            ApplyCrouchHands(); ApplyPlayerFists(dt); ClearHandsFromThighs(); DbgArmAfterFinish(); // 2026-12-21 웅크린 손 반쯤 쥐기(전투 주먹·칼 쥐기가 그 위를 덮는다) // 2026-12-16 손-허벅지 겹침 방지(주먹 쥔 뒤 손 모양으로). 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
             RecordPunchGap(); // 주먹이 겨냥점에 왔는지(PlayerCombat의 맞음 확인용)
             PopRecordFinal();
         }

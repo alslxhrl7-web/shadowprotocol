@@ -19,6 +19,18 @@ namespace ShadowProtocol.EditorTools
         public static string Report { get; private set; } = "";
         public static int PauseAtFrame = -1; // 이 프레임에서 멈춘다(스크린샷용). Resume()으로 계속
         public static int Frame => frame;
+        // 2026-12-21: 마무리 찌르기 사진 — 맞는 순간 시간 멈춤 동안 프레임이 빨리 지나 300프레임 안에 찌르는 순간이 안 찍혔다 → 찌르기가 끝나고 90프레임 뒤까지 기다린다(최대 3000프레임)
+        static int finisherDoneAt = -1;
+        static bool FinisherBusy(int waited)
+        {
+            if (waited <= 300) finisherDoneAt = -1;
+            if (!UseFinisher || waited > 3000) return false;
+            var t = Object.FindAnyObjectByType<PlayerTools>();
+            if (t != null && t.InTakedown) { finisherDoneAt = -1; return true; }
+            if (finisherDoneAt < 0) finisherDoneAt = waited;
+            return waited - finisherDoneAt < 90;
+        }
+
         public static bool UseFinisher; // 참이면 찌를 수 있을 때 E(마무리 찌르기)를 누른다
         public static void Resume() { holding = false; PauseAtFrame = -1; }
         static bool holding;
@@ -114,7 +126,7 @@ namespace ShadowProtocol.EditorTools
                 case Step.Fight: Fight(gm); break;
                 case Step.WaitExit:
                     if (!combat.InCombat) Stop($"잠입 복귀 OK (체력 {combat.Health:0})");
-                    else if (frame - stepFrame >= 300) Stop($"전투 계속: 합류한 경비 {engaged}명이 남음(정상일 수 있음)");
+                    else if (frame - stepFrame >= 300 && !FinisherBusy(frame - stepFrame)) Stop($"전투 계속: 합류한 경비 {engaged}명이 남음(정상일 수 있음)");
                     break;
             }
         }

@@ -229,7 +229,27 @@ namespace ShadowProtocol
         float stabAimImpact, stabAimT;
 
         /// <summary>point = 칼끝이 갈 자리(경비 몸통 중심, 높이는 칼끝 목표 높이), impact = 시작부터 찌르는 순간까지(초)</summary>
-        public void BeginStabAim(Vector3 point, float impact) { stabAimOn = true; stabAimPoint = point; stabAimImpact = impact; stabAimT = 0f; }
+        /// draw = 칼집에서 칼을 뽑는 동작을 넣는다(잠입 중 등 뒤 암살: 시작할 때 칼이 손에 없다). CombatSettings.stabDrawTime
+        public void BeginStabAim(Vector3 point, float impact, bool draw = false) { stabAimOn = true; stabAimPoint = point; stabAimImpact = impact; stabAimT = 0f; stabDraw = draw && CombatSettings.Current.stabDrawTime > 0.01f; }
+        bool stabDraw;
+
+        /// <summary>
+        /// 칼 뽑기(2026-12-21 "뽑기 0.3초 → 찌름이 보일 것"): 예전엔 찌르기 시작과 함께 칼이 손에 그냥 나타났다.
+        /// stabDrawTime 동안 오른손이 허리 뒤 칼집 손잡이로 갔다가(가운데쯤 칼이 손에 나타남 — PlayerTools가 켠다) 클립의 찌르기 준비 자세로 돌아온다.
+        /// 가중치는 0 → 1 → 0으로 부드럽게(처음 · 끝 속도 0) 들어 손이 튀지 않는다.
+        /// </summary>
+        void ApplyStabDraw(Vector3 fwd, Vector3 right)
+        {
+            if (!stabDraw) return;
+            float D = CombatSettings.Current.stabDrawTime;
+            if (stabAimT >= D || fistProps == null || !fistProps.SheathPoint(out Vector3 hilt)) { if (stabAimT >= D) stabDraw = false; return; }
+            float x = Mathf.Clamp01(stabAimT / D);
+            float w = Mathf.Sin(x * Mathf.PI); w *= w; // 0 → 1(가운데) → 0
+            if (w < 0.001f) return;
+            // 팔꿈치는 뒤 · 바깥으로(등 뒤로 손을 돌리는 모양)
+            Vector3 pole = rUpperArm.position + (-fwd * 0.5f + right * 0.6f + Vector3.down * 0.15f) * 0.4f;
+            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, hilt, pole, w);
+        }
         public void EndStabAim() { stabAimOn = false; }
 
         void ApplyStabPose(float dt, Vector3 fwd, Vector3 right)
@@ -241,6 +261,7 @@ namespace ShadowProtocol
             if (!stabAimOn || rHand == null || rUpperArm == null || rLowerArm == null) return;
             stabAimT += dt;
             if (!fistPropsLooked) { fistPropsLooked = true; fistProps = mover != null ? mover.GetComponentInChildren<StabProps>() : null; }
+            ApplyStabDraw(fwd, right);
             if (fistProps == null || !fistProps.Shown) return;
             // 찌르는 순간 직전에 들어가 찌른 채 누르는 동안 유지, 칼을 빼기 전에 빠진다(클립: 13프레임 찌름, 30까지 누름, 36 놓음)
             float a = Mathf.Max(0.1f, stabAimImpact);
@@ -300,6 +321,38 @@ namespace ShadowProtocol
             kickT = 0f;
         }
 
+        // 2026-12-21 「경비가 맞으면 뒤로 크게 젖혀진다」: 젖혀짐 각을 줄여도 피격 클립 자체가 상체를 크게 젖히면 그대로 보인다
+        // → 맞은 뒤 guardHitLeanHold초 동안 경비 상체(허리→목)가 수직에서 guardHitLeanMax(15°)보다 더 기울지 않게 허리에서 세운다(0.08초에 들고 guardHitLeanFade초에 빠짐).
+        // 쓰러지는 타(기절 · 죽음)는 쓰러짐 클립이 맡으므로 하지 않는다.
+        /// <summary>시험 기록용: 상체(허리→목)가 수직에서 기운 각(도)</summary>
+        public float TorsoTilt
+        {
+            get
+            {
+                Transform top = neck != null ? neck : head;
+                return spine != null && top != null ? Vector3.Angle(top.position - spine.position, Vector3.up) : 0f;
+            }
+        }
+
+        // 2026-12-21 2차: 사진(전투 사진 찌르기 F818)에서 맞는 프레임에 이미 38° 뒤로 누워 있었다 — 젖혀짐(HitKick)이 아니라 피격 클립(쓰러짐 클립 앞부분을 빌려 씀)이
+        // 뒤로 넘어가는 자세였고, 반격당한 비틀거림(Stagger)처럼 HitKick 없이 그 클립만 트는 경우도 있었다
+        // → 맞은 뒤 몇 초가 아니라, 싸우는 동안(쓰러지기 전) 내내 「뒤로」 기운 각만 guardHitLeanMax 안으로 세운다. 앞으로 숙이는 것(봉 내려치기 · 상처 움켜쥐기)은 그대로.
+        float hitLeanW;
+        void LimitHitLean(float dt)
+        {
+            var S = CombatSettings.Current;
+            bool on = guard != null && player == null && !guard.IsKnockedOut && guardCombat != null && guardCombat.Engaged;
+            hitLeanW = Mathf.MoveTowards(hitLeanW, on ? 1f : 0f, dt / Mathf.Max(0.05f, S.guardHitLeanFade));
+            if (hitLeanW < 0.001f || mover == null) return;
+            Transform top = neck != null ? neck : head;
+            if (spine == null || top == null) return;
+            Vector3 v = top.position - spine.position, h = new Vector3(v.x, 0f, v.z);
+            if (h.sqrMagnitude < 1e-6f) return;
+            float back = Mathf.Clamp01(-Vector3.Dot(h.normalized, mover.forward) * 3f); // 뒤로 기운 정도(옆 · 앞이면 0)
+            if (back < 0.001f) return;
+            LimitTorsoTilt(S.guardHitLeanMax, Mathf.SmoothStep(0f, 1f, hitLeanW) * back);
+        }
+
         void ApplyHitKick(float dt)
         {
             if (kickT < 0f) return;
@@ -357,6 +410,7 @@ namespace ShadowProtocol
 
         void ApplyWoundClutch(float dt)
         {
+            LimitHitLean(dt); // 경비 마무리 자세에서(범위 보정 뒤) 상체 기울기 상한 — 움켜쥐며 접는 것은 그 뒤에 더한다
             if (woundT < 0f || woundBone == null) return;
             float hold = Mathf.Max(0.1f, woundHold > 0f ? woundHold : CombatSettings.Current.woundClutchSeconds);
             const float rise = 0.12f, fade = 0.5f;

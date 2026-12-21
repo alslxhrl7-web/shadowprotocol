@@ -69,14 +69,23 @@ namespace ShadowProtocol
 
             if (playTime > 6f && nd < 20f && Try("crouch", "<b>앉기</b>  Ctrl 또는 C — 앉은 채 움직이면 앉아 걷기\n발소리가 나지 않고, 시야에 잘 걸리지 않는다. 환기구·덕트는 앉아서 지나간다.")) return;
 
-            // 2026-12-13: 브리핑을 줄인 대신 현장에서 알려 준다(고스트 비전 · 휘파람)
-            if (playTime > 25f && nd < 25f && Try("vision", "<b>고스트 비전</b>  Q 누르고 있기\n벽 너머 경비 · 목표 · 쪽지가 보인다.")) return;
-            if (playTime > 40f && nd < 12f && Try("whistle", "<b>휘파람</b>  Z — 가까운 경비를 지금 자리로 부른다\n숨은 채 불러 등 뒤를 잡거나, 길을 비킬 때 쓴다.")) return;
-
+            // 2026-12-21: 안내는 시간이 아니라 상황에 건다 — 숨기: 첫 경비가 12m 안에 올 때 / 휘파람: 길이 처음 막힐 때(경비가 길목에 서 있을 때)
             float maxSusp = 0f;
             foreach (var g in GuardAI.All) if (!g.IsKnockedOut) maxSusp = Mathf.Max(maxSusp, g.Suspicion);
-            if ((maxSusp > 0.12f || (player.Brightness < 0.5f && playTime > 14f)) &&
+            if ((nd < 12f || maxSusp > 0.12f) &&
                 Try("hide", "<b>숨기</b>  위쪽 탐지 게이지가 차면 들킨다.\n어두운 곳·컨테이너와 상자 뒤에 앉으면 게이지가 천천히 오르고, 시야에서 벗어나면 줄어든다.")) return;
+
+            bool blocked = false;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut) continue;
+                if (!g.stationary && g.WaitTimer <= 0.5f) continue;
+                if (Vector3.Distance(g.transform.position, player.transform.position) < 14f) { blocked = true; break; }
+            }
+            if (blocked && Try("whistle", "<b>휘파람</b>  Z — 가까운 경비를 지금 자리로 부른다\n숨은 채 불러 등 뒤를 잡거나, 길을 비킬 때 쓴다.")) return;
+
+            // 2026-12-13: 브리핑을 줄인 대신 현장에서 알려 준다(고스트 비전)
+            if (playTime > 25f && nd < 25f && Try("vision", "<b>고스트 비전</b>  Q 누르고 있기\n벽 너머 경비 · 목표 · 쪽지가 보인다.")) return;
 
             if (PlayerTools.ThrowingEnabled && tools != null && tools.Throwables > 0 && playTime > 10f && nd < 18f &&
                 Try("throw", "<b>던지기</b>  우클릭 조준(포물선 표시) → 좌클릭 던지기 · G 빠른 던지기\n떨어진 곳에서 소리가 나 경비가 확인하러 간다. 병·캔은 바닥에서 주울 수 있다.")) return;

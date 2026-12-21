@@ -146,11 +146,12 @@ namespace ShadowProtocol.EditorTools
             // 화물 = 가로 · 세로 0.6m 넘고 높이 0.4~1.1m인 덩어리(기둥 · 보 · 선반판 · 팔레트는 얇아서 빠진다). 모델 안에서 위 = +Z
             var cargo = Enumerable.Range(0, nc).Where(c => bb[c].size.x > 0.6f && bb[c].size.y > 0.6f && bb[c].size.z > 0.4f && bb[c].size.z < 1.1f).ToList();
             Debug.Log($"[선반 섞기] 조각 {nc}개 가운데 화물 {cargo.Count}개");
-            var recipes = new[] { ("Shelf_A", 8, new[] { .45f, .35f, .20f }, 0.10f), ("Shelf_B", 17, new[] { .30f, .30f, .40f }, 0.18f), ("Shelf_C", 29, new[] { .40f, .45f, .15f }, 0.08f) };
+            // 2026-12-21(검사 3차 16번: 가까운 선반 한 채에 같은 줄무늬 포장이 같은 방향으로 7개) → 원래색 비율을 낮추고 높이도 섞는다
+            var recipes = new[] { ("Shelf_A", 8, new[] { .30f, .38f, .32f }, 0.10f), ("Shelf_B", 17, new[] { .25f, .35f, .40f }, 0.16f), ("Shelf_C", 29, new[] { .33f, .34f, .33f }, 0.10f) };
             foreach (var (name, seed, w, empty) in recipes)
             {
                 var rng = new System.Random(seed);
-                var rot = new Dictionary<int, Quaternion>(); var off = new Dictionary<int, Vector3>(); var pick = new Dictionary<int, int>(); var drop = new HashSet<int>();
+                var rot = new Dictionary<int, Quaternion>(); var off = new Dictionary<int, Vector3>(); var pick = new Dictionary<int, int>(); var drop = new HashSet<int>(); var squash = new Dictionary<int, float>();
                 foreach (var c in cargo)
                 {
                     bool square = Mathf.Abs(bb[c].size.x - bb[c].size.y) < 0.12f;
@@ -159,6 +160,7 @@ namespace ShadowProtocol.EditorTools
                     off[c] = new Vector3((float)(rng.NextDouble() - .5) * 0.05f, (float)(rng.NextDouble() - .5) * 0.04f, 0f);
                     double r = rng.NextDouble(); pick[c] = r < w[0] ? 0 : r < w[0] + w[1] ? 1 : 2;
                     if (rng.NextDouble() < empty) drop.Add(c);
+                    double h = rng.NextDouble(); squash[c] = h < 0.5 ? 1f : h < 0.78 ? 0.78f : 0.6f; // 화물 높이: 원래 · 낮게 · 더 낮게(바닥은 그대로)
                 }
                 var nv = new Vector3[v.Length]; var nn = new Vector3[v.Length]; var nt = new Vector4[v.Length];
                 for (int i = 0; i < v.Length; i++)
@@ -166,7 +168,7 @@ namespace ShadowProtocol.EditorTools
                     int c = comp[i];
                     if (!rot.ContainsKey(c)) { nv[i] = v[i]; nn[i] = n[i]; nt[i] = t[i]; continue; }
                     var p = new Vector3(bb[c].center.x, bb[c].center.y, 0f); var q = rot[c];
-                    nv[i] = p + q * (v[i] - p) + off[c]; nn[i] = q * n[i]; var tt = q * (Vector3)t[i]; nt[i] = new Vector4(tt.x, tt.y, tt.z, t[i].w);
+                    nv[i] = p + q * (v[i] - p) + off[c]; float z0 = bb[c].min.z; nv[i].z = z0 + (nv[i].z - z0) * squash[c]; nn[i] = q * n[i]; var tt = q * (Vector3)t[i]; nt[i] = new Vector4(tt.x, tt.y, tt.z, t[i].w);
                 }
                 var subs = new List<int>[3] { new List<int>(), new List<int>(), new List<int>() };
                 for (int i = 0; i < tri.Length; i += 3)
@@ -181,7 +183,7 @@ namespace ShadowProtocol.EditorTools
                 m.Clear(); m.name = name; m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; m.vertices = nv; m.normals = nn; m.tangents = nt; m.uv = uv; m.subMeshCount = 3;
                 for (int k = 0; k < 3; k++) m.SetTriangles(subs[k], k);
                 m.RecalculateBounds(); EditorUtility.SetDirty(m);
-                Debug.Log($"[선반 섞기] {name}: 원래색 {pick.Values.Count(x => x == 0)} · 갈색 {pick.Values.Count(x => x == 1)} · 회색 포장 {pick.Values.Count(x => x == 2)}, 빈 칸 {drop.Count}");
+                Debug.Log($"[선반 섞기] {name}: 원래색 {pick.Values.Count(x => x == 0)} · 갈색 {pick.Values.Count(x => x == 1)} · 회색 포장 {pick.Values.Count(x => x == 2)}, 빈 칸 {drop.Count}, 낮춤 {squash.Values.Count(x => x < 1f)}");
             }
             var set = AssetDatabase.LoadAssetAtPath<PropVarietySet>(Res + "ShelfSet.asset");
             if (set == null) { set = ScriptableObject.CreateInstance<PropVarietySet>(); AssetDatabase.CreateAsset(set, Res + "ShelfSet.asset"); }

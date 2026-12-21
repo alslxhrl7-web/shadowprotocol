@@ -316,6 +316,12 @@ namespace ShadowProtocol
             Vector3 swing = (ComboIndex % 2 == 0 ? transform.right : -transform.right) + transform.forward * 0.3f; // 1·3타 오른→왼 반대로, 2타 왼→오른
             BloodFx.Hit(hitPoint, (swing.normalized * -1f + Vector3.up * 0.35f));
             if (heavy || best.Health01 <= 0.35f) BloodFx.Spray(hitPoint, (-swing.normalized + transform.forward * 0.6f + Vector3.up * 0.4f).normalized);
+            // 2026-12-21 옷 얼룩: 베인 자리에 번진다(얼굴 · 목을 그었으면 머리 뼈, 아니면 가슴 뼈를 따라간다)
+            {
+                var ga = best.GetComponentInChildren<Animator>();
+                Transform bone = ga != null && ga.isHuman ? ga.GetBoneTransform(strikeHead ? HumanBodyBones.Neck : HumanBodyBones.Chest) : null;
+                if (bone != null) BloodFx.Stain(bone, hitPoint, transform.forward, heavy ? 0.2f : 0.14f);
+            }
             bool down = best.TakeHit(S.comboDamage[ComboIndex], hitPoint, strikeHead, heavy ? S.guardKickHeavy : S.guardKickLight);
             StrikePoint = wristPoint;
             StrikeWeight = 1f;

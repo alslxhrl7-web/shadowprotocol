@@ -1345,18 +1345,21 @@ namespace ShadowProtocol
                     Part(PrimitiveType.Cube, hall, new Vector3(bx, 0.2f, z), new Vector3(0.44f, 0.4f, 0.05f), steel);
             }
             // 의자 옆 빈 자리에 놓인 종이컵 하나(오래 기다린 흔적)
-            Part(PrimitiveType.Cylinder, hall, new Vector3(bx + 0.05f, 0.53f, 11.75f), new Vector3(0.07f, 0.05f, 0.07f), Mat(new Color(0.8f, 0.78f, 0.7f), 0.2f));
+            Part(PrimitiveType.Cylinder, hall, new Vector3(bx + 0.05f, 0.53f, 12.5f), new Vector3(0.07f, 0.05f, 0.07f), Mat(new Color(0.8f, 0.78f, 0.7f), 0.2f));
 
             // 가족: 어른 둘(긴 의자에 나란히 앉아 복도 건너편을 본다). 씬의 사람 모델을 복제해 옷 색만 바꾼다
-            adult = MakeActor(hall, new Vector3(bx - 0.04f, 0f, 12.95f), 90f, 1f, RoleFamilyA, PoseSit, tv ? 16f : 6f);
-            second = MakeActor(hall, new Vector3(bx - 0.04f, 0f, 12.28f), 90f, 0.94f, RoleFamilyB, PoseSit, tv ? 9f : 12f);
+            // 2026-12-21(검사 3차 표 밖 7번): 0.67 m로 붙어 앉아 복도 끝에서 보면 한 덩어리였다 → 가운데 자리를 비우고 양 끝에 앉힌다(종이컵은 빈 자리)
+            adult = MakeActor(hall, new Vector3(bx - 0.04f, 0f, 13.1f), 90f, 1f, RoleFamilyA, PoseSit, tv ? 16f : 6f);
+            second = MakeActor(hall, new Vector3(bx - 0.04f, 0f, 11.9f), 90f, 0.94f, RoleFamilyB, PoseSit, tv ? 9f : 12f);
+            // 얼굴이 형광등 그늘에 묻혔다 → 복도 건너편 얼굴 높이에서 약한 보조등(그림자 없음)
+            PointLight(hall, new Vector3(bx + 1.5f, 1.35f, 12.5f), new Color(1f, 0.93f, 0.84f), 5f, 2.8f, 0f);
 
             envelope = null; lawyerActor = null;
             if (lawyer)
             {
                 // 변호사(짙은 회색 양복): 어른 앞에 서서 서류 봉투를 내민다
-                lawyerActor = MakeActor(hall, new Vector3(-0.2f, 0f, 12.95f), 270f, 1.02f, RoleLawyer, PoseOffer, 12f);
-                envelope = Part(PrimitiveType.Cube, hall, new Vector3(-0.42f, 1.02f, 12.95f), new Vector3(0.24f, 0.015f, 0.33f), Mat(new Color(0.62f, 0.5f, 0.3f), 0.2f));
+                lawyerActor = MakeActor(hall, new Vector3(-0.2f, 0f, 13.1f), 270f, 1.02f, RoleLawyer, PoseOffer, 12f);
+                envelope = Part(PrimitiveType.Cube, hall, new Vector3(-0.42f, 1.02f, 13.1f), new Vector3(0.24f, 0.015f, 0.33f), Mat(new Color(0.62f, 0.5f, 0.3f), 0.2f));
                 PlaceEnvelope(envelope, lawyerActor, 0f);
             }
             if (tv)
@@ -1594,12 +1597,12 @@ namespace ShadowProtocol
             float firstX = 0f;
             for (int i = 0; i < stretchers; i++)
             {
-                float x = (i - (stretchers - 1) * 0.5f) * 1.3f, z = -4.82f - (i % 2) * 0.35f;
+                float x = (i - (stretchers - 1) * 0.5f) * 1.55f, z = -4.82f - (i % 2) * 0.25f; // 2026-12-21: 1.3 m는 비스듬한 컷에서 들것이 서로 파고들어 보였다(검사 3차 25번)
                 if (i == 0) firstX = x;
                 var st = Instantiate(strModel, root, false);
                 st.name = "Stretcher";
                 st.transform.localPosition = new Vector3(x, 0f, z);
-                st.transform.localRotation = Quaternion.Euler(0f, (i - 1) * 4f, 0f);
+                st.transform.localRotation = Quaternion.Euler(0f, (i - 1) * 2f, 0f);
                 st.transform.localScale = Vector3.one;
                 StripColliders(st);
             }

@@ -304,7 +304,7 @@ rgb = rgb * (1 - gap[..., None]) + 0.01 * gap[..., None]
 # 둘레 아스팔트 패임(진한 테)
 halo = np.clip((0.5 - rr) / 0.012, 0, 1) * (rr > 0.49)
 a = np.clip((0.5 - rr) / 0.006, 0, 1)
-save("ga_manhole.png", rgb, a)
+save("ga_manhole.png", rgb, a)  # 2026-12-21: 색 무늬가 없어 밤에 검은 구멍으로 보임 → Tools/gen_manhole_decal.py 가 이 파일을 덮어쓴다(그것을 나중에 돌릴 것)
 save_normal("ga_manhole_n.png", h, 6.0)
 
 # ---------------------------------------------------------------- 11. 빗물받이 격자(0.5m x 1.0m) + 노멀

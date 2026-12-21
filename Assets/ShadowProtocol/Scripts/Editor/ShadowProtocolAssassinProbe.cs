@@ -44,13 +44,16 @@ namespace ShadowProtocol.EditorTools
             Frame = 0; started = false; holding = false; endFrame = -1; dragFrame = -1; stabShot = afterShot = false;
             log = new StringBuilder();
             Running = true;
+            if (isAir) { ShadowProtocolCombatShots.Begin("air"); airShots = true; } // 2026-12-21: 공중 암살도 게임 화면 · 옆 사진을 남긴다(Captures/combat_shots/air/)
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
             EditorApplication.isPaused = true;
         }
 
+        static bool airShots;
         static void Stop()
         {
+            if (airShots) { airShots = false; ShadowProtocolCombatShots.End(); }
             Running = false;
             EditorApplication.update -= Tick;
             Report = log.ToString();

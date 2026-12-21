@@ -151,6 +151,28 @@ namespace ShadowProtocol
                 if (!wire || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off) continue;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; fences++;
             }
+            // ⑤ 2026-12-21(검사 3차 15번 G02): 바닥 차선 데칼이 컨테이너 밑동까지 덮여 옆면에 흰 세로 토막이 찍혔다
+            //    → 바닥 데칼(위에서 아래로 찍는 것) 상자 안에 바닥보다 30cm 넘게 솟은 물건이 있으면 그 데칼은 받는 층을 바닥만으로 줄이는 대신 끈다
+            int decals = 0; var decalNames = new System.Collections.Generic.List<string>();
+            foreach (var dp in Object.FindObjectsByType<UnityEngine.Rendering.HighDefinition.DecalProjector>(FindObjectsSortMode.None))
+            {
+                if (dp == null || !dp.enabled || dp.GetComponentInParent<BloodFx>() != null) continue;
+                if (Vector3.Dot(dp.transform.forward, Vector3.down) < 0.7f) continue; // 바닥에 찍는 것만
+                { var dn = dp.name.ToLowerInvariant(); if (!dn.Contains("line") && !dn.Contains("lane") && !dn.Contains("text")) continue; } // 칠 표시만(때 · 기름 · 녹 자국은 물건 밑에 번져도 자연스럽다)
+                Vector3 c = dp.transform.TransformPoint(dp.pivot);
+                Vector3 half = Vector3.Scale(dp.size * 0.5f, dp.transform.lossyScale);
+                var hits = Physics.OverlapBox(c, new Vector3(Mathf.Abs(half.x), Mathf.Abs(half.y), Mathf.Abs(half.z)), dp.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+                bool blocked = false;
+                foreach (var h in hits)
+                {
+                    if (h.GetComponentInParent<GuardAI>() != null || h.GetComponentInParent<PlayerController>() != null) continue;
+                    var b2 = h.bounds; if (b2.size.x > 30f || b2.size.z > 30f) continue; // 바닥 판
+                    if (b2.max.y > c.y + 0.3f && b2.min.y < c.y + 0.3f) { blocked = true; break; }
+                }
+                if (!blocked) continue;
+                dp.enabled = false; decals++; if (decalNames.Count < 8) decalNames.Add(dp.name);
+            }
+            Debug.Log($"[보이는 것 다듬기] 물건에 걸친 바닥 데칼 끔 {decals}개 ({string.Join("/", decalNames)})");
             Debug.Log($"[보이는 것 다듬기] 상자 더미 {bins}곳 섞음, 선반 {shelves}곳 섞음, 아스팔트 {floors}곳 밝힘, 달빛 줄기 길이{shaftLog}, 철망 그림자 끔 {fences}개 (울타리 재질: {string.Join("/", fenceMats)})");
         }
     }

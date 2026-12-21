@@ -52,14 +52,23 @@ namespace ShadowProtocol
         /// <summary>플레이어가 내딛으며 밀어낸다. 한 번에 옮기면 튀므로 쌓아 두고 Update에서 짧게 나눠 민다</summary>
         public void Shove(Vector3 delta) => knock += delta;
 
+        // 2026-12-21 「맞으면 뒤로 크게 젖혀진다 → 젖힘은 15° 안, 대신 한 발 물러서게」: 맞은 방향으로 guardHitStep만큼 천천히(guardHitStepRate) 물러선다
+        Vector3 stepBack;
+        /// <summary>시험 기록용: 지금까지 맞아서 물러선 거리 합(m)</summary>
+        public float SteppedBack { get; private set; }
+
         void ApplyKnock(float dt)
         {
-            if (knock.sqrMagnitude < 1e-6f || !agent.enabled || !agent.isOnNavMesh) { knock = Vector3.zero; return; }
+            if ((knock.sqrMagnitude < 1e-6f && stepBack.sqrMagnitude < 1e-6f) || !agent.enabled || !agent.isOnNavMesh) { knock = stepBack = Vector3.zero; return; }
             Vector3 step = knock * (1f - Mathf.Exp(-S.shoveRate * dt));
             knock -= step;
+            Vector3 back = stepBack * (1f - Mathf.Exp(-Mathf.Max(1f, S.guardHitStepRate) * dt));
+            stepBack -= back;
+            step += back;
             Vector3 from = transform.position;
             agent.nextPosition = from + step; // NavMesh 안에서만(벽을 뚫지 않게)
             transform.position = agent.nextPosition;
+            if (back.sqrMagnitude > 0f) SteppedBack += Vector3.Dot(transform.position - from, back.normalized) * Mathf.Clamp01(back.magnitude / Mathf.Max(1e-5f, step.magnitude));
             if (drv != null) drv.IgnoreMove(transform.position - from);
         }
 
@@ -254,6 +263,8 @@ namespace ShadowProtocol
                 Disengage();
                 return true;
             }
+            // 한 발 물러선다(무거운 타는 더 크게). 예고 중에는 버틴다(공격이 끊기지 않으므로 자리도 지킨다)
+            if (phase != Phase.Windup) stepBack += away * (kickDegrees >= S.guardKickHeavy - 0.01f ? S.guardHitStepHeavy : S.guardHitStep);
             poiseDamage += damage;
             if (phase != Phase.Windup && poiseDamage >= S.guardPoise) { poiseDamage = 0f; Stagger(S.guardStagger); }
             else if (phase != Phase.Windup) // 움찔하며 물러난다(밀려날 때 걷는 동작으로 미끄러지지 않게). 예고 중엔 버틴다

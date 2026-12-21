@@ -23,7 +23,7 @@ namespace ShadowProtocol.EditorTools
             Directory.CreateDirectory(dir);
             // 맨 뒤 세 열(2026-12-14 사진 검수 2차): 칼날이 수평에서 위(+)·아래(−)로 기운 각(도), 주먹 손목 ↔ 겨냥점 거리(m, 주먹을 뻗는 동안만), 팔이 안 닿아 빗나간 타 수
             // 뒤 열(2026-12-14 사진 검수): 주인공 엉덩관절 높이·상체 기울기(도)·오른손목 높이, 경비 머리 뼈 높이, 칼 표시·그려짐·칼끝 높이·칼날과 주인공 앞 방향 사이 각(도)
-            File.WriteAllText(Path.Combine(dir, "log.csv"), "frame,time,timeScale,dist,strikeWeight,attacking,guardHp,stagger,ko,dead,hipY,tiltDeg,rHandY,guardHeadY,knifeShown,knifeVisible,tipY,bladeAngle,bladePitch,punchGap,whiffs,camDist,playerScreen,combatCam,punchCam\n");
+            File.WriteAllText(Path.Combine(dir, "log.csv"), "frame,time,timeScale,dist,strikeWeight,attacking,guardHp,stagger,ko,dead,hipY,tiltDeg,rHandY,guardHeadY,knifeShown,knifeVisible,tipY,bladeAngle,bladePitch,punchGap,whiffs,camDist,playerScreen,combatCam,punchCam,bladeLen,gripFingers,guardTilt,guardStepBack,gripCm\n");
             GameSettings.Blood = true; // 이 편집기의 PlayerPrefs sp.blood가 0이라 시험 사진에 피가 안 보였다(게임 기본값은 켜짐). 게임 기본값과 같은 값이라 저장돼도 무방
             lastFrame = -1; count = 0; active = true;
             EditorApplication.update -= Tick;
@@ -41,6 +41,8 @@ namespace ShadowProtocol.EditorTools
             if (!active || !EditorApplication.isPlaying) { End(); return; }
             int f = Time.frameCount;
             if (f == lastFrame || count >= MaxShots) return;
+            // 2026-12-21: 맞는 순간 시간 멈춤(배율 0.03) 동안은 같은 화면이 수십 장 찍혀 사진 한도를 다 썼다 → 멈춘 동안은 24프레임에 한 장만
+            if (Time.timeScale < 0.05f && f - lastFrame < 24) return;
             lastFrame = f;
             var player = Object.FindAnyObjectByType<PlayerController>();
             if (player == null) return;
@@ -71,7 +73,7 @@ namespace ShadowProtocol.EditorTools
             go.transform.position = camPos;
             go.transform.LookAt(mid);
             var pc = player.GetComponent<PlayerCombat>(); var gc = near.GetComponent<GuardCombat>();
-            File.AppendAllText(Path.Combine(dir, "log.csv"), $"{f},{Time.time:0.000},{Time.timeScale:0.00},{best:0.00},{(pc != null ? pc.StrikeWeight : 0f):0.00},{(pc != null && pc.Attacking ? 1 : 0)},{(gc != null ? gc.Health : 0f):0},{(gc != null && gc.Staggered ? 1 : 0)},{(near.IsKnockedOut ? 1 : 0)},{(near.IsDead ? 1 : 0)},{PoseColumns(player, near)},{CamColumns(player)}\n");
+            File.AppendAllText(Path.Combine(dir, "log.csv"), $"{f},{Time.time:0.000},{Time.timeScale:0.00},{best:0.00},{(pc != null ? pc.StrikeWeight : 0f):0.00},{(pc != null && pc.Attacking ? 1 : 0)},{(gc != null ? gc.Health : 0f):0},{(gc != null && gc.Staggered ? 1 : 0)},{(near.IsKnockedOut ? 1 : 0)},{(near.IsDead ? 1 : 0)},{PoseColumns(player, near)},{CamColumns(player)},{ExtraColumns(player, near)}\n");
             Shoot(cam, Path.Combine(dir, $"f{f:00000}_side.jpg"), 640, 480);
             Object.DestroyImmediate(go);
         }
@@ -97,6 +99,18 @@ namespace ShadowProtocol.EditorTools
             }
             var tpc = cam.GetComponent<ThirdPersonCamera>();
             return $"{dist:0.00},{share:0.00},{(tpc != null ? tpc.CombatWeight : 0f):0.00},{(tpc != null ? tpc.PunchShotWeight : 0f):0.00}";
+        }
+
+        /// <summary>2026-12-21 확인 열: 드러난 칼날 길이(m), 칼 손잡이에 닿은 오른손 손가락 수(0~5), 경비 상체 기울기(도), 경비가 맞아서 물러선 거리 합(m)</summary>
+        static string ExtraColumns(PlayerController player, GuardAI near)
+        {
+            var props = player.GetComponentInChildren<StabProps>();
+            var a = player.GetComponentInChildren<Animator>();
+            var gc = near.GetComponent<GuardCombat>();
+            var gp = near.GetComponentInChildren<CharacterProceduralPose>();
+            int fingers = props != null ? props.GripFingers(a) : 0;
+            string cm = props != null && props.Shown ? string.Join("/", System.Array.ConvertAll(props.GripDist, d => (d * 100f).ToString("0.0"))) : "";
+            return $"{(props != null ? props.BladeLength : 0f):0.000},{fingers},{(gp != null ? gp.TorsoTilt : 0f):0},{(gc != null ? gc.SteppedBack : 0f):0.00},{cm}";
         }
 
         /// <summary>자세·칼 확인 열: 높이는 모두 주인공 발밑(루트) 기준 m</summary>

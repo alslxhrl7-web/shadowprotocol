@@ -182,7 +182,18 @@ namespace ShadowProtocol
         {
             if (!Once(key)) yield break;
             if (delay > 0f) yield return new WaitForSeconds(delay);
-            foreach (var l in lines) Say(l.text, l.sec);
+            yield return SayStaged(lines);
+        }
+
+        /// <summary>2026-12-21: 여러 줄 자막이 한순간에 몰리지 않게 줄 사이를 2.5초 띄워 차례로 보낸다</summary>
+        public const float SubtitleGap = 2.5f;
+        IEnumerator SayStaged(params (string text, float sec)[] lines)
+        {
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (i > 0) yield return new WaitForSeconds(SubtitleGap);
+                Say(lines[i].text, lines[i].sec);
+            }
         }
 
         /// <summary>다른 장치(휘파람 등)가 아르고스에게 단서를 넘긴다</summary>
@@ -266,7 +277,7 @@ namespace ShadowProtocol
         // ---------------- 기록 조각 ----------------
         static readonly string[][] Fragments =
         {
-            new[] { "11월 20일 하역 일지 — 「마감 03:00. 크레인7 안전 정지 해제 승인: ______」 서명란이 긁혀 지워져 있다." },
+            new[] { "11월 20일 하역 일지 — 「마감 03:00. 크레인 7 안전 정지 해제 승인: ______」 서명란이 긁혀 지워져 있다." },
             new[] { "경비조 통지(11월 21일) — 「7번 야드 사고 언급 금지. 특별 수당 6명분 지급. 어기면 회수.」" },
             new[] { "폐기 예정 목록 — 「#0417 사고 원본 기록. 감사 보존 종료 내일 09:00, 금고에서 꺼내 물리 폐기.」" },
             new[] { "아르고스 기록 — 「02:14 안전 정지 해제, 사유: 마감. 02:43 119 호출. 삭제 요청 3회 — 거부.」" },
@@ -276,7 +287,10 @@ namespace ShadowProtocol
         {
             if (n < 1 || n > Fragments.Length) return;
             if (!Once("frag" + n)) return;
-            foreach (var line in Fragments[n - 1]) Say(Record + line, 6.5f);
+            var frag = Fragments[n - 1];
+            var staged = new (string text, float sec)[frag.Length];
+            for (int i = 0; i < frag.Length; i++) staged[i] = (Record + frag[i], 6.5f);
+            StartCoroutine(SayStaged(staged));
             if (n == 3) StartCoroutine(Lines("frag3m", 6.8f, (Mother + "9시라…… 시간 없어. 서둘러.", 4f)));
         }
 
@@ -317,14 +331,15 @@ namespace ShadowProtocol
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.radioBeep, 0.3f);
             yield return new WaitForSeconds(2.5f);
-            Say(Self + "……사고가 아니었네.", 3.5f);
-            Say(Mother + "그래. 사고가 아니었어. 11분 동안 치운 것도.", 4f);
-            Say(Mother + "40년 전 금고 앞에서 나는 칼을 썼어. 그래서 너한테는 시키지도, 말리지도 못해.", 6f);
-            Say(Argus + "경고. 침입체 재분석. 확신도 98%.", 4.5f);
-            Say(Argus + (Chapters.ChapterRunner.CampaignKillsIncludingNow > 0
+            StartCoroutine(SayStaged(
+                (Self + "……사고가 아니었네.", 3.5f),
+            (Mother + "그래. 사고가 아니었어. 11분 동안 치운 것도.", 4f),
+            (Mother + "40년 전 금고 앞에서 나는 칼을 썼어. 그래서 너한테는 시키지도, 말리지도 못해.", 6f),
+            (Argus + "경고. 침입체 재분석. 확신도 98%.", 4.5f),
+            (Argus + (Chapters.ChapterRunner.CampaignKillsIncludingNow > 0
                 ? $"분류 확정 — GHOST-7. 경비 사망 {Chapters.ChapterRunner.CampaignKillsIncludingNow}명 기록. 수색조, 무력 사용을 허가한다."
-                : "분류 확정 — GHOST-7. 경비 사망 0명. 수색조, 홀을 수색하라."), 5.5f);
-            Say(Mother + "수색조가 홀로 온대. 오토바이 시동 걸어 놨어. 뒤돌아보지 말고 서쪽 부두로 와.", 5f);
+                : "분류 확정 — GHOST-7. 경비 사망 0명. 수색조, 홀을 수색하라."), 5.5f),
+            (Mother + "수색조가 홀로 온대. 오토바이 시동 걸어 놨어. 뒤돌아보지 말고 서쪽 부두로 와.", 5f)));
             // 레이저 칸을 빠져나올 시간을 준 뒤 출발한다
             yield return new WaitForSeconds(8f);
             int sent = DispatchSearchTeam(2);
@@ -359,8 +374,8 @@ namespace ShadowProtocol
             if (GameUI.Instance == null) return;
             GameUI.Instance.ShowStoryCard("벨로스 기밀 보관 #0417",
                 "<b>아르고스 원본 로그</b> — 11월 20일, 7번 야드\n" +
-                "02:14  크레인7 안전 정지 해제 · 사유: 하역 마감\n" +
-                "02:31  크레인7 충돌 · 작업자 1명 중상\n" +
+                "02:14  크레인 7 안전 정지 해제 · 사유: 하역 마감\n" +
+                "02:31  크레인 7 충돌 · 작업자 1명 중상\n" +
                 "02:43  119 호출 — 11분 지연 · 사유: 현장 정리\n" +
                 "<color=#8C99A3>보고서 기재: 「작업자 부주의」</color>\n\n" +
                 "<color=#FFE0A0>삭제 요청 3회 — 거부. 사실 기록은 삭제하지 않는다.</color>", seconds);

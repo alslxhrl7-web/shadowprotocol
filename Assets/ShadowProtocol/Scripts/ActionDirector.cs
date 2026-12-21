@@ -147,8 +147,11 @@ namespace ShadowProtocol
         /// wound = 칼이 들어갈 자리(있으면 그곳을 화면 가운데에 두고 더 가까이 잡는다).
         /// playerAt = 찌를 때 주인공이 설 자리(지금 자리와 다르면: 달려들어 찌르는 경우 화면을 찌르는 자리에 맞춘다).
         /// holdSeconds = 가까운 화면을 붙드는 실제 시간(0 이하면 예전 값 takedownSlowSeconds + 0.15).</summary>
-        public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false, Vector3? wound = null, Vector3? playerAt = null, float holdSeconds = 0f)
+        /// faceHeight = 주인공 얼굴 높이(발밑에서, 0이면 설정값 — 공중 암살은 내려앉아 찌르므로 낮게 준다). lying = 찔리는 경비가 바닥에 눕는다(서 있는 몸 가림 검사에서 뺀다).
+        /// forward = 찌를 때 주인공이 보는 방향(없으면 주인공 → 경비).
+        public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false, Vector3? wound = null, Vector3? playerAt = null, float holdSeconds = 0f, float faceHeight = 0f, bool lying = false, Vector3? forward = null)
         {
+            shotFaceHeight = faceHeight; shotLying = lying; shotForward = Vector3.zero;
             SlowMo(takedownSlowScale, takedownSlowSeconds);
             float hold = holdSeconds > 0f ? holdSeconds : takedownSlowSeconds + 0.15f;
             takedownHold = Mathf.Max(takedownSlowSeconds + 0.25f, hold + 0.1f);
@@ -159,6 +162,7 @@ namespace ShadowProtocol
             Vector3 mid = (pp + g.transform.position) * 0.5f + Vector3.up * 1.0f;
             Vector3 toG = g.transform.position - pp; toG.y = 0f;
             toG = toG.sqrMagnitude > 0.001f ? toG.normalized : p.transform.forward;
+            if (forward.HasValue) { Vector3 f = forward.Value; f.y = 0f; if (f.sqrMagnitude > 0.001f) { toG = f.normalized; shotForward = toG; } }
             Vector3 side = Vector3.Cross(Vector3.up, toG);
             // 1) 플레이어 어깨 뒤 낮고 가깝게(방금 지나온 쪽이라 거의 비어 있음) 2) 반대 어깨 3) 측면
             var cands = new[]
@@ -188,8 +192,20 @@ namespace ShadowProtocol
             }
         }
 
+        /// <summary>2026-12-21 공중 암살: 느린 화면은 다시 걸지 않고 화면 자리만 앞쪽 옆으로 바꾼다(주인공이 발판 아래로 내려온 뒤에 부른다).</summary>
+        public void FaceShotNow(GuardAI g, Vector3 wound, Vector3 playerAt, float holdSeconds, float faceHeight, bool lying, Vector3 forward)
+        {
+            forward.y = 0f;
+            if (Cam == null || g == null || forward.sqrMagnitude < 0.001f) return;
+            shotFaceHeight = faceHeight; shotLying = lying; shotForward = forward.normalized;
+            takedownHold = Mathf.Max(takedownHold, holdSeconds + 0.1f);
+            TryFaceShot(wound, playerAt, shotForward, g, 0, holdSeconds);
+        }
+
         Vector3 shotPos, shotLook;
         bool shotValid;
+        // 2026-12-21 공중 암살도 앞쪽 옆 화면: 이번 연출의 얼굴 높이 · 경비가 눕는지 · 주인공이 보는 방향(Takedown이 정하고 HoldTakedownShot이 이어 쓴다)
+        float shotFaceHeight; bool shotLying; Vector3 shotForward;
 
         // ---------------- 2026-12-15 찌르기: 탈이 보이는 앞쪽 화면 ----------------
         // 사용자 지시 "찌르기 · 등 뒤 암살 순간에 주인공 얼굴(하회탈)이 안 보인다": 오른쪽 어깨 너머 자리는 주인공 뒤통수만 보였다.
@@ -203,20 +219,28 @@ namespace ShadowProtocol
             var S = CombatSettings.Current;
             var c = Cam;
             if (!S.stabFaceCam || c == null) return false;
-            Vector3 face = playerFeet + Vector3.up * S.stabFaceHeight;
+            Vector3 face = playerFeet + Vector3.up * (shotFaceHeight > 0.01f ? shotFaceHeight : S.stabFaceHeight);
             Vector3 right = Vector3.Cross(Vector3.up, toG);
-            Vector3 hand = wound - toG * 0.14f; // 칼 쥔 손(상처에서 주인공 쪽으로 칼날 길이 절반쯤)
+            Vector3 hand = wound - toG * 0.10f; // 2026-12-21: 드러난 칼날 가운데(상처에서 주인공 쪽 10cm) — 여기가 경비 몸에 가리면 칼이 안 보인다
             float first = preferSide != 0 ? preferSide : (S.stabFaceCamSide < 0f ? -1f : 1f);
             float ang0 = Mathf.Clamp(S.stabFaceCamAngle, 20f, 80f), d0 = Mathf.Max(S.stabFaceCamMinDistance, S.stabFaceCamDistance);
-            // 기본 자리 → 반대쪽 → 더 옆(+12°)·가까운 자리(양쪽) → 더 옆(+24°)
-            for (int i = 0; i < 8; i++) // 2026-12-15: 6 → 8(울타리·선반 앞에서 모두 막혀 어깨 뒤로 떨어지던 경우, +36°까지 더 돈다)
+            // 2026-12-21 4차: 마주 보고 찌를 때(전투 마무리)는 45° 자리가 경비 등 너머라 찌르는 손이 경비 몸에 가렸다 → 옆(80°)부터 본다
+            bool frontal = target != null && !shotLying && Vector3.Dot(target.transform.forward, toG) < -0.3f;
+            float angCap = frontal ? 95f : 80f;
+            if (frontal) ang0 = Mathf.Min(angCap, ang0 + Mathf.Max(0f, S.stabFaceCamFrontalExtra));
+            // 기본 자리 → 반대쪽 → 더 옆(+12°)·가까운 자리(양쪽) → 더 옆(+24° · +36°)
+            // 2026-12-21: 그래도 다 막히면(상자 · 선반 옆) 옆(100°) · 비스듬한 뒤(125° · 150°)까지 돌고, 마지막으로 같은 각들을 0.6m 높은 자리에서 다시 본다(상자 너머로 내려다봄)
+            for (int i = 0; i < 28; i++)
             {
-                float sign = i % 2 == 0 ? first : -first;
-                float ang = Mathf.Min(80f, ang0 + 12f * (i / 2));
-                float dist = i < 2 ? d0 : Mathf.Max(S.stabFaceCamMinDistance, d0 * 0.88f);
+                // 2026-12-21 3차: 칼은 오른손에 있다 — 먼저 고른 쪽(first)에서 45° · 57° · 69°를 다 본 뒤에 반대쪽으로 넘어간다(반대쪽에서는 칼 쥔 손이 두 몸에 가린다)
+                int k = i % 14; bool high = i >= 14;
+                int step = k < 3 ? k : k < 6 ? k - 3 : 3 + (k - 6) / 2;
+                float sign = k < 3 ? first : k < 6 ? -first : (k % 2 == 0 ? first : -first);
+                float ang = step < 4 ? Mathf.Min(angCap, ang0 + 12f * step) : step == 4 ? 100f : step == 5 ? 125f : 150f;
+                float dist = step == 0 && !high ? d0 : Mathf.Max(S.stabFaceCamMinDistance, d0 * 0.88f);
                 float rad = ang * Mathf.Deg2Rad;
-                Vector3 pos = face + (toG * Mathf.Cos(rad) + right * (sign * Mathf.Sin(rad))) * dist + Vector3.up * S.stabFaceCamUp;
-                if (BodyHides(pos, face, S.stabFaceCamBodyRadius, target, true) || BodyHides(pos, hand, S.stabFaceCamHandRadius, target, false)) continue; // 경비 몸
+                Vector3 pos = face + (toG * Mathf.Cos(rad) + right * (sign * Mathf.Sin(rad))) * dist + Vector3.up * (S.stabFaceCamUp + (high ? 0.6f : 0f));
+                if (BodyHides(pos, face, S.stabFaceCamBodyRadius, target, true, shotLying) || BodyHides(pos, hand, S.stabFaceCamHandRadius, target, false, shotLying)) continue; // 경비 몸
                 if (Blocked(face, pos - face)) continue; // 벽 · 소품
                 Vector3 look = Vector3.Lerp(wound, face, Mathf.Clamp01(S.stabFaceCamLookToFace));
                 c.CinematicShot(pos, look, seconds, S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
@@ -230,20 +254,22 @@ namespace ShadowProtocol
 
         /// <summary>카메라(cam) → 볼 곳(to) 선이 서 있는 경비 몸(수직 기둥, 반지름 radius)을 지나는가(위에서 본 평면 거리).
         /// toIsFar = 볼 곳이 경비 몸에서 떨어져 있다(탈): 선 전체를 본다. 아니면(칼 쥔 손: 찔리는 경비 몸에 붙어 있다) 찔리는 경비는 손 앞 0.3m를 빼고 본다.</summary>
-        static bool BodyHides(Vector3 cam, Vector3 to, float radius, GuardAI target, bool toIsFar)
+        static bool BodyHides(Vector3 cam, Vector3 to, float radius, GuardAI target, bool toIsFar, bool targetLying = false)
         {
             Vector2 a = new Vector2(cam.x, cam.z), b = new Vector2(to.x, to.z), ab = b - a;
             float len = ab.magnitude;
             if (len < 0.05f) return false;
             foreach (var g in GuardAI.All)
             {
-                if (g == null || (g.IsKnockedOut && g != target)) continue; // 쓰러져 누운 경비는 낮아서 가리지 않는다(찔리는 경비는 판정이 먼저 나므로 그대로 본다)
+                if (g == null || (g.IsKnockedOut && g != target) || (targetLying && g == target)) continue; // 쓰러져 누운 경비는 낮아서 가리지 않는다(찔리는 경비는 판정이 먼저 나므로 그대로 본다)
                 Vector3 gp = g.transform.position;
                 if (Mathf.Abs(gp.y - to.y) > 2.2f) continue;
                 Vector2 p = new Vector2(gp.x, gp.z);
-                float end = !toIsFar && g == target ? Mathf.Max(0f, len - 0.3f) : len;
-                float t = Mathf.Clamp(Vector2.Dot(p - a, ab / len), 0f, end);
-                if ((a + ab / len * t - p).magnitude < radius) return true;
+                // 2026-12-21: 찔리는 경비 — 예전엔 손 앞 0.3m를 통째로 빼고 봐서, 경비 몸 너머 자리(찌르는 손이 몸에 가림)도 통과했다
+                // → 선 전체를 보되 반지름을 「볼 곳(드러난 칼날)이 몸 중심에서 떨어진 거리 − 3cm」까지만 줄인다(볼 곳 자체는 몸 밖이므로)
+                float rr = !toIsFar && g == target ? Mathf.Min(radius, (b - p).magnitude - 0.03f) : radius;
+                float t = Mathf.Clamp(Vector2.Dot(p - a, ab / len), 0f, len);
+                if ((a + ab / len * t - p).magnitude < rr) return true;
             }
             return false;
         }
@@ -283,6 +309,7 @@ namespace ShadowProtocol
             {
                 Vector3 w = look.Value;
                 Vector3 toG = guardPos.Value - playerPos.Value; toG.y = 0f;
+                if (shotForward.sqrMagnitude > 0.001f) toG = shotForward; // 공중 암살: 경비가 누워 있어 두 사람 자리로는 방향을 못 잰다
                 if (toG.sqrMagnitude > 0.001f)
                 {
                     toG.Normalize();
@@ -294,7 +321,18 @@ namespace ShadowProtocol
                         float d2 = (ga.transform.position - guardPos.Value).sqrMagnitude;
                         if (d2 < bd) { bd = d2; tg = ga; }
                     }
+                    // 2026-12-21: 찌르는 순간 새 자리를 못 골라도, 이미 앞쪽 자리를 잡고 있으면 그 자리를 지킨다(예전엔 어깨 뒤 자리로 떨어져 찌르는 손이 주인공 몸에 가렸다)
+                    int sideWas = faceSide; bool had = shotValid && faceSide != 0; Vector3 posWas = shotPos;
                     if (TryFaceShot(w, playerPos.Value, toG, tg, faceSide, realSeconds)) return;
+                    if (had)
+                    {
+                        var S = CombatSettings.Current;
+                        faceSide = sideWas; shotPos = posWas; shotValid = true;
+                        Vector3 face = playerPos.Value + Vector3.up * (shotFaceHeight > 0.01f ? shotFaceHeight : S.stabFaceHeight);
+                        shotLook = Vector3.Lerp(w, face, Mathf.Clamp01(S.stabFaceCamLookToFace));
+                        Cam.CinematicShot(shotPos, shotLook, realSeconds, S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
+                        return;
+                    }
                     Vector3 fromW = shotPos - w; fromW.y = 0f;
                     // 화면이 상처에서 경비 쪽(주인공 → 경비 방향)으로 넘어가 있으면 경비 몸이 가린다
                     bool hidden = !shotValid || (fromW.sqrMagnitude > 0.001f && Vector3.Dot(fromW.normalized, toG) > -0.15f);
@@ -343,6 +381,7 @@ namespace ShadowProtocol
                 var b = r.bounds;
                 if (b.size.y < 0.4f || b.size.magnitude > 12f) continue; // 바닥·큰 벽 합본은 위 물리 검사로 충분
                 if ((b.center - from).sqrMagnitude > (len + 3f) * (len + 3f)) continue;
+                if (b.Contains(from)) continue; // 2026-12-21: 출발점(주인공 얼굴)이 경계 상자 안이면 그 상자로는 판단할 수 없다(비스듬한 상자 · 난간 묶음의 넉넉한 상자 — 공중 암살 자리가 늘 「모두 가림」이었다)
                 if (r.GetComponentInParent<PlayerController>() != null || r.GetComponentInParent<GuardAI>() != null) continue;
                 if (b.IntersectRay(ray, out float dist) && dist < len) return true;
             }

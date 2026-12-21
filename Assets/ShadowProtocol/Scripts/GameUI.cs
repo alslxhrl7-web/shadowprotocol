@@ -66,7 +66,7 @@ namespace ShadowProtocol
 
         Text resultTitle, resultStats, resultValues, resultGrade, resultGradeTitle, resultLog, resultChallenges, resultBest;
         // 화면 겹침 정리(2026-12-12): 경비 방향 표시가 피해 갈 HUD 칸, 글 길이에 맞춰 늘어나는 목표 칸
-        RectTransform objectiveFrame, gaugeFrameRt, minimapFrameRt, legendRt, statusFrameRt, radioRt, tutorialRt, bannerRt;
+        RectTransform tutAccentRt, objectiveFrame, gaugeFrameRt, minimapFrameRt, legendRt, statusFrameRt, radioRt, tutorialRt, bannerRt;
         const float ObjectiveMinHeight = 78f;
         Button resultCheckpoint, resultRestart, pauseCheckpoint;
         Slider sSens, sMusic, sSfx, sFov;
@@ -248,6 +248,12 @@ namespace ShadowProtocol
         public void ShowTutorial(string text, float seconds)
         {
             tutorialText.text = text;
+            // 2026-12-21: 글자를 22px로 키운 만큼 글 길이에 맞춰 상자 높이를 늘린다(왼쪽 위에 붙어 있어 아래로만 자란다)
+            tutorialText.rectTransform.sizeDelta = new Vector2(670f, 124f);
+            float th = Mathf.Max(124f, Mathf.Ceil(tutorialText.preferredHeight) + 8f);
+            tutorialText.rectTransform.sizeDelta = new Vector2(670f, th);
+            tutorialRt.sizeDelta = new Vector2(700f, th + 6f);
+            tutAccentRt.sizeDelta = new Vector2(6f, th + 6f);
             tutorialTimer = seconds;
         }
 
@@ -336,12 +342,12 @@ namespace ShadowProtocol
             string frag = "";
             if (PuzzleState.NotesRead.Count > 0 && !gm.HasData)
             {
-                frag = "\n<size=18>코드 조각 ";
+                frag = "\n<size=22>코드 조각 ";
                 for (int c = 0; c < 4; c++)
                     frag += $" <color=#{PuzzleState.ColorHex[c]}>{PuzzleState.Icons[c]}{(PuzzleState.NotesRead.Contains(c) ? PuzzleState.DigitOf(c).ToString() : "?")}</color>";
                 frag += "</size>";
             }
-            string obj = "<size=18><color=#8FB8C8>현재 목표</color></size>\n" + gm.CurrentObjective + frag;
+            string obj = "<size=22><color=#8FB8C8>현재 목표</color></size>\n" + gm.CurrentObjective + frag;
             if (objectiveText.text != obj)
             {
                 objectiveText.text = obj;
@@ -970,7 +976,7 @@ namespace ShadowProtocol
             Panel("GaugeBack", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(440f, 14f), new Color(1f, 1f, 1f, 0.12f));
             gaugeFill = Panel("GaugeFill", h, top, new Vector2(0f, 1f), new Vector2(-220f, -24f), new Vector2(0f, 14f), GuardAI.ColorFor(GuardState.Patrol));
             gaugeFillRect = gaugeFill.rectTransform;
-            gaugeLabel = Label(h, "탐지 0%", 20, Color.white, TextAnchor.MiddleCenter, top, new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(460f, 28f));
+            gaugeLabel = Label(h, "탐지 0%", 22, Color.white, TextAnchor.MiddleCenter, top, new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(460f, 28f));
 
             // 배너(토스트)
             var bannerBg = Panel("Banner", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(900f, 48f), PanelColor);
@@ -981,7 +987,7 @@ namespace ShadowProtocol
 
             // 미니맵(오른쪽 위) + 현재 목표
             float mmW = 330f, mmH = mmW * (mapMax.y - mapMin.y) / (mapMax.x - mapMin.x);
-            minimapFrameRt = Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 40f), PanelColor).rectTransform; // 범례 줄까지 바탕을 깐다(뒤 간판 글자와 섞이던 문제, 2026-12-11)
+            minimapFrameRt = Panel("MinimapFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -16f), new Vector2(mmW + 12f, mmH + 52f), PanelColor).rectTransform; // 범례 줄까지 바탕을 깐다(뒤 간판 글자와 섞이던 문제, 2026-12-11)
             var mmRt = NewRect("Minimap", h, Vector2.one, Vector2.one, new Vector2(-22f, -22f), new Vector2(mmW, mmH));
             minimap = mmRt.gameObject.AddComponent<RawImage>();
             minimap.raycastTarget = false;
@@ -989,29 +995,29 @@ namespace ShadowProtocol
             mmGoal = Label(mmRt, "◆", 22, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmExtract = Label(mmRt, "◎", 24, new Color(0.3f, 1f, 0.55f), TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(30f, 30f)).rectTransform;
             mmPlayer = Label(mmRt, "▲", 20, Accent, TextAnchor.MiddleCenter, Vector2.zero, mid, Vector2.zero, new Vector2(26f, 26f), FontStyle.Bold).rectTransform;
-            legendRt = Label(h, "지도  ·  ◆ 목표  ▲ 나  ◇ 본 적 있는 경비", 18, new Color(0.82f, 0.9f, 0.94f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 32f), new Vector2(mmW, 22f)).rectTransform;
+            legendRt = Label(h, "지도 · ◆ 목표 ▲ 나 ◇ 본 경비", 22, new Color(0.82f, 0.9f, 0.94f), TextAnchor.UpperRight, Vector2.one, Vector2.one, new Vector2(-22f, -mmH - 28f), new Vector2(mmW, 30f)).rectTransform;
             // 2026-12-12: 목표 칸은 위에 붙이고 글 길이만큼 아래로 늘린다. 예전엔 높이 78 고정 + 가운데 정렬이라
             // "코드 조각" 줄이 붙어 네 줄이 되면 글이 위로 넘쳐 '현재 목표'가 지도 범례 밑에 깔렸다
-            var objBg = Panel("ObjectiveFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -mmH - 60f), new Vector2(mmW + 12f, ObjectiveMinHeight), PanelColor);
+            var objBg = Panel("ObjectiveFrame", h, Vector2.one, Vector2.one, new Vector2(-16f, -mmH - 74f), new Vector2(mmW + 12f, ObjectiveMinHeight), PanelColor);
             objectiveFrame = objBg.rectTransform;
-            objectiveText = Label(objBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(mmW - 10f, 70f));
+            objectiveText = Label(objBg.transform, "", 22, Color.white, TextAnchor.UpperLeft, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(mmW - 10f, 70f));
 
             // 상태·던질 물건(왼쪽 아래)
-            var stBg = Panel("StatusFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 16f), new Vector2(760f, 80f), PanelColor);
+            var stBg = Panel("StatusFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 16f), new Vector2(1000f, 84f), PanelColor);
             statusFrameRt = stBg.rectTransform;
-            statusText = Label(stBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -8f), new Vector2(740f, 30f));
-            throwText = Label(stBg.transform, "", 20, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -42f), new Vector2(740f, 30f));
+            statusText = Label(stBg.transform, "", 22, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -8f), new Vector2(980f, 32f));
+            throwText = Label(stBg.transform, "", 22, Color.white, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -46f), new Vector2(980f, 32f));
 
             // 체력(상태 위, 전투 중이거나 다쳤을 때만)
             var hpBg = Panel("HealthFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 104f), new Vector2(420f, 44f), PanelColor);
             hpFrame = hpBg.gameObject;
             Panel("HealthBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(1f, 1f, 1f, 0.12f));
             hpFill = Panel("HealthFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(0.4f, 1f, 0.6f));
-            hpLabel = Label(hpBg.transform, "", 20, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 40f), FontStyle.Bold);
+            hpLabel = Label(hpBg.transform, "", 22, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 40f), FontStyle.Bold);
 
             // 안내 문구·무전 자막(아래 가운데)
             // 2026-12-12: 무전 자막 아래끝 132 → 158. 전투 체력 칸(16~436, 104~148)과 자막 상자 왼쪽 아래가 겹쳤다. 안내 문구도 그만큼 올린다
-            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 262f), new Vector2(900f, 44f), FontStyle.Bold); // 무전 자막(위끝 246)과 띄움
+            promptText = Label(h, "", 32, new Color(1f, 0.92f, 0.5f), TextAnchor.MiddleLeft, new Vector2(0.5f, 0f), new Vector2(0f, 0.5f), new Vector2(170f, 284f), new Vector2(760f, 44f), FontStyle.Bold); // 2026-12-21: 주인공 몸(화면 가운데 아래)을 덮지 않게 몸 오른쪽 옆에 둔다 // 무전 자막(위끝 246)과 띄움
             var radioBg = Panel("Radio", h, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 158f), new Vector2(1240f, 88f), new Color(0.02f, 0.04f, 0.03f, 0.85f)); // 2026-12-11 이야기 대사·기록 조각이 두 줄까지(1100×64 → 1240×88)
             radioRt = radioBg.rectTransform;
             radioGroup = radioBg.gameObject.AddComponent<CanvasGroup>();
@@ -1048,12 +1054,12 @@ namespace ShadowProtocol
             choiceWin.SetActive(false);
 
             // 도움말(왼쪽 가운데)
-            var tutBg = Panel("Tutorial", h, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(16f, 40f), new Vector2(600f, 130f), new Color(0.03f, 0.07f, 0.1f, 0.9f));
+            var tutBg = Panel("Tutorial", h, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -96f), new Vector2(700f, 130f), new Color(0.03f, 0.07f, 0.1f, 0.9f));
             tutorialRt = tutBg.rectTransform;
             tutorialGroup = tutBg.gameObject.AddComponent<CanvasGroup>();
             tutorialGroup.alpha = 0f;
-            Panel("TutAccent", tutBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 130f), new Color(1f, 0.85f, 0.3f));
-            tutorialText = Label(tutBg.transform, "", 21, Color.white, TextAnchor.MiddleLeft, mid, mid, new Vector2(6f, 0f), new Vector2(570f, 124f));
+            tutAccentRt = Panel("TutAccent", tutBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 130f), new Color(1f, 0.85f, 0.3f)).rectTransform;
+            tutorialText = Label(tutBg.transform, "", 22, Color.white, TextAnchor.MiddleLeft, mid, mid, new Vector2(6f, 0f), new Vector2(670f, 124f));
 
             BuildPhotoCard(h);
             BuildNoteCard(h); // 쪽지 카드(오른쪽 가운데, 2026-12-14)
@@ -1067,7 +1073,7 @@ namespace ShadowProtocol
             bg.raycastTarget = false;
             var bar = Panel("Bar", rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(48f, 4f), Color.white);
             var sym = Label(rt, "?", 30, Color.white, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 6f), new Vector2(48f, 36f), FontStyle.Bold);
-            var dist = Label(rt, "", 15, Color.white, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -2f), new Vector2(70f, 20f));
+            var dist = Label(rt, "", 22, Color.white, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -28f), new Vector2(80f, 28f));
             indicators.Add(rt);
             indicatorBars.Add(bar);
             indicatorSymbols.Add(sym);
@@ -1252,8 +1258,15 @@ namespace ShadowProtocol
             Color zone = new Color(0.85f, 0.92f, 1f, 0.9f);
             mark("야드", new Vector3(-27f, 0f, 1f), zone, 22);
             mark("메인 홀", new Vector3(0f, 0f, 2f), zone, 22);
-            mark("사무동", new Vector3(-6f, 0f, 16.8f), zone, 18);
-            mark("서버실", new Vector3(10.5f, 0f, 14f), zone, 18);
+            // 2026-12-21: 「사무동」 · 「서버실」 글이 벽 선과 겹쳐 읽기 어려웠다 → 어두운 받침 판 위에 올린다(색은 zone 그대로)
+            System.Action<string, Vector3, Color, int> zonePlate = (txt, w, col, size) =>
+            {
+                var plate = Panel("ZonePlate", mapRt, Vector2.zero, new Vector2(0.5f, 0.5f), MapPos(w, new Vector2(mw, mh)), new Vector2(92f, 26f), new Color(0.02f, 0.04f, 0.05f, 0.82f));
+                var lt = Label(plate.transform, txt, size, col, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(200f, 26f), FontStyle.Bold);
+                lt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            };
+            zonePlate("사무동", new Vector3(-6f, 0f, 16.8f), zone, 18);
+            zonePlate("서버실", new Vector3(10.5f, 0f, 14f), zone, 18);
             // 2026-12-13: 들어가는 길(환기구 · 하역문 · 사무동 문 · 덕트 · 캣워크)은 지도에서 뺐다 — 현장에서 찾는다
             // 2026-12-21 재검사: 녹색 표시 글이 지도의 벽 선 · 상자 테두리 위에 걸쳐 읽기 어려웠다 → 어두운 받침 위에 올린다
             System.Func<string, Vector3, Color, Text> plateMark = (txt, w, col) =>

@@ -47,6 +47,20 @@ namespace ShadowProtocol
         /// <summary>이 시각(Time.time)까지 웅크림·이동 속도 값을 그대로 둔다 — 암살 크로스페이드 동안(PlayerTools)</summary>
         [System.NonSerialized] public float HoldCrouchUntil = -1f;
 
+        // 2026-12-21 Fable 지적 "웅크림 전환이 0.13초로 툭 꺼진다": SmoothDamp(0.15)는 출발이 급해 골반이 앞 0.1초에 대부분 내려갔다
+        // → 정한 시간 동안 SmoothStep(천천히 출발 · 가운데 빠름 · 천천히 멈춤)으로 Crouch 값을 옮긴다. 도중에 반대로 바뀌면 남은 거리만큼 짧게.
+        // 직렬화하지 않는 까닭: 인스펙터 값은 열린 씬 주인공에 저장되어, 코드 기본값을 바꿔도 적용되지 않았다(같은 날 두 번 겪음). 조절은 여기 숫자로.
+        // 웅크려 걷기 시험(골반 10→90%) 실측: 내려갈 때 0.46 → 0.16~0.20초, 0.7 → 0.20~0.26초 / 일어설 때 0.48 → 0.24~0.32초, 0.62 → 0.42~0.62초
+        /// <summary>서기 → 웅크리기 전체 시간(초)</summary>
+        [System.NonSerialized] public float crouchDownSec = 0.8f;
+        /// <summary>웅크리기 → 서기 전체 시간(초)</summary>
+        [System.NonSerialized] public float crouchUpSec = 0.45f;
+        /// <summary>무릎 꿇은 대기(멈춰 웅크림)에서 일어서는 전체 시간(초) — 골반이 더 많이 오른다</summary>
+        [System.NonSerialized] public float kneelRiseSec = 0.55f;
+        float crouchFrom, crouchGoal = -1f, crouchT, crouchDur = 1f;
+        /// <summary>애니메이터 Crouch 값(0 서기 ~ 1 웅크림). 파라미터가 없으면 -1 — CharacterProceduralPose가 같은 곡선을 쓰려고 읽는다</summary>
+        public float CrouchBlend => hasCrouch ? crouch : -1f;
+
         static readonly int HSpeed = Animator.StringToHash("Speed");
         static readonly int HCrouch = Animator.StringToHash("Crouch");
         static readonly int HMoveScale = Animator.StringToHash("MoveScale");
@@ -57,7 +71,7 @@ namespace ShadowProtocol
 
         Animator anim;
         Vector3 last;
-        float speed, crouch, crouchVel, layerW, throwTimer, talkTimer, lastV;
+        float speed, crouch, layerW, throwTimer, talkTimer, lastV;
         bool kneelRise; // 무릎 꿇은 대기(멈춰 웅크림)에서 일어나는 중
         PlayerTools dragTools;
         bool dragBack; // 끄는 중 마지막 이동이 뒷걸음이었음(멈춰도 걷기 클립 거꾸로 재생 유지)
@@ -385,7 +399,7 @@ namespace ShadowProtocol
                 // → 처음엔 천천히 출발해 가속했다 멈추는 SmoothDamp(전체 시간은 비슷, 한 프레임 최대 약 3cm)
                 // 끌기 27차: 암살이 시작되면 입력이 꺼져 웅크림이 풀리는데, 크로스페이드(웅크림 → 선 찌르기) 동안 나가는 쪽 웅크림까지 풀리면
                 // 골반이 두 겹으로 솟았다(제압 시작 F32~F33 초속 5~10m) → 크로스페이드가 끝날 때까지는 붙잡는다(그 뒤엔 이동 상태 가중치가 0이라 안 보임)
-                if (Time.time < HoldCrouchUntil) crouchVel = 0f;
+                if (Time.time < HoldCrouchUntil) crouchGoal = -1f; // 풀리면 지금 값에서 새로 출발
                 else
                 {
                     // 2026-12-11 웅크려 걷기 시험: 경비 옆에 멈춰 웅크린 자세(무릎 꿇은 대기, 골반 0.42 m)에서 바로 달리면 꿇기에서 빠지는 것과
@@ -396,7 +410,15 @@ namespace ShadowProtocol
                     float cTarget = player.IsCrouching ? 1f : 0f;
                     if (cTarget > crouch - 0.05f) kneelRise = false;
                     else if (!kneelRise && crouch > 0.95f && anim.GetFloat(HSpeed) < 0.3f) kneelRise = true;
-                    crouch = Mathf.SmoothDamp(crouch, cTarget, ref crouchVel, kneelRise ? 0.26f : 0.15f, Mathf.Infinity, dt); // 0.11 → 0.15(2026-12-04): 경사에서 꿇고 일어날 때 골반이 프레임당 9~10cm 움직였다
+                    // (예전: SmoothDamp 0.15초, 꿇은 대기에서 일어날 때 0.26초 — 2026-12-21 시간 정한 SmoothStep으로 바꿈)
+                    if (cTarget != crouchGoal)
+                    {
+                        float full = cTarget > crouch ? crouchDownSec : (kneelRise ? kneelRiseSec : crouchUpSec);
+                        crouchFrom = crouch; crouchGoal = cTarget; crouchT = 0f;
+                        crouchDur = Mathf.Max(0.05f, full * Mathf.Max(0.4f, Mathf.Abs(cTarget - crouch)));
+                    }
+                    crouchT += dt;
+                    crouch = Mathf.Lerp(crouchFrom, crouchGoal, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(crouchT / crouchDur)));
                 }
                 anim.SetFloat(HCrouch, crouch);
                 top = Mathf.Lerp(runNatural, crouchWalkNatural, Mathf.Clamp01(crouch));

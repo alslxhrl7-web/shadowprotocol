@@ -53,8 +53,30 @@ namespace ShadowProtocol
                         if (s.fade != null && s.fade.Length != cur.Length) s.fade = null;
                     }
                 }
+            // 2026-12-21: 투명 재질에 깊이 선행 그리기를 켠 실행용 복사본을 쓴다. 이것이 없으면 흐려진 몸의 안쪽 면 · 뒤쪽 면이 함께 비쳐
+            // 껍데기 속이 보이고 탈이 조각나 보였다(봇 HallQuiet t274). 맨 앞 면만 그려져 몸 전체가 고르게 흐려진다.
+            if (slots != null)
+                foreach (var s in slots)
+                    if (s != null && s.fade != null)
+                        for (int i = 0; i < s.fade.Length; i++) s.fade[i] = WithDepthPrepass(s.fade[i]);
             RecomputeBounds();
             foreach (var c in GetComponentsInChildren<Collider>()) colliders.Add(c);
+        }
+
+        static readonly Dictionary<Material, Material> prepassCopies = new Dictionary<Material, Material>();
+
+        /// <summary>HDRP 투명 재질의 깊이 선행 그리기(Transparent Depth Prepass)를 켠 복사본(원본 재질 파일은 그대로, 같은 원본은 한 복사본을 같이 쓴다)</summary>
+        static Material WithDepthPrepass(Material m)
+        {
+            if (m == null || !m.HasProperty("_TransparentDepthPrepassEnable")) return m;
+            if (m.GetFloat("_TransparentDepthPrepassEnable") > 0.5f) return m;
+            if (prepassCopies.TryGetValue(m, out var c) && c != null) return c;
+            c = new Material(m) { name = m.name + "_Prepass" };
+            c.SetFloat("_TransparentDepthPrepassEnable", 1f);
+            try { UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(c); } catch (Exception) { }
+            c.SetShaderPassEnabled("TransparentDepthPrepass", true);
+            prepassCopies[m] = c;
+            return c;
         }
 
         public void RecomputeBounds()
@@ -79,7 +101,8 @@ namespace ShadowProtocol
         void LateUpdate()
         {
             float dt = Time.unscaledDeltaTime;
-            alpha = Mathf.MoveTowards(alpha, target, dt * 4f);
+            // 흐려질 때는 빨리(0.12초 안), 돌아올 때는 천천히: 카메라 앞을 막는 물건이 반쯤 흐린 판으로 남는 시간을 줄인다(2026-12-21)
+            alpha = Mathf.MoveTowards(alpha, target, dt * (target < alpha ? 8f : 4f));
             target = 1f; // 다음 프레임에 다시 요청하지 않으면 원래대로
             bool want = alpha < 0.995f;
             if (want != faded)

@@ -26,7 +26,7 @@ namespace ShadowProtocol.EditorTools
             Tex(Dir + "NP_Steel_mask.png", false, false); Tex(Dir + "NP_Steel_normal.png", false, true);
             foreach (var n in new[] { "NP_Photo_Log", "NP_Photo_Key" })
             { var ti = (TextureImporter)AssetImporter.GetAtPath(Res + n + ".png"); ti.npotScale = TextureImporterNPOTScale.None; ti.mipmapEnabled = false; ti.SaveAndReimport(); }
-            var steel = Mat("Steel", Color.white, 0f, .5f, "NP_Steel_color");
+            var steel = Mat("Steel", new Color(.30f, .35f, .32f), 0f, .5f); // 2026-12-21: 얼룩 · 녹 색 텍스처는 콘크리트처럼 읽혔다(검사 3차 15번) → 도장 철판 한 색
             steel.SetTexture("_MaskMap", T("NP_Steel_mask")); steel.SetTexture("_NormalMap", T("NP_Steel_normal")); steel.SetFloat("_MetallicRemapMin", 0f); steel.SetFloat("_MetallicRemapMax", 0f); steel.SetFloat("_SmoothnessRemapMin", 0f); steel.SetFloat("_SmoothnessRemapMax", 1f);
             HDMaterial.ValidateMaterial(steel);
             var m = new Dictionary<string, Material>

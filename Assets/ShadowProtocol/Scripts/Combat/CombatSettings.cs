@@ -136,7 +136,15 @@ namespace ShadowProtocol
 
         [Header("타격감: 맞은 쪽 반응")]
         [Tooltip("경비가 맞아 머리·상체가 젖혀지는 각(도): 1·2타 / 3타 / 기절시킨 타")]
-        public float guardKickLight = 26f, guardKickHeavy = 38f, guardKickKnockout = 46f; // 2026-12-16 「맞는 반응이 약하다」: 20/32/42 → 26/38/46
+        public float guardKickLight = 9f, guardKickHeavy = 12f, guardKickKnockout = 15f; // 2026-12-21 「한 걸음 넘게 떨어져 있는데 뒤로 크게 젖혀진다」: 26/38/46 → 9/12/15(15° 안). 대신 한 발 물러선다(아래)
+        [Tooltip("맞은 경비가 물러서는 거리(m): 1·2타 / 3타(무거운 타). 0이면 안 물러섬")]
+        public float guardHitStep = 0.22f, guardHitStepHeavy = 0.45f;
+        [Tooltip("물러서는 빠르기(1/초): 7이면 약 0.35초에 걸쳐 한 발 물러선다(밀려나는 shoveRate 20보다 느리게 — 미끄러지지 않고 딛는 것으로 보이게)")]
+        public float guardHitStepRate = 7f;
+        [Tooltip("맞은 경비 상체(허리→목)가 수직에서 기울 수 있는 최대 각(도): 피격 클립 + 젖혀짐을 합쳐 이 안으로 세운다")]
+        public float guardHitLeanMax = 15f;
+        [Tooltip("위 상한이 들고 빠지는 시간(초): 싸움에 들어갈 때 / 쓰러질 때")]
+        public float guardHitLeanFade = 0.25f;
         [Tooltip("주인공이 맞아 움찔하는 각(도) / 막았을 때")]
         public float playerKick = 16f, playerKickBlocked = 6f;
         [Tooltip("젖혀진 뒤 돌아오는 시간(초)")]
@@ -177,13 +185,31 @@ namespace ShadowProtocol
         public float stabBladeLead01 = 0.12f;
         [Tooltip("경비 몸통 겉면 반지름(m): 앞뒤에서 볼 때 / 옆에서 볼 때. 장갑 포함. 작게 잡으면 칼날이 통째로 묻혀 안 보인다")]
         public float stabTorsoRadiusFront = 0.17f, stabTorsoRadiusSide = 0.23f;
+        [Tooltip("등 쪽 겉면 반지름(m): 가슴 뼈에서 등판 장갑 겉까지. 2026-12-21 사진: 0.17로는 칼 쥔 주먹이 등판에 닿고 날이 통째로 묻혔다")]
+        public float stabTorsoRadiusBack = 0.36f; // 0.31은 날이 덜 드러났고 0.40은 칼끝이 겉면에 겨우 닿았다(옆 사진으로 맞춤)
         [Tooltip("찌르는 순간 주인공 상체(허리→목)가 기울 수 있는 최대 각(도). 클립은 약 17°")]
         public float stabMaxTilt = 12f;
         [Tooltip("전투 중 찌르기로 넘어갈 때 서 있는 자세 보정을 빼는 시간(초)")]
         public float stabStanceOut = 0.45f;
         [Tooltip("칼날에 넣는 옅은 빛(nits, 0이면 끔)과 색: 어두운 곳에서 칼날이 검게 묻히지 않게")]
-        public float knifeGlow = 6f;
+        public float knifeGlow = 9f; // 2026-12-21: 6 → 9
         public Color knifeGlowColor = new Color(0.75f, 0.85f, 1f);
+        // 2026-12-21 「칼이 안 보인다」: 칼날이 17.9cm · 금속 1.0(어두운 창고에서는 비칠 것이 없어 검게 보임)이었다
+        [Tooltip("드러난 칼날 길이(m, 손잡이 뺀 날). 모델 날이 이보다 짧으면 손아귀를 축으로 칼 소품을 키운다(18cm 이상). 0이면 모델 그대로")]
+        public float knifeBladeLength = 0.21f;
+        [Tooltip("칼 모델 전체 길이에서 날이 차지하는 비율(모델 실측: 날 17.9cm / 전체 31.4cm)")]
+        public float knifeBladeShare = 0.57f;
+        [Tooltip("칼날 재질: 바탕색(밝은 강철) / 금속 정도(1이면 주변이 어두울 때 검게 보인다) / 매끄러움")]
+        public Color knifeSteelColor = new Color(0.90f, 0.92f, 0.96f);
+        public float knifeSteelMetallic = 0.5f, knifeSteelSmoothness = 0.82f;
+        [Tooltip("손잡이를 감아쥔 손가락 안으로 당겨 넣는 최대 거리(m). 모델은 손잡이가 손바닥을 비스듬히 지나 손가락 마디에서 3~6cm 떨어져 있었다. 0이면 모델 그대로")]
+        public float knifeGripFitMax = 0.05f;
+        [Tooltip("당긴 뒤 손잡이 축과 손가락 마디(검지 · 중지 · 약지 가운데 마디의 가운데) 사이에 남길 거리(m) = 손잡이 반지름쯤")]
+        public float knifeGripFitGap = 0.012f;
+        [Tooltip("등 뒤 암살(잠입 중): 칼집에서 칼을 뽑는 동작 시간(초, 게임 시간). 손이 허리 뒤 칼집으로 갔다가 칼을 쥐고 나온다. 0이면 칼이 바로 손에 나타난다")]
+        public float stabDrawTime = 0.3f;
+        [Tooltip("뽑는 동작 가운데 칼이 손에 나타나는 시점(0~1)")]
+        public float stabDrawShowAt = 0.45f;
 
         [Header("찌르기: 가까운 화면(칼·상처가 보이는 쪽)")]
         [Tooltip("주인공 오른쪽 어깨 너머 자리: 상처에서 뒤로 / 오른쪽으로 / 위로(m)")]
@@ -201,11 +227,11 @@ namespace ShadowProtocol
         [Tooltip("끄면 예전 어깨 너머 화면")]
         public bool stabFaceCam = true;
         [Tooltip("카메라가 서는 방향: 주인공 정면(주인공 → 경비 방향)에서 옆으로 돈 각(도). 30~60. 작으면 탈이 정면에 가깝지만 경비 몸이 가린다")]
-        public float stabFaceCamAngle = 50f;
+        public float stabFaceCamAngle = 45f; // 2026-12-21: 50 → 45(앞쪽 옆 45°)
         [Tooltip("주인공 얼굴에서 카메라까지 수평 거리(m). 1.2~1.8")]
-        public float stabFaceCamDistance = 1.45f;
+        public float stabFaceCamDistance = 2.2f; // 2026-12-21: 1.45 → 2.2(칼 · 손 · 상대 몸이 한 화면에)
         [Tooltip("벽에 막혀 당길 때 이보다 가까운 자리는 쓰지 않는다(m)")]
-        public float stabFaceCamMinDistance = 1.2f;
+        public float stabFaceCamMinDistance = 1.5f; // 2026-12-21: 1.2 → 1.5
         [Tooltip("카메라 높이: 주인공 얼굴 높이에서(m). 음수면 조금 아래에서 올려다봐 칼 쥔 손이 화면 가운데에 가깝다")]
         public float stabFaceCamUp = -0.12f;
         [Tooltip("주인공 얼굴 높이: 발밑에서(m)")]
@@ -215,7 +241,13 @@ namespace ShadowProtocol
         [Tooltip("먼저 설 쪽: +1 = 주인공 오른쪽 앞(칼 든 손 쪽), −1 = 왼쪽 앞. 가리면 반대쪽으로")]
         public float stabFaceCamSide = 1f;
         [Tooltip("카메라 → 탈 / 카메라 → 칼 쥔 손 선이 경비 몸 중심에서 이 거리(m) 안을 지나면 가린 것으로 본다")]
-        public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.24f;
+        public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.27f; // 2026-12-21: 손 0.24 → 0.27(드러난 칼날 가운데 기준)
+        [Tooltip("공중 암살(내려앉아 찌름) 때 주인공 얼굴 높이: 발밑에서(m)")]
+        public float stabFaceHeightAir = 1.0f;
+        [Tooltip("마주 보고 찌를 때(전투 마무리) 화면 각에 더하는 값(도). 45°면 경비 등 너머라 찌르는 손이 경비 몸에 가린다 → 옆(80° 안팎)에서 잡는다")]
+        public float stabFaceCamFrontalExtra = 35f;
+        [Tooltip("공중 암살: 주인공이 내려앉을 자리보다 이 높이(m) 아래로 내려온 뒤에 앞쪽 옆 화면으로 바꾼다(뛰는 동안은 발판이 사이를 막는다)")]
+        public float stabFaceAirSwitchHeight = 1.3f;
         [Tooltip("찌르는 순간 자리를 고쳐 잡을 때 옮겨 가는 시간(초, 실제 시간) / 끝난 뒤 원래 화면으로 돌아가는 시간(초, 실제 시간)")]
         public float stabFaceCamMoveTime = 0.12f, stabFaceCamReturnTime = 0.6f;
 

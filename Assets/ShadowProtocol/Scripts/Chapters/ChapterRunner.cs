@@ -341,8 +341,8 @@ namespace ShadowProtocol.Chapters
             Font font = null;
             try { font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Arial" }, 32); } catch { }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            MakeText(go.transform, title, 64, new Color(0.35f, 0.85f, 1f), new Vector2(0f, 30f), font, FontStyle.Bold);
-            MakeText(go.transform, sub, 28, new Color(0.75f, 0.8f, 0.85f), new Vector2(0f, -40f), font, FontStyle.Normal);
+            MakeText(go.transform, title, 64, new Color(0.35f, 0.85f, 1f), new Vector2(0f, 190f), font, FontStyle.Bold);
+            MakeText(go.transform, sub, 28, new Color(0.75f, 0.8f, 0.85f), new Vector2(0f, 120f), font, FontStyle.Normal);
         }
 
         static void MakeText(Transform p, string s, int size, Color c, Vector2 pos, Font font, FontStyle style)

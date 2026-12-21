@@ -96,7 +96,65 @@ namespace ShadowProtocol
                 hd.affectSpecular = false; // 젖은 바닥 · 금속에 반짝이는 점이 생기지 않게
                 added++;
             }
-            if (added > 0) Debug.Log($"[어둠 읽힘] 경비 {added}명에 바탕 빛");
+            foreach (var g in GuardAI.All)
+                if (g != null && g.GetComponent<GuardRim>() == null) g.gameObject.AddComponent<GuardRim>();
+            if (added > 0) Debug.Log($"[어둠 읽힘] 경비 {added}명에 바탕 빛 · 윤곽 빛");
+        }
+    }
+
+    /// <summary>
+    /// 경비 윤곽 빛(2026-12-21 검사 3차 11번: 철망 뒤 먼 경비 · 쓰러진 경비가 배경과 밝기 차이 2~5로 묻힘).
+    /// 주인공 윤곽 빛(CharacterRimLight)과 같은 방식 — 카메라 반대편 위에서 인물 레이어만 비춰 어깨 · 머리 · 몸 가장자리를 살린다.
+    /// 배경은 비추지 않으니 들킴 판정(LightZone)과 바닥 밝기는 그대로다. 쓰러지면 가슴뼈를 따라 위에서 비춘다.
+    /// </summary>
+    [DefaultExecutionOrder(951)]
+    public class GuardRim : MonoBehaviour
+    {
+        const int CharacterLayerBit = 1 << 1;
+        public static float Candela = 38f, DownCandela = 30f;
+        public static float FarStart = 6f, FarFull = 18f, FarBoost = 3.2f;
+        GuardAI guard; Transform chest; Light rim; Camera cam;
+
+        void Start()
+        {
+            guard = GetComponent<GuardAI>();
+            var an = GetComponentInChildren<Animator>();
+            if (an != null && an.isHuman) chest = an.GetBoneTransform(HumanBodyBones.Chest);
+            foreach (var r in GetComponentsInChildren<Renderer>(true)) r.renderingLayerMask |= CharacterLayerBit;
+            var go = new GameObject("GuardRimLight");
+            go.transform.SetParent(transform, false);
+            rim = go.AddComponent<Light>();
+            rim.type = LightType.Spot; rim.spotAngle = 75f; rim.innerSpotAngle = 45f; rim.range = 5.5f;
+            rim.color = new Color(0.66f, 0.8f, 1f);
+            rim.shadows = LightShadows.None;
+            rim.lightUnit = LightUnit.Candela; rim.intensity = Candela;
+            rim.renderingLayerMask = CharacterLayerBit;
+            var hd = go.GetComponent<HDAdditionalLightData>();
+            if (hd == null) hd = go.AddComponent<HDAdditionalLightData>();
+            hd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)CharacterLayerBit;
+            hd.affectsVolumetric = false; hd.volumetricDimmer = 0f;
+        }
+
+        void LateUpdate()
+        {
+            if (rim == null) return;
+            if (cam == null) cam = Camera.main;
+            bool down = guard != null && guard.IsKnockedOut;
+            Vector3 target = chest != null ? chest.position : transform.position + Vector3.up * 1.2f;
+            Vector3 away = cam != null ? target - cam.transform.position : transform.forward;
+            away.y = 0f;
+            away = away.sqrMagnitude > 1e-4f ? away.normalized : transform.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, away);
+            Vector3 pos = down ? target + Vector3.up * 1.9f + away * 0.9f
+                               : new Vector3(target.x, transform.position.y + 2.1f, target.z) + away * 1.6f + right * 0.5f;
+            rim.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(target - pos));
+            // 2026-12-21 4차 검사 11번: 15m 밖 철망 뒤 경비가 여전히 배경과 밝기 차 2 → 멀수록 세게(6m부터, 18m 이상 3.2배).
+            // 인물 레이어만 비추니 들킴 판정 · 배경 밝기는 그대로다.
+            float camDist = cam != null ? Vector3.Distance(cam.transform.position, target) : 0f;
+            float far = Mathf.Clamp01((camDist - FarStart) / (FarFull - FarStart));
+            rim.intensity = (down ? DownCandela : Candela) * (1f + (FarBoost - 1f) * far);
+            rim.range = 5.5f + 1.5f * far;
+            rim.enabled = true;
         }
     }
 }
