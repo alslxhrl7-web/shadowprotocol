@@ -69,6 +69,19 @@ namespace ShadowProtocol.EditorTools
                     AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                     Log("가져오기 끝");
                     break;
+                case "reload": // 스크립트만 다시 불러오기(2026-12-22 메모리가 새는 양을 재려고)
+                    Log("다시 불러오기");
+                    EditorUtility.RequestScriptReload();
+                    break;
+                case "objs": // 살아 있는 물체 목록(메모리 누수 찾기)
+                    Log("물체 목록 " + arg + ": " + ShadowProtocolMemDiag.Dump(arg));
+                    break;
+                case "playreload": // playreload 1/0: 플레이할 때 스크립트를 다시 불러올지(0이면 메모리가 덜 샌다)
+                    EditorSettings.enterPlayModeOptionsEnabled = true;
+                    EditorSettings.enterPlayModeOptions = arg == "0" ? EnterPlayModeOptions.DisableDomainReload : EnterPlayModeOptions.None;
+                    AssetDatabase.SaveAssets();
+                    Log("플레이 때 다시 불러오기: " + EditorSettings.enterPlayModeOptions);
+                    break;
                 case "playtest":
                     if (File.Exists(Path.Combine(Dir, "done.txt"))) File.Delete(Path.Combine(Dir, "done.txt"));
                     ShadowProtocolPlaytest.RunInEditor(arg);

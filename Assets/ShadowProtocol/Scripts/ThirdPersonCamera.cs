@@ -512,6 +512,14 @@ namespace ShadowProtocol
             // 새로 잡는 샷이거나 옮겨 가는 시간이 없으면 바로 그 자리(2026-12-15: 찌르는 순간 자리를 고쳐 잡아도 화면이 튀지 않게 부드럽게 옮긴다)
             if (shotWeight <= 0.01f || moveSeconds <= 0f) { shotPosCur = pos; shotLookCur = lookAt; shotPosVel = shotLookVel = Vector3.zero; }
         }
+        /// <summary>방금 잡은 샷을 섞는 시간 없이 첫 프레임부터 보이게 한다(시작 얼굴 비추기: 첫 화면에 등 뒤 시점이 비치지 않게, 2026-12-22)</summary>
+        public void SnapCinematicShot() { shotWeight = 1f; }
+        /// <summary>샷을 지금 끝내고 returnSeconds에 걸쳐 평소 화면으로(시작 얼굴 비추기를 건너뛸 때, 2026-12-22)</summary>
+        public void EndCinematicShot(float returnSeconds)
+        {
+            shotUntil = Time.unscaledTime;
+            shotOutRate = 1f / Mathf.Max(0.02f, returnSeconds);
+        }
         Vector3 shotPosCur, shotLookCur, shotPosVel, shotLookVel;
         float shotMoveTime, shotOutRate = 2.5f;
 

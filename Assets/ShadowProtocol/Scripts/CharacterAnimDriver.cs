@@ -52,11 +52,11 @@ namespace ShadowProtocol
         // 직렬화하지 않는 까닭: 인스펙터 값은 열린 씬 주인공에 저장되어, 코드 기본값을 바꿔도 적용되지 않았다(같은 날 두 번 겪음). 조절은 여기 숫자로.
         // 웅크려 걷기 시험(골반 10→90%) 실측: 내려갈 때 0.46 → 0.16~0.20초, 0.7 → 0.20~0.26초 / 일어설 때 0.48 → 0.24~0.32초, 0.62 → 0.42~0.62초
         /// <summary>서기 → 웅크리기 전체 시간(초)</summary>
-        [System.NonSerialized] public float crouchDownSec = 0.8f;
+        [System.NonSerialized] public float crouchDownSec = 0.6f;
         /// <summary>웅크리기 → 서기 전체 시간(초)</summary>
-        [System.NonSerialized] public float crouchUpSec = 0.45f;
+        [System.NonSerialized] public float crouchUpSec = 0.64f;
         /// <summary>무릎 꿇은 대기(멈춰 웅크림)에서 일어서는 전체 시간(초) — 골반이 더 많이 오른다</summary>
-        [System.NonSerialized] public float kneelRiseSec = 0.55f;
+        [System.NonSerialized] public float kneelRiseSec = 0.72f;
         float crouchFrom, crouchGoal = -1f, crouchT, crouchDur = 1f;
         /// <summary>애니메이터 Crouch 값(0 서기 ~ 1 웅크림). 파라미터가 없으면 -1 — CharacterProceduralPose가 같은 곡선을 쓰려고 읽는다</summary>
         public float CrouchBlend => hasCrouch ? crouch : -1f;
@@ -168,8 +168,50 @@ namespace ShadowProtocol
             locoMode = 0;
             if (player != null) player.ExternalTurn = 0;
             if (pose != null) pose.clipDrivesFeet = false;
-            anim.CrossFadeInFixedTime(HStLoco, blend, 0);
+            // 2026-12-22 걸음 이어 붙이기: 출발·돌기 동작에서 걷기로 갈 때 걷기 클립을 아무 데서나 틀어, 0.25초 섞이는 동안 왼발·오른발이 서로 다른
+            // 걸음이 평균났다(출발 뒤 0.8~1.1초 두 발이 함께 5~10cm 뜬 채 무릎을 굽히고 종종거림) → 지금 두 발 모양에 가장 가까운 자리에서 튼다
+            float len = anim.GetCurrentAnimatorStateInfo(0).length;
+            if (player != null && player.HasMoveInput && !player.IsRunning && !player.IsCrouching && crouch < 0.05f && len > 0.1f && WalkPhase(out float n))
+                anim.CrossFade(HStLoco, blend / len, 0, n);
+            else anim.CrossFadeInFixedTime(HStLoco, blend, 0);
         }
+
+        // 걷기 클립(ghost7@Walk, 137프레임)의 프레임마다 (오른발 − 왼발) 앞뒤 거리와 높이 차 ÷ 다리 길이 × 100. Blender로 잰 값
+        static readonly sbyte[] WalkSag = { -61, -52, -43, -35, -25, -15, -5, 7, 19, 32, 44, 54, 60, 62, 62, 60, 56, 49, 41, 33, 24, 15, 5, -5, -16, -28, -40, -51, -61, -66, -69, -70, -70, -67, -62, -55, -47, -39, -31, -22, -12, -2, 9, 21, 34, 46, 55, 61, 63, 62, 59, 54, 46, 38, 28, 17, 6, -5, -18, -31, -43, -55, -64, -69, -71, -71, -68, -62, -54, -46, -37, -27, -18, -7, 4, 17, 30, 42, 53, 60, 63, 64, 63, 62, 57, 50, 41, 33, 25, 17, 8, -1, -11, -22, -32, -41, -49, -55, -59, -62, -62, -60, -55, -49, -41, -33, -25, -16, -7, 3, 13, 24, 34, 44, 53, 61, 65, 64, 58, 50, 42, 33, 24, 15, 6, -4, -14, -25, -35, -44, -50, -55, -58, -61, -65, -68, -67 };
+        static readonly sbyte[] WalkLift = { 16, 18, 20, 20, 19, 17, 13, 9, 5, 2, 0, 0, -1, -3, -6, -8, -11, -15, -17, -19, -19, -18, -16, -13, -9, -6, -3, -3, -3, -3, -1, 2, 5, 8, 11, 15, 18, 19, 20, 19, 16, 13, 9, 5, 2, 0, 0, -1, -3, -5, -8, -11, -15, -17, -19, -18, -16, -12, -9, -5, -2, -2, -2, 0, 3, 7, 10, 14, 17, 19, 20, 19, 17, 14, 10, 6, 3, 0, 1, 0, -2, -5, -8, -10, -12, -14, -16, -17, -17, -16, -14, -11, -8, -6, -4, -2, -1, 1, 2, 4, 6, 7, 8, 11, 13, 15, 15, 15, 13, 10, 7, 4, 2, 0, -2, -3, -5, -7, -9, -11, -12, -14, -14, -13, -12, -9, -7, -5, -4, -3, -2, -1, 0, 2, 4, 9, 13 };
+        float legLen, sagNow, sagVel, liftNow; bool sagOk;
+        void TrackFeet(float dt)
+        {
+            if (lFootB == null || rFootB == null || mover == null) return;
+            if (legLen <= 0f)
+            {
+                Transform u = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg), k = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                if (u == null || k == null) return;
+                legLen = Mathf.Max(0.1f, (k.position - u.position).magnitude + (lFootB.position - k.position).magnitude);
+            }
+            Vector3 d = rFootB.position - lFootB.position;
+            float s = Vector3.Dot(d, mover.forward) / legLen;
+            sagVel = sagOk ? Mathf.Lerp(sagVel, (s - sagNow) / dt, 0.6f) : 0f;
+            sagNow = s; liftNow = d.y / legLen; sagOk = true;
+        }
+        /// <summary>지금 보이는 두 발 모양·움직임에 가장 가까운 걷기 클립 자리(0~1)</summary>
+        bool WalkPhase(out float n)
+        {
+            n = 0f;
+            if (!sagOk || walkNatural <= 0f) return false;
+            float best = float.MaxValue; int N = WalkSag.Length;
+            float rate = Mathf.Clamp(player.PlanarVelocity.magnitude / walkNatural, 0.8f, 1.6f); // 지금 걷기 재생 빠르기쯤
+            for (int i = 1; i < N - 1; i++)
+            {
+                float ds = sagNow - WalkSag[i] * 0.01f, dl = liftNow - WalkLift[i] * 0.01f;
+                float dv = sagVel - (WalkSag[i + 1] - WalkSag[i - 1]) * 0.01f * 15f * rate; // 30fps 표: 두 칸 차이 ÷ (2/30초)
+                float cost = ds * ds + 3f * dl * dl + 0.02f * dv * dv;
+                if (cost < best) { best = cost; n = (i + 0.5f) / (N - 1); }
+            }
+            return true;
+        }
+        /// <summary>웅크려 이동 입력 중 방향을 바꾸느라 잠깐(0.35초 안) 멈춘 것 — 멈춤(무릎 꿇은 대기) 동작으로 가지 않는다</summary>
+        float slowT; bool moving;
 
         float StopDist(float v)
         {
@@ -429,6 +471,7 @@ namespace ShadowProtocol
             // 블렌드 트리가 대기·걷기 클립을 섞으면 보폭이 줄고 동작이 흐려진다 → 그 클립만 재생하고 재생 속도를 낮춰 보폭을 맞춘다.
             if (player != null)
             {
+                TrackFeet(dt);
                 // 2026-12-03 사람처럼 조작 시험(ShadowProtocolHumanProbe) 결과로 다시 짬:
                 // - 속도는 위치 변화를 부드럽게 한 값 대신 플레이어가 아는 실제 이동 속도(지연 없음) — 출발·정지 때 대기/걷기 동작이 남던 문제
                 // - 걸을 땐 걷기 클립만, 달릴 땐 달리기 클립만 재생하고 보폭은 재생 속도로 맞춘다 — 둘을 섞는 구간(1.4~5.9 m/s)에서
@@ -441,16 +484,22 @@ namespace ShadowProtocol
                 lastV = vNow;
                 animSpeed = v;
                 scale = 1f;
+                // 2026-12-22 「경비 가까이서 고정을 풀고 일어설 때만 0.16초」: 경비 탓이 아니라 그 시험 단계만 남쪽 → 북쪽으로 뒤돌며 일어서기 때문이었다.
+                // 속도가 0을 지나는 0.1초 동안 멈춤으로 보고 무릎 꿇은 대기를 섞어 골반이 0.71 → 0.62m로 꺼졌다가 0.12초 만에 0.83m로 솟았다
+                // → 이동 키를 누르고 있으면 잠깐 느려져도 걷기 동작을 이어 간다(벽에 막혀 오래 서 있으면 예전대로 멈춤)
+                slowT = vNow < 0.6f ? slowT + dt : 0f;
+                bool turning = crouch > 0.02f && player.HasMoveInput && slowT < 0.35f && (moving || vNow >= 0.6f);
+                moving = turning || vNow >= 0.6f;
                 if (crouch > 0.5f)
                 {
                     // 보폭을 줄인 만큼(CharacterProceduralPose.CrouchStrideNow) 걸음을 빠르게 — 발이 미끄러지지 않게(2026-12-08)
                     float stride = pose != null ? pose.CrouchStrideNow : 1f;
                     if (pose != null) pose.standStrideTarget = 1f; // 앉아 걷기는 따로(CrouchStrideNow)
-                    if (v > crouchWalkNatural * 0.35f) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / (crouchWalkNatural * stride), 0.55f, maxMoveScale); }
+                    if (v > crouchWalkNatural * 0.35f || turning) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / (crouchWalkNatural * stride), 0.55f, maxMoveScale); }
                 }
                 else if (player.IsRunning)
                 { animSpeed = runNatural; scale = Mathf.Clamp(v / (runNatural * StandStride(v, runNatural)), 0.55f, maxMoveScale); }
-                else if (walkNatural > 0f && v > walkNatural * 0.35f)
+                else if (walkNatural > 0f && (v > walkNatural * 0.35f || turning))
                 { animSpeed = walkNatural; scale = Mathf.Clamp(v / (walkNatural * StandStride(v, walkNatural)), 0.55f, maxMoveScale); }
                 else if (pose != null) pose.standStrideTarget = 1f;
                 // 기절체 끌기(2026-12-08): 몸 쪽을 보고 뒷걸음 — 걷기 클립을 거꾸로 재생(MoveScale 음수)해 발이 몸 이동과 같은 쪽으로 딛게

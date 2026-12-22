@@ -22,6 +22,8 @@ namespace ShadowProtocol
     /// 모델을 못 찾으면 이어 붙인 도형 인형(Figure)으로 대신한다.
     /// 씬 파일은 건드리지 않는다. 뉴스 화면은 화면 덮개(uGUI)로 그린다(방송 자막 띠 · 흐르는 자막).
     /// 건너뛰기: 아무 키 길게(0.7초) 또는 Esc. 자동 시험(-autotest…, 배치 모드)에서는 재생하지 않는다(-endings 를 주면 재생).
+    /// 2026-12-22 평가 "전부 멀리서 잡은 고정 화면": 결말마다 손 · 얼굴 가까운 컷을 넣었다(전체 길이는 그대로 40초 이하 — 있던 컷을 나눠 썼다).
+    ///   모두: 기록을 든 GHOST-7의 손 → 탈 얼굴 / 유령 · 피의 밤 × 마더: 봉투를 건네는 손 / 유령 × 공개: 무릎 위 두 손 / 피의 밤: 들것을 쥔 구급대원 손
     /// 과한 표현은 피한다: 들것은 흰 천으로 덮인 모양뿐이고 피 · 상처는 그리지 않는다.
     /// </summary>
     public class EndingCinematics : MonoBehaviour
@@ -149,6 +151,12 @@ namespace ShadowProtocol
                 Hide(z, z.marker);
                 if (z.beacon != null && z.beacon.enabled) { z.beacon.enabled = false; offLights.Add(z.beacon); }
             }
+            // 2026-12-22: 부두까지 쫓아온 경비가 첫 장면에 함께 찍히지 않게, 주인공 25 m 안의 경비는 그리지 않는다
+            var pl = GameManager.Instance != null ? GameManager.Instance.player : null;
+            if (pl != null)
+                foreach (var g in FindObjectsByType<GuardAI>(FindObjectsSortMode.None))
+                    if ((g.transform.position - pl.transform.position).sqrMagnitude < 25f * 25f)
+                        foreach (var r in g.GetComponentsInChildren<Renderer>()) if (!r.forceRenderingOff) { r.forceRenderingOff = true; offGuards.Add(r); }
             // 탈출 단계의 붉은 경보등은 끈다(경보가 멎은 뒤의 장면 — 구급차 불빛과 섞이지 않게)
             alarmWas = EscapeAlarmFX.Enabled; alarmTaken = true;
             EscapeAlarmFX.Enabled = false;
@@ -158,6 +166,7 @@ namespace ShadowProtocol
             humanSearched = false; humanSrc = null;
         }
 
+        readonly List<Renderer> offGuards = new List<Renderer>();
         void Hide(Behaviour b, params Renderer[] rs)
         {
             if (b != null && b.enabled) { b.enabled = false; offBehaviours.Add(b); }
@@ -168,11 +177,14 @@ namespace ShadowProtocol
         void ReturnScene()
         {
             foreach (var r in offRenderers) if (r != null) r.enabled = true;
+            foreach (var r in offGuards) if (r != null) r.forceRenderingOff = false;
+            offGuards.Clear();
             foreach (var l in offLights) if (l != null) l.enabled = true;
             foreach (var b in offBehaviours) if (b != null) b.enabled = true;
             offRenderers.Clear(); offLights.Clear(); offBehaviours.Clear();
             if (alarmTaken) { EscapeAlarmFX.Enabled = alarmWas; alarmTaken = false; }
             flashers.Clear();
+            if (hero != null) { hero.Remove(); hero = null; }
             if (setRoot != null) Destroy(setRoot.gameObject);
             if (cam != null) { cam.transform.SetPositionAndRotation(camPos0, camRot0); cam.fieldOfView = camFov0; }
         }
@@ -430,7 +442,8 @@ namespace ShadowProtocol
             if ((who - bike).sqrMagnitude > 12f * 12f) who = bike + new Vector3(1.9f, 0f, 2.6f); // 시험에서 주인공이 멀리 있을 때
             Vector3 mid = (bike + who) * 0.5f; mid.y = bike.y + 1.0f;
             // 북동쪽(부두 안쪽 빈 바닥)에서 남서쪽 바다를 등지고 본다: 앞에 GHOST-7, 뒤에 전조등
-            Vector3 p0 = mid + new Vector3(4.6f, 0.25f, 4.2f), p1 = mid + new Vector3(5.7f, 0.6f, 5.5f);
+            // 2026-12-22: 물러나던 카메라를 다가가게 바꾸고 조금 더 가까이
+            Vector3 p0 = mid + new Vector3(4.7f, 0.35f, 4.4f), p1 = mid + new Vector3(4.0f, 0.2f, 3.7f);
             float up = Mathf.Max(Lift(p0, mid), Lift(p1, mid));
             p0.y += up; p1.y += up;
             Cue[] cues;
@@ -442,13 +455,91 @@ namespace ShadowProtocol
                 cues = bloody
                     ? new[] { C(1.2f, StoryDirector.Self + "……보낸다.", 1.8f, false), C(3.1f, StoryDirector.Mother + "보내. ……네가 한 일도 같이 나가겠지만.", 3.2f) }
                     : new[] { C(1.2f, StoryDirector.Self + "……보낸다.", 1.8f, false), C(3.1f, StoryDirector.Mother + "한 번 나가면 못 주워 담아. ……그래, 보내.", 3.2f) };
-            bool left = false;
-            const float len = 7f;
-            yield return Shot("부두 오토바이", len, p0, mid, p1, mid + Vector3.up * 0.15f, 42f, 40f, "해령항 부두 · 새벽 3시 10분", cues, t =>
+            // 7초 = 넓게 2.8 + 손 2.1 + 탈 얼굴 2.1 (자세를 못 잡는 모델이면 예전처럼 넓은 컷 7초)
+            float yaw = Mathf.Atan2(p0.x - who.x, p0.z - who.z) * Mathf.Rad2Deg + HeroYawFromCamera;
+            hero = gm != null && gm.player != null && (gm.player.transform.position - who).sqrMagnitude < 0.01f ? EndingHeroPose.Attach(gm.player.gameObject, yaw) : null;
+            const string place = "해령항 부두 · 새벽 3시 10분";
+            if (hero == null)
             {
+                bool gone = false;
+                yield return Shot("부두 오토바이", 7f, p0, mid, p1, mid + Vector3.up * 0.15f, 42f, 40f, place, cues, t =>
+                {
+                    if (!gone && t > 5.7f) { gone = true; VarcoSound.PlayUI("bike_leave", 0.8f); }
+                });
+                yield break;
+            }
+            hero.phone = ending == 2;
+            hero.item = ending == 2 ? BuildSender(setRoot) : BuildEnvelope(setRoot, bloody);
+            const float len1 = 2.8f, len2 = 2.1f, len3 = 2.1f;
+            var wideCues = Array.FindAll(cues, c => c.at < len1);
+            var handCues = Array.ConvertAll(Array.FindAll(cues, c => c.at >= len1), c => { c.at -= len1; return c; });
+            hero.nod = 22f; hero.turn = 0f;
+            yield return Shot("부두 오토바이", len1, p0, mid, p1, mid, 40f, 38f, place, wideCues, null, 0.9f, 0f);
+            if (skip) yield break;
+
+            // 손: 기록을 든 손 위에서 비스듬히(탐조등이 드는 카메라 쪽)
+            Vector3 f = hero.Forward, toCam = p1 - who; toCam.y = 0f; toCam = toCam.normalized;
+            Vector3 k = hero.Knuckle;
+            Vector3 h0 = k + toCam * 0.46f + f * 0.20f + Vector3.up * 0.36f, h1 = k + toCam * 0.39f + f * 0.18f + Vector3.up * 0.32f;
+            yield return Shot("기록을 든 손", len2, h0, k, h1, k, 30f, 29f, null, handCues, null, 0f, 0f);
+            if (skip) yield break;
+
+            // 얼굴: 숙였던 고개를 들어 화면 밖을 본다
+            Vector3 Face() => hero.Head.position + Vector3.up * 0.085f + f * 0.05f;
+            Vector3 fc = Face() + Vector3.up * 0.01f;
+            Vector3 side = (f + toCam * 0.85f).normalized;
+            bool left = false;
+            yield return Shot("탈 얼굴", len3, fc + side * 0.95f - Vector3.up * 0.05f, fc, fc + side * 0.84f - Vector3.up * 0.04f, fc, 30f, 30f, null, null, t =>
+            {
+                float g = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.1f));
+                hero.nod = Mathf.Lerp(16f, 1f, g); hero.turn = Mathf.Lerp(0f, bloody ? -10f : 8f, g);
                 // 컷이 어두워질 때 떠나는 소리(다음 컷으로 이어지는 소리 다리)
-                if (!left && t > len - 1.3f) { left = true; VarcoSound.PlayUI("bike_leave", 0.8f); }
-            });
+                if (!left && t > len3 - 1.3f) { left = true; VarcoSound.PlayUI("bike_leave", 0.8f); }
+            }, 0f, 0.8f);
+        }
+
+        /// <summary>첫 장면에서 주인공이 카메라에서 옆으로 돌아선 각(도). 정면을 보고 서 있던 것을 비스듬히</summary>
+        const float HeroYawFromCamera = 48f;
+        EndingHeroPose hero;
+
+        /// <summary>기록 봉투(손바닥 위: z = 긴 쪽, y = 윗면). 흰 이름표와 붉은 「폐기」 도장 자국, 피의 밤이면 모서리에 피 묻은 손가락 자국</summary>
+        static Transform BuildEnvelope(Transform parent, bool blood)
+        {
+            var t = new GameObject("RecordEnvelope").transform;
+            t.SetParent(parent, false);
+            Part(PrimitiveType.Cube, t, new Vector3(0f, 0.001f, 0.03f), new Vector3(0.23f, 0.010f, 0.32f), Mat(new Color(0.55f, 0.43f, 0.26f), 0.18f), true);
+            Part(PrimitiveType.Cube, t, new Vector3(0f, 0.0065f, 0.165f), new Vector3(0.226f, 0.002f, 0.045f), Mat(new Color(0.47f, 0.36f, 0.21f), 0.18f)); // 접은 덮개
+            Part(PrimitiveType.Cube, t, new Vector3(0.02f, 0.0068f, 0.085f), new Vector3(0.12f, 0.0015f, 0.06f), Mat(new Color(0.78f, 0.77f, 0.72f), 0.2f)); // 이름표
+            var ink = Mat(new Color(0.08f, 0.09f, 0.1f), 0.2f);
+            for (int i = 0; i < 3; i++) Part(PrimitiveType.Cube, t, new Vector3(0.012f, 0.0078f, 0.101f - i * 0.015f), new Vector3(i == 2 ? 0.05f : 0.09f, 0.0008f, 0.0035f), ink);
+            var red = Mat(new Color(0.5f, 0.05f, 0.04f), 0.2f);
+            foreach (float s in new[] { -1f, 1f })
+            {   // 도장 테두리
+                Part(PrimitiveType.Cube, t, new Vector3(-0.072f + s * 0.02f, 0.0068f, 0.10f), new Vector3(0.003f, 0.001f, 0.043f), red);
+                Part(PrimitiveType.Cube, t, new Vector3(-0.072f, 0.0068f, 0.10f + s * 0.02f), new Vector3(0.043f, 0.001f, 0.003f), red);
+            }
+            if (blood)
+            {
+                var bl = Mat(new Color(0.24f, 0.012f, 0.01f), 0.45f);
+                for (int i = 0; i < 3; i++)
+                    Part(PrimitiveType.Sphere, t, new Vector3(0.085f - i * 0.004f, 0.0066f, 0.02f + i * 0.023f), new Vector3(0.042f - i * 0.007f, 0.0014f, 0.014f), bl, false, new Vector3(0f, 8f, 0f));
+            }
+            return t;
+        }
+
+        /// <summary>전송 단말(손바닥 위: z = 긴 쪽, y = 화면 쪽). 켜진 화면이 손가락을 옅게 비춘다</summary>
+        Transform BuildSender(Transform parent)
+        {
+            var t = new GameObject("SenderDevice").transform;
+            t.SetParent(parent, false);
+            Part(PrimitiveType.Cube, t, Vector3.zero, new Vector3(0.076f, 0.010f, 0.156f), Mat(new Color(0.03f, 0.032f, 0.036f), 0.55f), true);
+            Part(PrimitiveType.Cube, t, new Vector3(0f, 0.0053f, 0f), new Vector3(0.068f, 0.001f, 0.142f), Emis(new Color(0.05f, 0.14f, 0.2f), 14f));
+            var line = Emis(new Color(0.7f, 0.92f, 1f), 26f);
+            for (int i = 0; i < 4; i++) Part(PrimitiveType.Cube, t, new Vector3(i == 3 ? -0.01f : 0f, 0.006f, 0.055f - i * 0.011f), new Vector3(i == 3 ? 0.032f : 0.052f, 0.0006f, 0.0032f), line);
+            Part(PrimitiveType.Cube, t, new Vector3(0f, 0.006f, -0.012f), new Vector3(0.054f, 0.0006f, 0.010f), Emis(new Color(0.1f, 0.24f, 0.3f), 14f)); // 전송 막대 바탕
+            Part(PrimitiveType.Cube, t, new Vector3(-0.004f, 0.0063f, -0.012f), new Vector3(0.046f, 0.0006f, 0.010f), Emis(new Color(0.3f, 1f, 0.6f), 40f)); // 전송 막대
+            PointLight(t, new Vector3(0f, 0.09f, 0.02f), new Color(0.6f, 0.88f, 1f), 0.10f, 0.45f, 0f);
+            return t;
         }
 
         // ================= 컷: 조용한 창고 앞(유령 × 마더) =================
@@ -539,11 +630,22 @@ namespace ShadowProtocol
                 q0.y += up; q1.y += up;
             }
             Log.AppendLine($"  들것 컷 카메라 ({q0.x - a.x:0.0}, {q0.z - a.z:0.0}) {(found ? "트인 자리" : "올림")}");
-            yield return Shot("창고 앞 구급차(들것 너머)", 6f, q0, l0, q1, l1, 35f, 34f, null, new[]
+            // 6초 = 들것 너머 3.4 + 들것을 쥔 손 2.6
+            yield return Shot("창고 앞 구급차(들것 너머)", 3.4f, q0, l0, Vector3.Lerp(q0, q1, 0.57f), Vector3.Lerp(l0, l1, 0.57f), 35f, 34.4f, null, new[]
             {
-                C(0.8f, StoryDirector.Argus + $"판정: 살인 침입자 — 사망 {kills}명.", 2.5f),
-                C(3.5f, StoryDirector.Argus + "이 기록도 삭제하지 않는다.", 2.2f),
-            });
+                C(0.7f, StoryDirector.Argus + $"판정: 살인 침입자 — 사망 {kills}명.", 2.5f),
+            }, null, 0.9f, 0f);
+            if (skip) yield break;
+            Transform mh = carryMedic != null ? carryMedic.B("RightHand") : null, ml = carryMedic != null ? carryMedic.B("LeftHand") : null;
+            Vector3 gripAt = mh != null && ml != null ? (mh.position + ml.position) * 0.5f : a + new Vector3(0f, 0.85f, -5.9f);
+            Vector3 near = mh != null ? mh.position : gripAt;
+            // 시신 가방 쪽(차 쪽) 위에서 손잡이를 쥔 두 손을 본다: 가까운 손이 앞, 가방 끝이 화면 아래에 걸린다
+            Vector3 g0 = near + new Vector3(0.56f, 0.34f, 0.46f), g1 = near + new Vector3(0.47f, 0.30f, 0.40f);
+            Vector3 gl = Vector3.Lerp(near, gripAt, 0.5f) + new Vector3(0f, -0.02f, 0.05f);
+            yield return Shot("들것을 쥔 손", 2.6f, g0, gl, g1, gl, 34f, 33f, null, new[]
+            {
+                C(0.15f, StoryDirector.Argus + "이 기록도 삭제하지 않는다.", 2.2f),
+            }, null, 0f, 0.8f);
         }
 
         // ================= 컷: 멈춰 선 크레인 + 뉴스 화면(공개) =================
@@ -619,7 +721,8 @@ namespace ShadowProtocol
             Vector3 W(float x, float y, float z) => o + new Vector3(x, y, z);
 
             // 길이(2026-12-15): 두 컷 8 + 6.5초 → 6.5 + 5초. 가장 긴 결말(피의 밤 × 마더)이 0.6 + 7 + 7 + 6 + 6.5 + 5 + 7 = 39.1초
-            const float len1 = 6.5f, len2 = 5f;
+            // 2026-12-22: 6.5 → 멀리 4.0 + 손 2.5
+            const float len1 = 4.0f, lenHand = 2.5f, len2 = 5f;
             string place = "해령의료원 중환자실 앞" + (lawyer ? " · 아침 8시" : "");
             Cue[] first, second2;
             if (lawyer)
@@ -635,31 +738,54 @@ namespace ShadowProtocol
                 second2 = new[] { C(0.6f, "아침 9시, 금고는 비어 있었다. 폐기할 것이 남지 않았다.", 4.2f, false) };
             }
 
-            // ① 복도 입구에서 멀리: 형광등 아래 긴 의자에 앉은 가족 둘
-            Vector3 benchLook = W(-0.7f, 1.0f, 12.6f);
-            yield return Shot("병원 복도(멀리)", len1, W(0.95f, 1.25f, 2.2f), benchLook, W(0.7f, 1.3f, 5.0f), benchLook, 38f, 36f, place, first, t =>
+            // 봉투를 건네는 정도 g(0~1) · TV를 올려다보는 정도를 두 컷이 이어서 쓴다
+            void Act(float g)
             {
-                float u = Mathf.Clamp01(t / len1);
+                if (second != null) { second.Sit(0f, tv ? Mathf.Lerp(9f, -17f, g) : 12f); second.ClaspLap(); }
                 if (lawyer)
                 {
-                    // 변호사가 서류 봉투를 내민다 → 앉은 어른이 고개를 숙이고 손을 든다
-                    float g = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.2f) / 0.45f));
+                    // 변호사가 서류 봉투를 내민다 → 앉은 어른이 고개를 숙이고 두 손으로 받는다
                     if (lawyerActor != null) lawyerActor.Offer(Mathf.Lerp(0.3f, 1f, g), 12f);
-                    if (adult != null) adult.Sit(g * 0.9f, Mathf.Lerp(6f, 20f, g));
                     PlaceEnvelope(envelope, lawyerActor, g);
+                    if (adult != null) { adult.Sit(g * 0.9f, Mathf.Lerp(6f, 20f, g)); Receive(g); }
                 }
-                else if (tv)
+                else if (tv && adult != null)
                 {
-                    // 가족이 벽 TV를 올려다본다
-                    float g = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.15f) / 0.3f));
-                    if (adult != null) adult.Sit(0f, Mathf.Lerp(16f, -13f, g));
-                    if (second != null) second.Sit(0f, Mathf.Lerp(9f, -17f, g));
+                    // 가족이 벽 TV를 올려다본다. 두 손은 무릎 위에 포갠다
+                    adult.Sit(0f, Mathf.Lerp(16f, -13f, g));
+                    adult.ClaspLap();
                 }
-            });
+            }
+            // 받는 두 손: 봉투 먼 끝 밑으로 손바닥을 위로 해서
+            void Receive(float g)
+            {
+                float w = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((g - 0.35f) / 0.6f));
+                if (w <= 0f || envelope == null || !adult.model) return;
+                Vector3 far = envelope.TransformPoint(new Vector3(0f, -0.004f, 0.175f)), toLawyer = -envelope.forward, side = adult.root.right;
+                adult.Grip(true, far - side * 0.065f - Vector3.up * 0.024f, toLawyer, Vector3.up, 6f, 10f, 10f, w);
+                adult.Grip(false, far + side * 0.065f - Vector3.up * 0.024f, toLawyer, Vector3.up, 6f, 10f, 10f, w);
+            }
+            var firstWide = Array.FindAll(first, c => c.at < len1 - 0.2f);
+            var firstHand = Array.ConvertAll(Array.FindAll(first, c => c.at >= len1 - 0.2f), c => { c.at = Mathf.Max(0.1f, c.at - len1); return c; });
+
+            // ① 복도 입구에서 멀리: 형광등 아래 긴 의자에 앉은 가족 둘
+            Vector3 benchLook = W(-0.7f, 1.0f, 12.6f);
+            yield return Shot("병원 복도(멀리)", len1, W(0.95f, 1.25f, 2.6f), benchLook, W(0.7f, 1.3f, 5.0f), benchLook, 38f, 36f, place, firstWide,
+                t => Act(0.5f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t / len1 - 0.35f) / 0.6f))), 0.9f, 0f);
+            if (skip) yield break;
+
+            // ①-2 손: 봉투를 건네고 받는 손 / 공개 결말은 무릎 위에 놓인 아내의 두 손(TV 빛이 어른거린다)
+            Act(1f); // 다 건넨 자리를 재고 카메라를 잡는다
+            Vector3 handAt = lawyer && envelope != null ? envelope.position
+                : adult != null && adult.model && adult.B("LeftHand") != null && adult.B("RightHand") != null ? (adult.B("LeftHand").position + adult.B("RightHand").position) * 0.5f : W(-0.95f, 0.72f, 13.1f);
+            Act(0.5f);
+            Vector3 s0 = handAt + (lawyer ? new Vector3(0.10f, 0.34f, -0.72f) : new Vector3(0.62f, 0.34f, -0.34f)), s1 = Vector3.Lerp(s0, handAt, 0.12f);
+            yield return Shot("병원 복도(손)", lenHand, s0, handAt, s1, handAt, 34f, 33f, null, firstHand,
+                t => Act(Mathf.Lerp(0.5f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.5f)))), 0f, 0.8f);
 
             // ② 중환자실 문 쪽에서 되돌아본다: 긴 복도와 사람들
             Vector3 back = W(-0.8f, 0.95f, 12.4f);
-            yield return Shot("병원 복도(문 쪽에서)", len2, W(0.85f, 1.55f, 20.6f), back, W(0.55f, 1.5f, 19.4f), back, 40f, 38f, null, second2);
+            yield return Shot("병원 복도(문 쪽에서)", len2, W(0.85f, 1.55f, 20.6f), back, W(0.55f, 1.5f, 19.4f), back, 40f, 38f, null, second2, t => Act(1f));
         }
 
         /// <summary>서류 봉투를 변호사 오른손 앞에 둔다(g 0 = 허리께에 세워 든 채, 1 = 앞으로 눕혀 내민다). 모델이 없으면 예전처럼 두 자리 사이를 옮긴다.</summary>
@@ -672,9 +798,12 @@ namespace ShadowProtocol
                 envelope.localPosition = Vector3.Lerp(new Vector3(-0.42f, 1.02f, 12.95f), new Vector3(-1.02f, 0.66f, 12.95f), g);
                 return;
             }
+            // 2026-12-22: 손등 아래 떠 있던 봉투 → 손바닥을 위로 해 밑을 받치고, 봉투는 손가락 위에 얹는다
             Transform r = who.root;
-            envelope.SetPositionAndRotation(hand.position + r.forward * 0.15f - r.up * 0.03f,
-                r.rotation * Quaternion.Euler(Mathf.Lerp(-50f, -6f, g), 0f, 0f));
+            Vector3 k = r.TransformPoint(Vector3.Lerp(new Vector3(0.17f, 0.95f, 0.26f), new Vector3(0.10f, 0.93f, 0.46f), g));
+            Vector3 fd = (r.forward + r.up * Mathf.Lerp(0.5f, 0.08f, g)).normalized, n = Vector3.Cross(fd, r.right).normalized;
+            who.Grip(false, k, fd, n, 2f, 3f, 3f, 1f);
+            envelope.SetPositionAndRotation(who.Knuckle(false) + n * 0.024f + fd * 0.09f, Quaternion.LookRotation(fd, n));
         }
 
         // ================= 컷: 제목 =================
@@ -912,7 +1041,7 @@ namespace ShadowProtocol
                 if (model)
                 {
                     ResetPose();
-                    Lean("Spine", 10f);
+                    Lean("Spine", 40f); // 2026-12-22: 10 → 28 → 40(28도에서는 팔을 다 펴도 손이 손잡이 위 3.3cm에 떠 있었다)
                     var up = new Vector3(0.12f, -1f, 0.2f); var fo = new Vector3(0f, -0.9f, 0.45f);
                     Arm(true, up, fo);
                     Arm(false, up, fo);
@@ -930,13 +1059,98 @@ namespace ShadowProtocol
                     Aim("RightUpLeg", "RightLeg", new Vector3(0.10f, -0.10f, 1f));
                     Aim("LeftLeg", "LeftFoot", new Vector3(0f, -1f, 0.06f));
                     Aim("RightLeg", "RightFoot", new Vector3(0f, -1f, 0.06f));
-                    Lean("Spine", 6f);
+                    Lean("Spine", 6f + reach * 13f); // 받을 때는 몸을 앞으로
                     var up = new Vector3(0.18f, -1f, 0.22f);
                     var fo = Vector3.Lerp(new Vector3(-0.12f, -0.42f, 1f), new Vector3(-0.05f, 0.05f, 1f), reach);
                     Arm(true, up, fo);
                     Arm(false, up, fo);
                 }
                 Nod(nod);
+            }
+
+            /// <summary>손가락 뿌리 가운데(검지 · 새끼)</summary>
+            public Vector3 Knuckle(bool left)
+            {
+                string s = left ? "LeftHand" : "RightHand";
+                return (B(s + "Index1").position + B(s + "Pinky1").position) * 0.5f;
+            }
+
+            static readonly string[] FourFingers = { "Index", "Middle", "Ring", "Pinky" };
+
+            /// <summary>
+            /// 가까운 손 컷용 쥐기(2026-12-22): 손가락 뿌리를 knuckle 자리에, 손가락 방향 fdir · 손바닥이 보는 쪽 palm이 되게 팔을 풀고 손가락 마디를 c1 · c2 · c3도 감는다.
+            /// 자세(Sit · Offer · Carry)를 잡은 뒤에 부른다. w(0~1)만큼만 섞는다.
+            /// </summary>
+            public void Grip(bool left, Vector3 knuckle, Vector3 fdir, Vector3 palm, float c1, float c2, float c3, float w)
+            {
+                string s = left ? "Left" : "Right";
+                Transform up = B(s + "Arm"), low = B(s + "ForeArm"), hand = B(s + "Hand"), i1 = B(s + "HandIndex1"), p1 = B(s + "HandPinky1");
+                if (!model || up == null || low == null || hand == null || i1 == null || p1 == null) return;
+                Vector3 FDir() => (Knuckle(left) - hand.position).normalized;
+                Vector3 PDir() => Vector3.Cross(i1.position - hand.position, p1.position - hand.position).normalized * (left ? 1f : -1f);
+                fdir = Vector3.Slerp(FDir(), fdir.normalized, w); palm = Vector3.Slerp(PDir(), palm.normalized, w); knuckle = Vector3.Lerp(Knuckle(left), knuckle, w);
+                float len = (Knuckle(left) - hand.position).magnitude, m = left ? -1f : 1f;
+                CharacterProceduralPose.TwoBoneIK(up, low, hand, knuckle - fdir * len, up.position + root.right * (0.35f * m) - root.up * 0.6f - root.forward * 0.15f, 1f);
+                Quaternion q = hand.rotation;
+                Quaternion grip = Quaternion.LookRotation(fdir, palm) * Quaternion.Inverse(Quaternion.LookRotation(FDir(), PDir())) * q;
+                hand.rotation = grip;
+                var gh = Hand(left); if (gh != null) gh.Settle(1f); // 비틀림을 어깨 · 팔꿈치 · 손목에 나눈다
+                Vector3 curl = Vector3.Cross(FDir(), PDir()).normalized;
+                foreach (var f in FourFingers)
+                    for (int j = 1; j <= 3; j++)
+                    {
+                        var b = B(s + "Hand" + f + j);
+                        if (b != null) b.rotation = Quaternion.AngleAxis((j == 1 ? c1 : j == 2 ? c2 : c3) * w, curl) * b.rotation;
+                    }
+            }
+
+            readonly GripHand[] grips = new GripHand[2]; readonly bool[] gripTried = new bool[2];
+            /// <summary>쥐기 계산용 팔(없으면 null). 원래 자세는 Capture가 적어 둔 바인드 자세</summary>
+            GripHand Hand(bool left)
+            {
+                int i = left ? 0 : 1;
+                if (!gripTried[i])
+                {
+                    gripTried[i] = true;
+                    var g = new GripHand(left, n => B((left ? "Left" : "Right") + n), t => { int k = Array.IndexOf(order, t); return k < 0 ? (Quaternion?)null : rest[k]; }, MedicTips);
+                    if (g.valid) grips[i] = g;
+                }
+                return grips[i];
+            }
+            static readonly float[] MedicTips = { 0.022f, 0.022f, 0.018f, 0.013f, 0.025f }; // 구급대원 손끝 길이(m)
+
+            /// <summary>
+            /// 가로 봉을 위에서 감아쥔다(2026-12-22): 손바닥이 봉에 닿고 네 손가락은 봉 앞을 돌아 밑으로, 엄지는 뒤에서 밑으로.
+            /// at = 봉 가운데, radius = 봉 반지름, face = 앞(사람이 보는 쪽)
+            /// </summary>
+            public bool GripBar(bool left, Vector3 at, float radius)
+            {
+                var g = model ? Hand(left) : null; if (g == null) return false;
+                Vector3 u = root.up, f = root.forward, r = root.right; float m = left ? -1f : 1f;
+                Vector3 fd = (f * 0.66f - u * 0.75f).normalized, n = Vector3.Cross(fd, r).normalized; if (Vector3.Dot(n, u) > 0f) n = -n;
+                g.Solve(at - n * (radius + 0.017f), fd, n, g.up.position + r * (0.35f * m) - u * 0.6f - f * 0.15f);
+                var path = new Vector3[25];
+                for (int i = 0; i < 5; i++)
+                {
+                    bool th = i == 4; float rr = radius + (th ? 0.0125f : 0.010f);
+                    Vector3 p = g.chain[i][0].position - at, o = at + r * (th ? -m * 0.045f : Vector3.Dot(p, r)); p -= r * Vector3.Dot(p, r);
+                    float a0 = th ? 185f : Mathf.Min(Mathf.Atan2(Vector3.Dot(p, u), Vector3.Dot(p, f)) * Mathf.Rad2Deg, 75f) - 20f, step = th ? 6f : -10f; // 0 = 봉 앞, 90 = 위, 180 = 뒤
+                    for (int k = 0; k < path.Length; k++) { float a = (a0 + step * k) * Mathf.Deg2Rad; path[k] = o + (f * Mathf.Cos(a) + u * Mathf.Sin(a)) * rr; }
+                    g.Follow(i, path);
+                }
+                Log.AppendLine($"  들것 손잡이 {(left ? "왼" : "오른")}손: 어긋남 {g.Miss * 1000f:0}mm, 손목 꺾임 {g.Wrist:0}°, 돈 각 {g.Twist:0}°");
+                return true;
+            }
+
+            /// <summary>앉은 사람의 두 손을 무릎 위에 포갠다(Sit 뒤에)</summary>
+            public void ClaspLap()
+            {
+                Transform lu = B("LeftUpLeg"), ll = B("LeftLeg"), ru = B("RightUpLeg"), rl = B("RightLeg");
+                if (!model || lu == null || ll == null || ru == null || rl == null) return;
+                Vector3 p = (Vector3.Lerp(lu.position, ll.position, 0.5f) + Vector3.Lerp(ru.position, rl.position, 0.5f)) * 0.5f + root.up * 0.095f;
+                Vector3 r = root.right, f = root.forward, u = root.up;
+                Grip(true, p + r * 0.005f, r * 0.75f + f * 0.6f - u * 0.12f, -u, 12f, 22f, 16f, 1f);
+                Grip(false, p - r * 0.005f + f * 0.012f + u * 0.034f, -r * 0.75f + f * 0.55f - u * 0.12f, -u - r * 0.1f, 16f, 26f, 18f, 1f);
             }
 
             public void Pose(int pose, float nod)
@@ -1358,8 +1572,8 @@ namespace ShadowProtocol
             if (lawyer)
             {
                 // 변호사(짙은 회색 양복): 어른 앞에 서서 서류 봉투를 내민다
-                lawyerActor = MakeActor(hall, new Vector3(-0.2f, 0f, 13.1f), 270f, 1.02f, RoleLawyer, PoseOffer, 12f);
-                envelope = Part(PrimitiveType.Cube, hall, new Vector3(-0.42f, 1.02f, 13.1f), new Vector3(0.24f, 0.015f, 0.33f), Mat(new Color(0.62f, 0.5f, 0.3f), 0.2f));
+                lawyerActor = MakeActor(hall, new Vector3(-0.26f, 0f, 13.0f), 270f, 1.02f, RoleLawyer, PoseOffer, 12f);
+                envelope = BuildEnvelope(hall, bloody); // 첫 장면에서 맡긴 그 봉투
                 PlaceEnvelope(envelope, lawyerActor, 0f);
             }
             if (tv)
@@ -1435,6 +1649,18 @@ namespace ShadowProtocol
         /// 천장등 띠(20nit) + 실내등 9cd로 바꿨다. ② 흰 상자 둘로 보이던 차 모양 — 운전석을 보닛 · 지붕 · 기운 앞 유리로 나누고
         /// 옆면 바둑무늬 띠 · 옆 창 · 문 이음 · 바퀴 집 · 범퍼 · 전조등 · 거울 · 뒤 발판을 달았다. ③ 경광등 세기를 낮췄다(화면 전체가 물들던 것).
         /// </summary>
+        Actor carryMedic; // 들것을 쥔 구급대원(손 가까운 컷)
+        Transform carried; // 그 들것(모델이 없으면 null)
+        /// <summary>구급대원 두 손으로 들것 밀대(검은 고무 손잡이: 가운데 높이 0.80 m, 끝에서 1.09 m, 굵기 4 cm)를 위에서 감아쥔다</summary>
+        void HoldStretcher()
+        {
+            if (carryMedic == null || carried == null) return;
+            Vector3 a = carried.TransformPoint(new Vector3(0f, 0.80f, 1.09f)), b = carried.TransformPoint(new Vector3(0f, 0.80f, -1.09f)), m = carryMedic.root.position;
+            Vector3 bar = (a - m).sqrMagnitude < (b - m).sqrMagnitude ? a : b, f = carryMedic.root.forward, u = Vector3.up, r = carryMedic.root.right;
+            for (int s = 0; s < 2; s++)
+                if (!carryMedic.GripBar(s == 0, bar + r * (s == 0 ? -0.105f : 0.105f), 0.02f))
+                carryMedic.Grip(s == 0, bar + r * (s == 0 ? -0.105f : 0.105f) + u * 0.036f - f * 0.012f, f * 0.94f - u * 0.34f, -u * 0.94f - f * 0.34f, 48f, 78f, 50f, 1f);
+        }
         void BuildAmbulance(Vector3 pos, int stretchers)
         {
             var root = new GameObject("Ambulance").transform;
@@ -1543,7 +1769,8 @@ namespace ShadowProtocol
             }
             }
             // 구급대원 둘(씬의 사람 모델 복제, 형광 조끼): 하나는 첫 들것 손잡이를 잡고, 하나는 열린 뒷문 옆에서 들것을 내려다본다
-            MakeActor(root, new Vector3(firstX, 0f, -6.2f), 0f, 1f, RoleMedic, PoseCarry, 16f);
+            carryMedic = MakeActor(root, new Vector3(firstX, 0f, -6.11f), 0f, 1f, RoleMedic, PoseCarry, 2f);
+            HoldStretcher();
             MakeActor(root, new Vector3(1.6f, 0f, -3.45f), 245f, 0.98f, RoleMedic, PoseStand, 14f);
         }
 
@@ -1600,6 +1827,7 @@ namespace ShadowProtocol
                 float x = (i - (stretchers - 1) * 0.5f) * 1.55f, z = -4.82f - (i % 2) * 0.25f; // 2026-12-21: 1.3 m는 비스듬한 컷에서 들것이 서로 파고들어 보였다(검사 3차 25번)
                 if (i == 0) firstX = x;
                 var st = Instantiate(strModel, root, false);
+                if (i == 0) carried = st.transform;
                 st.name = "Stretcher";
                 st.transform.localPosition = new Vector3(x, 0f, z);
                 st.transform.localRotation = Quaternion.Euler(0f, (i - 1) * 2f, 0f);
@@ -1694,6 +1922,7 @@ namespace ShadowProtocol
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 40; // 게임 화면(UICanvas 10) 위
+            canvas.pixelPerfect = true; // 글자가 반 픽셀 자리에 놓여 번지지 않게(2026-12-22)
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
@@ -1764,7 +1993,7 @@ namespace ShadowProtocol
             titleGroup.alpha = 0f;
 
             // --- 자막(아래 검은 띠 안) ---
-            subtitle = Label("Subtitle", root, bc, bc, new Vector2(0f, 8f), new Vector2(1560f, BarHeight - 12f), 34, Color.white, TextAnchor.MiddleCenter);
+            subtitle = Label("Subtitle", root, bc, bc, new Vector2(0f, 8f), new Vector2(1720f, BarHeight - 12f), 38, Color.white, TextAnchor.MiddleCenter);
             subtitleGroup = subtitle.gameObject.AddComponent<CanvasGroup>();
             subtitleGroup.blocksRaycasts = false; subtitleGroup.interactable = false;
             subtitleGroup.alpha = 0f;
@@ -1773,7 +2002,7 @@ namespace ShadowProtocol
             var sk = Rect("Skip", root, tr, tr, new Vector2(-40f, -34f), new Vector2(320f, 50f));
             skipGroup = sk.gameObject.AddComponent<CanvasGroup>();
             skipGroup.blocksRaycasts = false; skipGroup.interactable = false;
-            skipText = Label("T", sk, tr, tr, Vector2.zero, new Vector2(320f, 34f), 22, new Color(0.7f, 0.74f, 0.78f), TextAnchor.MiddleRight, FontStyle.Normal, false);
+            skipText = Label("T", sk, tr, tr, Vector2.zero, new Vector2(360f, 34f), 24, new Color(0.7f, 0.74f, 0.78f), TextAnchor.MiddleRight, FontStyle.Normal, false);
             skipText.text = "건너뛰기: 아무 키 길게 · Esc";
             Box("Track", sk, tr, tr, new Vector2(0f, -40f), new Vector2(320f, 4f), new Color(1f, 1f, 1f, 0.15f));
             skipFill = Box("Fill", sk, tl, tl, new Vector2(0f, -40f), new Vector2(0f, 4f), new Color(1f, 0.88f, 0.63f, 0.95f));

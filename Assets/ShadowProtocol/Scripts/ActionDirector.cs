@@ -75,12 +75,13 @@ namespace ShadowProtocol
             takedownVol = MakeVolume("ActionFX_Takedown", p =>
             {
                 var adj = p.Add<ColorAdjustments>(true);
-                adj.saturation.value = -50f;
-                adj.contrast.value = 12f;
+                // 2026-12-22 「암살 순간 화면 가장자리가 심하게 어두워져 동작이 묻힌다」: 비네트 0.45/0.55 → 0.16/0.35, 채도 −50 → −32(어두운 창고에서 잿빛으로 뭉개졌다)
+                adj.saturation.value = -32f;
+                adj.contrast.value = 10f;
                 var v = p.Add<Vignette>(true);
                 v.color.value = Color.black;
-                v.intensity.value = 0.45f;
-                v.smoothness.value = 0.55f;
+                v.intensity.value = 0.16f;
+                v.smoothness.value = 0.35f;
             });
         }
 
@@ -199,7 +200,137 @@ namespace ShadowProtocol
             if (Cam == null || g == null || forward.sqrMagnitude < 0.001f) return;
             shotFaceHeight = faceHeight; shotLying = lying; shotForward = forward.normalized;
             takedownHold = Mathf.Max(takedownHold, holdSeconds + 0.1f);
+            // 7차: 먼 화면(높이 4.3m)에서 착지 화면(높이 0.9m)으로 미끄러져 가는 길이 칸막이 벽을 지났다(통과 점검: 높이 2.3m에서 Partition_S 벽 속 55틱) → 바로 넘어간다
+            snapFace = shotValid && faceSide == 0;
             TryFaceShot(wound, playerAt, shotForward, g, 0, holdSeconds);
+            snapFace = false;
+            PickReturnYaw(playerAt, g);
+        }
+
+        bool snapFace;
+        float preShotYaw; bool preShotYawSet;
+        /// <summary>
+        /// 2026-12-22 공중 암살 뒤 평소 화면으로 돌아올 자리: 연출 전 방향으로 돌아오면 상자가 두 사람을 가리는 일이 있었다.
+        /// 연출 전 방향 → ±45° → ±90° → ±135° → 180° 순서로, 평소 카메라 자리(주인공 머리 뒤 3.2m)에서 주인공 가슴(가능하면 쓰러진 경비도)이 보이는 첫 방향을 고른다.
+        /// 연출 전 방향이 괜찮으면 그대로 둔다. ThirdPersonCamera.SetAngles로 방향만 넘긴다(연출이 끝나면 그 방향의 평소 자리로 돌아온다).
+        /// </summary>
+        void PickReturnYaw(Vector3 dest, GuardAI g)
+        {
+            var c = Cam;
+            if (c == null || !preShotYawSet || g == null) return;
+            preShotYawSet = false;
+            Vector3 chest = dest + Vector3.up * 1.0f, gpt = g.transform.position + Vector3.up * 0.4f;
+            for (int pass = 0; pass < 2; pass++)
+                for (int k = 0; k < 8; k++)
+                {
+                    float yaw = preShotYaw + (k == 0 ? 0f : ((k + 1) / 2) * 45f * (k % 2 == 1 ? 1f : -1f));
+                    Vector3 cp = dest + Vector3.up * 1.5f + Quaternion.Euler(18f, yaw, 0f) * Vector3.back * 3.2f;
+                    if (InsideSolid(cp, 0.3f) || Blocked(chest, cp - chest)) continue;
+                    if (pass == 0 && Blocked(gpt, cp - gpt)) continue;
+                    if (k > 0) { c.SetAngles(yaw, 18f); Debug.Log($"[ActionDirector] 공중 암살 뒤 돌아올 방향을 {yaw - preShotYaw:0}° 돌림(연출 전 방향은 가림)"); }
+                    return;
+                }
+        }
+
+        /// <summary>
+        /// 2026-12-22 공중 암살의 뛰어내리는 동안 화면: 뛰는 자리(from) · 내려앉을 자리(dest) · 경비가 한 화면에 드는 먼 자리를 고른다.
+        /// 예전 화면(두 사람 가운데에서 2m 옆)은 3m 위에서 뛰는 주인공이 화면 밖이라 컨테이너만 찍혔다.
+        /// 후보: 뛰는 방향의 양옆 × (앞쪽 비스듬히 · 바로 옆 · 뒤쪽 비스듬히) × 높이 셋 × 거리 셋. 내려앉을 자리와 경비가 안 보이는 자리는 버리고,
+        /// 뛰는 자리 · 궤적 가운데가 보이면 가점, 화면 앞을 덮는 물건(ScreenCover) · 역광(LightSide)은 감점해 가장 좋은 자리를 쓴다.
+        /// 느린 화면 · 색감은 Takedown과 같다. 자리를 못 고르면 false(부르는 쪽이 예전 Takedown으로).
+        /// </summary>
+        public bool AirShot(PlayerController p, GuardAI g, Vector3 from, Vector3 dest, float holdSeconds)
+        {
+            var c = Cam;
+            if (c == null || p == null || g == null) return false;
+            Vector3 gp = g.transform.position;
+            Vector3 toG = dest - from; toG.y = 0f;
+            toG = toG.sqrMagnitude > 0.01f ? toG.normalized : p.transform.forward;
+            Vector3 side = Vector3.Cross(Vector3.up, toG);
+            Vector3 top = from + Vector3.up * 1.3f, low = gp + Vector3.up * 0.9f, land = dest + Vector3.up * 0.8f;
+            Vector3 arc = Vector3.Lerp(from, dest, 0.5f); arc.y = Mathf.Lerp(from.y, dest.y, 0.125f) + 1.3f + 1.0f; // 궤적 가운데(PlayerTools.AirArc k = 0.5)의 가슴
+            Vector3 center = (top + low) * 0.5f;
+            var uc = c.GetComponent<Camera>();
+            // 화각은 달리기 화각 넓힘이 빠진 설정값과 지금 값 가운데 좁은 쪽(연출 중에 설정값으로 돌아온다)
+            float tanV = Mathf.Tan((uc != null ? Mathf.Min(uc.fieldOfView, GameSettings.Fov) : 60f) * 0.5f * Mathf.Deg2Rad), tanH = tanV * (uc != null ? Mathf.Max(1.33f, uc.aspect) : 1.78f);
+            Vector3 flat = gp - from; flat.y = 0f;
+            float vExt = Mathf.Abs(from.y - gp.y) + 2.8f, hExt = flat.magnitude + 1.8f;
+            float need = Mathf.Clamp(Mathf.Max(vExt / (2f * tanV), hExt / (2f * tanH)) * 1.08f, 3.2f, 7.5f); // 2026-12-22: 1.25배(8.3m)도 써 봤지만 카메라와 주인공 사이에 지붕 트러스가 끼었다(통과 점검 44틱) → 1.08배로 되돌림
+            float best = float.NegativeInfinity; Vector3 bestPos = Vector3.zero, bestLook = center;
+            // 2026-12-22 10차: 9차에서 뛰어오른 주인공이 화면 위로 잘렸다. 채점점이 발판 위에 선 머리 · 발뿐이라 뛰어오른 꼭대기가 빠져 있었다
+            // (9차 카메라로 실제 틱 위치를 투영하니 머리가 화면 세로 1.07~1.28) → PlayerTools.AirArc를 7등분한 여덟 시점의 발 · 머리를 모두 넣는다
+            var body = new Vector3[18];
+            body[0] = gp; body[1] = gp + Vector3.up * 1.85f;
+            for (int q = 0; q < 8; q++)
+            {
+                float kq = q / 7f;
+                Vector3 aq = Vector3.Lerp(from, dest, kq); aq.y = Mathf.Lerp(from.y, dest.y, kq * kq * kq) + 4f * kq * (1f - kq) * 1.3f;
+                body[2 + q * 2] = aq; body[3 + q * 2] = aq + Vector3.up * 1.8f;
+            }
+            // 2026-12-22 2차: 첫 시험에서 후보 54곳이 모두 버려졌다(경비가 상자 · 컨테이너 틈에 서 있어 옆 5~7m 자리는 다 막힘)
+            // → 각 다섯(35°~145°) · 높이 넷(발판 위 2.2m에서 내려다보는 자리 추가) · 거리 넷(가까운 0.6배 추가)으로 늘리고,
+            //   굵은 선(반지름 0.2m + 장식 경계 상자)으로 둘 다 보이는 자리를 먼저, 없으면 가는 선으로 하나라도 보이는 자리를 쓴다
+            int idx = 0;
+            for (int s = 0; s < 2; s++)
+                for (int a = 0; a < 5; a++)
+                    for (int h = 0; h < 4; h++)
+                        for (int d = 0; d < 4; d++)
+                        {
+                            idx++;
+                            float ang = (a == 0 ? 62f : a == 1 ? 90f : a == 2 ? 118f : a == 3 ? 35f : 145f) * Mathf.Deg2Rad, dist = need * (d == 0 ? 1f : d == 1 ? 1.18f : d == 2 ? 1.36f : 0.85f);
+                            Vector3 dir = toG * Mathf.Cos(ang) + side * ((s == 0 ? 1f : -1f) * Mathf.Sin(ang));
+                            Vector3 pos = new Vector3(center.x, 0f, center.z) + dir * dist;
+                            pos.y = h == 0 ? center.y : h == 1 ? gp.y + 1.5f : h == 2 ? from.y + 1.1f : from.y + 2.2f;
+                            if (InsideSolid(pos)) continue;
+                            bool landS = !Blocked(land, pos - land), lowS = !Blocked(low, pos - low);
+                            float sc;
+                            if (landS && lowS) sc = 6f; // 찌르는 자리와 경비가 둘 다 또렷이 보임
+                            else
+                            {
+                                bool landT = landS || !ThinBlocked(land, pos), lowT = lowS || !ThinBlocked(low, pos);
+                                if (!landT && !lowT) continue;
+                                sc = (landS ? 3f : landT ? 1.5f : 0f) + (lowS ? 3f : lowT ? 1.5f : 0f) - 1f;
+                            }
+                            sc += (Blocked(top, pos - top) ? 0f : 2f) + (Blocked(arc, pos - arc) ? 0f : 1.5f);
+                            // 2026-12-22 5차 ① 두 사람 온몸(주인공 머리 · 발, 경비 머리 · 발, 궤적 가운데)이 화면 안쪽 82% 안에 들어야 한다(넘친 만큼 크게 감점, 너무 작게 잡혀도 감점)
+                            // 10차: 바라보는 점을 자리마다 전체 동작의 세로 가운데로 맞춘다(위에서 내려다보는 자리는 위쪽만 넘쳤다)
+                            Vector3 look = center;
+                            for (int it = 0; it < 2; it++)
+                            {
+                                FrameV(pos, look, tanV, out float vLo, out float vHi, body);
+                                look.y += Mathf.Clamp((vLo + vHi) * 0.5f * tanV * (look - pos).magnitude, -1.5f, 1.5f);
+                            }
+                            float fm = FrameMax(pos, look, tanV, tanH, body);
+                            if (fm <= 0.9f) sc += 10f; // 8차: 등 · 트러스 감점이 쌓이자 주인공이 잘리는 자리(넘침 1.05)가 뽑혔다 → 온몸이 드는 자리를 다른 조건보다 늘 먼저
+                            sc -= Mathf.Max(0f, fm - 0.82f) * 14f + Mathf.Max(0f, 0.76f - fm) * 4f; // 7차: 온몸이 드는 안에서는 크게 잡히는 쪽을 먼저(0.5 → 0.76)
+                            // 7차: 주인공 바로 옆에 천장등이 하얗게 번져 어두운 주인공이 묻혔다 → 화면에서 등이 주인공(발판 위 · 뛰어오른 꼭대기) 18° 안에 오면 감점
+                            sc -= Glare(pos, from + Vector3.up * 1.0f, from + Vector3.up * 2.3f, arc) * 4f;
+                            // ② 경비 몸이 상자 뒤에 숨지 않게: 무릎 · 머리도 본다(허리는 위에서 봤다). 발판 위 주인공이 트러스 뒤면 크게 감점
+                            if (Blocked(gp + Vector3.up * 0.35f, pos - gp - Vector3.up * 0.35f)) sc -= 1.5f;
+                            if (Blocked(gp + Vector3.up * 1.55f, pos - gp - Vector3.up * 1.55f)) sc -= 1.5f;
+                            if (ThinBlocked(top, pos) || ThinBlocked(from + Vector3.up * 0.4f, pos)) sc -= 3f;
+                            if (ThinBlocked(from + Vector3.up * 2.0f, pos)) sc -= 2f; // 뛰어오른 꼭대기(머리 위)와 카메라 사이의 트러스
+                            if (ThinBlocked(from + Vector3.up * 2.7f, pos)) sc -= 2f;
+                            for (int q = 1; q <= 3; q++) // 떨어지는 길(1/4 · 1/2 · 3/4 지점)과 카메라 사이에 트러스 · 난간이 끼면 감점(6차: 통과 점검 「주인공과 사이에 벽」 32틱)
+                            {
+                                float kq = q * 0.25f;
+                                Vector3 aq = Vector3.Lerp(from, dest, kq); aq.y = Mathf.Lerp(from.y, dest.y, kq * kq * kq) + 1.4f + 4f * kq * (1f - kq) * 1.3f; // PlayerTools.AirArc + 머리 높이
+                                if (ThinBlocked(aq, pos) || ThinBlocked(aq + Vector3.up * 0.4f, pos)) sc -= 1.5f;
+                            }
+                            sc -= ScreenCover(pos, look, dist, 0.95f) * 9f; // ③ 화면 앞 물건(방수포 더미): 6 → 9
+                            sc += LightSide(pos, land) * 1.2f;
+                            sc += (a == 0 ? 0.4f : a == 1 ? 0.2f : 0f) + (h == 0 ? 0.3f : h == 1 ? 0.1f : 0f) + (d == 0 ? 0.2f : 0f) - idx * 0.002f; // 앞쪽 비스듬히(탈이 보임) · 눈높이 · 기본 거리 먼저
+                            if (sc > best) { best = sc; bestPos = pos; bestLook = look; }
+                        }
+            if (float.IsNegativeInfinity(best)) { Debug.Log("[ActionDirector] 공중 암살 먼 화면 자리를 못 찾음(모두 가림) → 예전 자리"); return false; }
+            shotFaceHeight = 0f; shotLying = false; shotForward = Vector3.zero; faceSide = 0;
+            preShotYaw = c.transform.eulerAngles.y; preShotYawSet = true; // 연출 전 평소 화면이 보던 방향(PickReturnYaw)
+            SlowMo(takedownSlowScale, takedownSlowSeconds);
+            takedownHold = Mathf.Max(takedownSlowSeconds + 0.25f, holdSeconds + 0.1f);
+            c.CinematicShot(bestPos, bestLook, holdSeconds);
+            shotPos = bestPos; shotLook = bestLook; shotValid = true;
+            Debug.Log($"[ActionDirector] 공중 암살 먼 화면: 점수 {best:0.00}, 거리 {(bestPos - bestLook).magnitude:0.0}m, 높이 {bestPos.y - gp.y:0.0}m, 화면 넘침 {FrameMax(bestPos, bestLook, tanV, tanH, body):0.00}");
+            return true;
         }
 
         Vector3 shotPos, shotLook;
@@ -212,6 +343,8 @@ namespace ShadowProtocol
         // 주인공 얼굴에서 정면(toG)을 stabFaceCamAngle만큼 옆으로 돌린 방향, stabFaceCamDistance 떨어진 자리(경비 옆)에 서서
         // 탈과 상처 사이를 본다 → 탈 3/4 · 칼 쥔 손 · 경비 옆구리가 한 화면. 경비 몸 · 벽 · 소품이 가리면 반대쪽, 그다음 더 옆 · 가까운 자리.
         int faceSide; // 지금 잡은 앞쪽 자리의 쪽(+1 오른쪽 / −1 왼쪽, 0 = 앞쪽 자리 아님)
+        /// <summary>2026-12-22 등 뒤 암살(바짝 붙어 찌름) 중: 앞쪽 옆 화면을 backStabCamCloser만큼 당겨 잡는다. PlayerTools가 켜고 끈다</summary>
+        [System.NonSerialized] public bool CloseStab;
 
         /// <summary>앞쪽 자리를 골라 샷을 건다. preferSide(±1)가 있으면 그쪽부터(찌르는 순간 쪽이 바뀌어 화면이 가로지르지 않게). 못 고르면 false.</summary>
         bool TryFaceShot(Vector3 wound, Vector3 playerFeet, Vector3 toG, GuardAI target, int preferSide, float seconds)
@@ -230,6 +363,11 @@ namespace ShadowProtocol
             if (frontal) ang0 = Mathf.Min(angCap, ang0 + Mathf.Max(0f, S.stabFaceCamFrontalExtra));
             // 기본 자리 → 반대쪽 → 더 옆(+12°)·가까운 자리(양쪽) → 더 옆(+24° · +36°)
             // 2026-12-21: 그래도 다 막히면(상자 · 선반 옆) 옆(100°) · 비스듬한 뒤(125° · 150°)까지 돌고, 마지막으로 같은 각들을 0.6m 높은 자리에서 다시 본다(상자 너머로 내려다봄)
+            // 2026-12-22: ① 칼 없는 쪽(반대쪽)의 45°~69° 자리는 주인공 왼팔 · 경비 몸이 칼을 가렸다(「칼이 두 몸 사이에 가려 안 보인다」) → 반대쪽은 두 몸 사이가 보이는 바로 옆(88° · 100° · 76°)을 쓴다
+            //             ② 화면 앞을 덮는 물건(ScreenCover > stabCamMaxCover)이 있는 자리는 버린다(공중 암살 착지 뒤 나무 상자가 화면 절반을 가렸다). 다 버려지면 두 번째 바퀴에서 덮는 정도를 안 본다
+            //             ③ 공중 암살(shotLying)은 통과한 자리 모두에 점수를 매겨(덮는 정도 · 역광 감점) 가장 좋은 자리를 쓴다
+            float bestScore = float.NegativeInfinity, bestSign = 1f; Vector3 bestPos = Vector3.zero, bestLook = Vector3.zero;
+            for (int pass = 0; pass < 2 && float.IsNegativeInfinity(bestScore); pass++)
             for (int i = 0; i < 28; i++)
             {
                 // 2026-12-21 3차: 칼은 오른손에 있다 — 먼저 고른 쪽(first)에서 45° · 57° · 69°를 다 본 뒤에 반대쪽으로 넘어간다(반대쪽에서는 칼 쥔 손이 두 몸에 가린다)
@@ -237,14 +375,38 @@ namespace ShadowProtocol
                 int step = k < 3 ? k : k < 6 ? k - 3 : 3 + (k - 6) / 2;
                 float sign = k < 3 ? first : k < 6 ? -first : (k % 2 == 0 ? first : -first);
                 float ang = step < 4 ? Mathf.Min(angCap, ang0 + 12f * step) : step == 4 ? 100f : step == 5 ? 125f : 150f;
+                if (!frontal && !shotLying && k >= 3 && k < 6) ang = k == 3 ? 88f : k == 4 ? 100f : 76f;
                 float dist = step == 0 && !high ? d0 : Mathf.Max(S.stabFaceCamMinDistance, d0 * 0.88f);
+                if (CloseStab && !shotLying) dist = Mathf.Max(S.stabFaceCamMinDistance, dist - Mathf.Max(0f, S.backStabCamCloser));
                 float rad = ang * Mathf.Deg2Rad;
                 Vector3 pos = face + (toG * Mathf.Cos(rad) + right * (sign * Mathf.Sin(rad))) * dist + Vector3.up * (S.stabFaceCamUp + (high ? 0.6f : 0f));
                 if (BodyHides(pos, face, S.stabFaceCamBodyRadius, target, true, shotLying) || BodyHides(pos, hand, S.stabFaceCamHandRadius, target, false, shotLying)) continue; // 경비 몸
-                if (Blocked(face, pos - face)) continue; // 벽 · 소품
+                if (InsideSolid(pos, shotLying ? 0.35f : 0.2f) || Blocked(face, pos - face)) continue; // 벽 · 소품(착지 화면은 벽에서 0.35m 띄운다 — 7차 벽 스침)
+                if (shotLying && pass == 0 && ThinBlocked(pos, playerFeet + Vector3.up * 1.6f)) continue; // 연출 뒤 평소 화면(주인공 머리 위 둘레)으로 돌아가는 길에 벽이 있으면 안 된다
+                if (pass == 0 && !shotLying && Blocked(hand, pos - hand)) continue; // 칼 쥔 손이 소품에 가림(누운 경비는 상처가 바닥 가까이라 재지 않는다. 다 막히면 두 번째 바퀴에서는 안 본다)
                 Vector3 look = Vector3.Lerp(wound, face, Mathf.Clamp01(S.stabFaceCamLookToFace));
-                c.CinematicShot(pos, look, seconds, S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
-                shotPos = pos; shotLook = look; shotValid = true; faceSide = sign > 0f ? 1 : -1;
+                float cover = ScreenCover(pos, look, (face - pos).magnitude, shotLying ? 0.95f : 0.7f, shotLying); // 공중 암살은 바닥 가까이라 옆에 붙은 상자도 화면을 덮는다 → 대상 거리까지, 장식 경계 상자도 센다
+                bool clutter = shotLying && NearClutter(pos, 0.7f, look - pos);
+                if (pass == 0 && cover > (shotLying ? 0.12f : Mathf.Max(0.02f, S.stabCamMaxCover))) continue;
+                if (pass == 0 && clutter) continue; // 2026-12-22 3차: 상자 모서리에 붙은 자리(덮음 0.17로 재였지만 화면 왼쪽 40%가 상자였다)를 버린다
+                float score;
+                if (shotLying)
+                {
+                    // 2026-12-22 5차: 착지 화면은 칼 쥔 손이 보이는 옆(100° · 125°)을 먼저, 앞쪽(탈은 보이지만 이 자리에서는 역광)과 등 뒤(150°)는 감점. 역광(빛 −0.7 아래)은 실루엣이 되므로 크게 감점
+                    float ls = LightSide(pos, face);
+                    score = -cover * 5f + ls * 1.5f - (ls < -0.7f ? 1f : 0f) - (ang >= 149f ? 0.8f : ang >= 99f ? 0f : ang >= 79f ? 0.3f : 0.6f) - (high ? 0.1f : 0f) - i * 0.002f;
+                }
+                else score = -i * 0.08f - cover * 5f;
+                if (shotLying && shotValid && faceSide != 0) score += 0.8f * Mathf.Clamp01(1f - (pos - shotPos).magnitude); // 이미 잡은 자리 가까이를 먼저(찌르는 순간 다시 고를 때 화면이 건너뛰지 않게)
+                if (score > bestScore) { bestScore = score; bestPos = pos; bestLook = look; bestSign = sign; }
+                if (!shotLying) break; // 지상: 정해 둔 순서에서 처음 통과한 자리
+            }
+            if (!float.IsNegativeInfinity(bestScore))
+            {
+                c.CinematicShot(bestPos, bestLook, seconds, snapFace ? 0f : S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
+                shotPos = bestPos; shotLook = bestLook; shotValid = true; faceSide = bestSign > 0f ? 1 : -1;
+                if (CloseStab) Debug.Log($"[ActionDirector] 등 뒤 암살 화면: 쪽 {bestSign:0}, 주인공 앞에서 {Vector3.Angle(toG, Vector3.ProjectOnPlane(bestPos - face, Vector3.up)):0}°, 거리 {(bestPos - face).magnitude:0.00}m");
+                if (shotLying) Debug.Log($"[ActionDirector] 공중 암살 착지 화면: 점수 {bestScore:0.00}, 쪽 {bestSign:0}, 주인공 앞에서 {Vector3.Angle(toG, Vector3.ProjectOnPlane(bestPos - face, Vector3.up)):0}°, 빛 {LightSide(bestPos, face):0.00}");
                 return true;
             }
             faceSide = 0;
@@ -364,6 +526,193 @@ namespace ShadowProtocol
             return Vector3.Lerp(wound, playerFeet + Vector3.up * 1.55f, Mathf.Clamp01(CombatSettings.Current.stabCamLookToFace));
         }
 
+        // ---------------- 2026-12-22 화면 자리 평가: 가리는 물건이 화면을 덮는 정도 · 역광 ----------------
+        static bool IsChar(Component c) => c.GetComponentInParent<PlayerController>() != null || c.GetComponentInParent<GuardAI>() != null;
+
+        /// <summary>그 자리가 벽 · 상자 안(또는 20cm 안에 붙음)인가</summary>
+        static bool InsideSolid(Vector3 pos, float r = 0.2f)
+        {
+            foreach (var col in Physics.OverlapSphere(pos, r, ~0, QueryTriggerInteraction.Ignore))
+                if (!IsChar(col)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 화면 앞을 덮는 정도(0~1): pos에서 look을 볼 때, 화면에 고르게 편 선 35개(가로 7 × 세로 5) 가운데
+        /// 찍을 대상보다 훨씬 앞(subjectDist의 70% 안)에서 벽 · 상자에 막히는 선의 비율. 바닥(위를 보는 면)과 인물은 세지 않는다.
+        /// 가운데 선 하나만 보는 Blocked는 화면 옆 절반을 덮은 상자를 못 잡았다(공중 암살 착지 뒤).
+        /// </summary>
+        static float ScreenCover(Vector3 pos, Vector3 look, float subjectDist, float depth = 0.7f, bool bounds = false)
+        {
+            Vector3 fwd = look - pos;
+            if (fwd.sqrMagnitude < 1e-4f) return 0f;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            if (right.sqrMagnitude < 1e-4f) return 0f;
+            right.Normalize();
+            Vector3 up = Vector3.Cross(fwd, right);
+            var cam = Camera.main;
+            float tanV = Mathf.Tan((cam != null ? cam.fieldOfView : 60f) * 0.5f * Mathf.Deg2Rad), tanH = tanV * (cam != null ? Mathf.Max(1f, cam.aspect) : 1.78f);
+            float len = Mathf.Max(0.4f, subjectDist * depth);
+            int hit = 0, n = 0;
+            for (int iy = -2; iy <= 2; iy++)
+                for (int ix = -3; ix <= 3; ix++)
+                {
+                    n++;
+                    Vector3 d = (fwd + right * (ix / 3f * 0.9f * tanH) + up * (iy / 2f * 0.9f * tanV)).normalized;
+                    if (Physics.Raycast(pos, d, out RaycastHit h, len, ~0, QueryTriggerInteraction.Ignore)) { if (h.normal.y < 0.7f && !IsChar(h.collider)) hit++; continue; }
+                    if (!bounds) continue;
+                    var ray = new Ray(pos, d); // 충돌체 없는 장식(경계 상자)
+                    foreach (var b in Occluders(pos))
+                    {
+                        if (b.Contains(pos) || b.SqrDistance(pos) > len * len) continue;
+                        if (b.IntersectRay(ray, out float bd) && bd < len) { hit++; break; }
+                    }
+                }
+            // 충돌체 없는 장식(팔레트 · 상자): 카메라 바로 앞(대상 거리의 40% 안)에서 보는 방향 35° 안에 경계 상자가 있으면 그만큼 더 덮은 것으로 본다
+            float nearD = Mathf.Max(0.4f, subjectDist * 0.4f);
+            float extra = 0f;
+            foreach (var b in Occluders(pos))
+            {
+                if (b.SqrDistance(pos) > nearD * nearD || b.Contains(pos)) continue;
+                Vector3 to = b.center - pos;
+                if (Vector3.Angle(fwd, to) < 35f) extra += 0.15f;
+            }
+            return Mathf.Clamp01(hit / (float)n + extra);
+        }
+
+        static Light[] lightCache; static int lightCacheFrame = -1;
+        /// <summary>
+        /// 빛 방향(−1~+1): subject(찍을 인물) 둘레의 조명이 카메라(pos) 쪽에 있으면 +(순광 — 얼굴 · 몸이 밝게 찍힌다), 인물 뒤에 있으면 −(역광 — 검은 실루엣).
+        /// 가까운 조명일수록 크게 센다(1 / (1 + 거리²)). 바로 위 조명 · 인물 전용 윤곽 빛 · 손전등 · 방향광은 세지 않는다.
+        /// </summary>
+        /// <summary>pos에서 볼 때 밝은 등(방향광 · 인물 테두리 빛 · 손전등 제외)이 점들 가운데 하나와 화면에서 얼마나 가까운가: 18° 밖이면 0, 겹치면 1.</summary>
+        static float Glare(Vector3 pos, params Vector3[] pts)
+        {
+            if (lightCache == null || lightCacheFrame != Time.frameCount) { lightCache = Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude); lightCacheFrame = Time.frameCount; }
+            float worst = 0f;
+            foreach (var l in lightCache)
+            {
+                if (l == null || !l.enabled || l.intensity <= 0f || l.type == LightType.Directional) continue;
+                string nm = l.name;
+                if (nm.Contains("Rim") || nm.Contains("Beam") || nm.Contains("Gun")) continue;
+                Vector3 d = l.transform.position - pos;
+                if (d.sqrMagnitude > 30f * 30f || d.sqrMagnitude < 0.01f) continue;
+                foreach (var p in pts) worst = Mathf.Max(worst, 1f - Vector3.Angle(d, p - pos) / 18f);
+            }
+            return Mathf.Clamp01(worst);
+        }
+
+        static float LightSide(Vector3 pos, Vector3 subject)
+        {
+            if (lightCache == null || lightCacheFrame != Time.frameCount) { lightCache = Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude); lightCacheFrame = Time.frameCount; }
+            Vector3 c = pos - subject; c.y = 0f;
+            if (c.sqrMagnitude < 1e-4f) return 0f;
+            c.Normalize();
+            float front = 0f, back = 0f;
+            foreach (var l in lightCache)
+            {
+                if (l == null || !l.enabled || l.intensity <= 0f || l.type == LightType.Directional) continue;
+                string nm = l.name;
+                if (nm.Contains("Rim") || nm.Contains("Beam") || nm.Contains("Gun")) continue;
+                Vector3 d = l.transform.position - subject;
+                float dist = d.magnitude;
+                if (dist > Mathf.Min(l.range, 14f)) continue;
+                d.y = 0f;
+                float h = d.magnitude;
+                if (h < 0.4f) continue;
+                float w = 1f / (1f + dist * dist) * Mathf.Clamp01(h / Mathf.Max(0.5f, dist) * 1.5f);
+                float dot = Vector3.Dot(d / h, c);
+                if (dot > 0f) front += w * dot; else back -= w * dot;
+            }
+            return (front - back) / (front + back + 1e-4f);
+        }
+
+        // 화면을 가릴 수 있는 장식의 경계 상자 목록: 한 프레임에 한 번만 모은다(예전엔 Blocked를 부를 때마다 씬의 모든 MeshRenderer를 훑었다 — 후보 수십 개를 평가하면 수백 번)
+        static readonly System.Collections.Generic.List<Bounds> occ = new System.Collections.Generic.List<Bounds>();
+        static int occFrame = -1; static Vector3 occAt;
+        static System.Collections.Generic.List<Bounds> Occluders(Vector3 near)
+        {
+            if (occFrame == Time.frameCount && (near - occAt).sqrMagnitude < 12f * 12f) return occ;
+            occ.Clear(); occFrame = Time.frameCount; occAt = near;
+            foreach (var r in Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude))
+            {
+                if (!r.enabled || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly) continue;
+                var b = r.bounds;
+                if (b.size.y < 0.4f || b.size.magnitude > 12f) continue; // 바닥·큰 벽 합본은 물리 검사로 충분
+                if (b.SqrDistance(near) > 26f * 26f) continue;
+                if (IsChar(r)) continue;
+                occ.Add(b);
+            }
+            return occ;
+        }
+
+        /// <summary>그 자리에서 r 안에 벽 · 상자(충돌체 또는 장식 경계 상자)가 있는가. 인물은 세지 않는다.</summary>
+        static bool NearClutter(Vector3 pos, float r, Vector3 view)
+        {
+            view.Normalize(); // 6차: 카메라 뒤 · 옆의 벽은 화면에 안 들어온다 — 보는 쪽(75° 안)에 있는 것만 센다
+            // 2026-12-22 5차: 예전엔 둥근 범위 겹침으로 봐서 낮은 카메라(바닥 위 0.9m)에서는 바닥까지 잡혀 늘 참이었다 → 옆(8방향) · 비스듬히 위(4방향) 선으로만 본다
+            for (int k = 0; k < 12; k++)
+            {
+                float a = k * (k < 8 ? 45f : 90f) * Mathf.Deg2Rad;
+                Vector3 d = new Vector3(Mathf.Cos(a), k < 8 ? 0f : 0.7f, Mathf.Sin(a)).normalized;
+                if (Vector3.Dot(d, view) < 0.25f) continue;
+                if (Physics.Raycast(pos, d, out RaycastHit h, r, ~0, QueryTriggerInteraction.Ignore) && !IsChar(h.collider)) return true;
+            }
+            foreach (var b in Occluders(pos)) // 충돌체 없는 장식: 카메라보다 낮게 끝나는 것(바닥 장식)과 카메라를 품은 넉넉한 상자는 뺀다
+                if (b.max.y > pos.y - 0.3f && !b.Contains(pos) && b.SqrDistance(pos) < r * r && Vector3.Dot((b.ClosestPoint(pos) - pos).normalized, view) > 0.25f) return true;
+            return false;
+        }
+
+        /// <summary>pos에서 look을 볼 때 점들이 화면 어디까지 나가는가: 화면 가운데 0, 가장자리 1(넘으면 화면 밖). 카메라 뒤 · 바로 앞이면 9.</summary>
+        /// <summary>점들의 화면 세로 범위(가운데 0, 위 끝 +1, 아래 끝 −1). 카메라 뒤 점은 세지 않는다.</summary>
+        static void FrameV(Vector3 pos, Vector3 look, float tanV, out float lo, out float hi, Vector3[] pts)
+        {
+            lo = 0f; hi = 0f;
+            Vector3 fwd = look - pos;
+            if (fwd.sqrMagnitude < 1e-4f) return;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            if (right.sqrMagnitude < 1e-4f) return;
+            Vector3 up = Vector3.Cross(fwd, right.normalized);
+            bool any = false;
+            foreach (var p in pts)
+            {
+                Vector3 v = p - pos; float z = Vector3.Dot(v, fwd);
+                if (z < 0.3f) continue;
+                float y = Vector3.Dot(v, up) / (z * tanV);
+                if (!any) { lo = hi = y; any = true; } else { lo = Mathf.Min(lo, y); hi = Mathf.Max(hi, y); }
+            }
+        }
+
+        static float FrameMax(Vector3 pos, Vector3 look, float tanV, float tanH, params Vector3[] pts)
+        {
+            Vector3 fwd = look - pos;
+            if (fwd.sqrMagnitude < 1e-4f) return 9f;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            if (right.sqrMagnitude < 1e-4f) return 9f;
+            right.Normalize();
+            Vector3 up = Vector3.Cross(fwd, right);
+            float m = 0f;
+            foreach (var p in pts)
+            {
+                Vector3 v = p - pos; float z = Vector3.Dot(v, fwd);
+                if (z < 0.3f) return 9f;
+                m = Mathf.Max(m, Mathf.Max(Mathf.Abs(Vector3.Dot(v, right)) / (z * tanH), Mathf.Abs(Vector3.Dot(v, up)) / (z * tanV)));
+            }
+            return m;
+        }
+        /// <summary>가는 선(반지름 없음, 충돌체만)으로 a → b가 막히는가. 인물은 세지 않는다.</summary>
+        static bool ThinBlocked(Vector3 a, Vector3 b)
+        {
+            Vector3 d = b - a; float len = d.magnitude;
+            if (len < 0.01f) return false;
+            foreach (var h in Physics.RaycastAll(a, d / len, len, ~0, QueryTriggerInteraction.Ignore))
+                if (!IsChar(h.collider)) return true;
+            return false;
+        }
+
         static bool Blocked(Vector3 from, Vector3 delta)
         {
             float len = delta.magnitude;
@@ -375,14 +724,10 @@ namespace ShadowProtocol
             }
             // 충돌체 없는 장식(팔레트·상자 등)도 화면을 가리므로 렌더러 경계로 한 번 더 본다
             var ray = new Ray(from, delta / len);
-            foreach (var r in Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude))
+            foreach (var b in Occluders(from)) // 걸러 둔 목록(켜져 있고, 그림자 전용 아니고, 높이 0.4m 이상 · 대각선 12m 이하, 인물 아님)
             {
-                if (!r.enabled || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly) continue;
-                var b = r.bounds;
-                if (b.size.y < 0.4f || b.size.magnitude > 12f) continue; // 바닥·큰 벽 합본은 위 물리 검사로 충분
                 if ((b.center - from).sqrMagnitude > (len + 3f) * (len + 3f)) continue;
                 if (b.Contains(from)) continue; // 2026-12-21: 출발점(주인공 얼굴)이 경계 상자 안이면 그 상자로는 판단할 수 없다(비스듬한 상자 · 난간 묶음의 넉넉한 상자 — 공중 암살 자리가 늘 「모두 가림」이었다)
-                if (r.GetComponentInParent<PlayerController>() != null || r.GetComponentInParent<GuardAI>() != null) continue;
                 if (b.IntersectRay(ray, out float dist) && dist < len) return true;
             }
             return false;

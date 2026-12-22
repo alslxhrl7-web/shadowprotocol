@@ -144,19 +144,19 @@ namespace ShadowProtocol.Chapters
             try { font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Arial" }, 32); } catch { }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             // 2026-12-18 검토: 왼쪽 위에 두니 그림의 메뉴판과 겹쳐 안 읽혔다 → 아래 어두운 띠 안, 화자 이름 위 왼쪽
-            var place = MakeText(go.transform, "새벽 5시 · 부두 앞 분식집", 24, new Color(0.85f, 0.78f, 0.62f), new Vector2(0.04f, 0.33f), TextAnchor.LowerLeft, font);
+            var place = MakeText(go.transform, "새벽 5시 · 부두 앞 분식집", 28, new Color(0.85f, 0.78f, 0.62f), new Vector2(0.04f, 0.33f), TextAnchor.LowerLeft, font);
             place.fontStyle = FontStyle.Bold; place.rectTransform.pivot = new Vector2(0f, 0f);
-            it.speaker = MakeText(go.transform, "", 30, new Color(1f, 0.78f, 0.45f), new Vector2(0.5f, 0.235f), TextAnchor.MiddleCenter, font);
+            it.speaker = MakeText(go.transform, "", 34, new Color(1f, 0.78f, 0.45f), new Vector2(0.5f, 0.235f), TextAnchor.MiddleCenter, font);
             it.speaker.fontStyle = FontStyle.Bold;
-            it.body = MakeText(go.transform, "", 36, new Color(0.95f, 0.95f, 0.93f), new Vector2(0.5f, 0.14f), TextAnchor.MiddleCenter, font);
-            var hint = MakeText(go.transform, "아무 키: 다음 · Esc: 건너뛰기", 20, new Color(0.7f, 0.7f, 0.7f, 0.8f), new Vector2(0.96f, 0.04f), TextAnchor.LowerRight, font);
+            it.body = MakeText(go.transform, "", 42, new Color(0.95f, 0.95f, 0.93f), new Vector2(0.5f, 0.14f), TextAnchor.MiddleCenter, font);
+            var hint = MakeText(go.transform, "아무 키: 다음 · Esc: 건너뛰기", 24, new Color(0.8f, 0.8f, 0.8f, 0.9f), new Vector2(0.96f, 0.04f), TextAnchor.LowerRight, font);
             hint.rectTransform.pivot = new Vector2(1f, 0f);
             it.Advance();
             Debug.Log($"[Chapter] 밤 사이 장면: {lines.Count}줄, 그림 {(tex != null)}");
         }
 
         static Texture2D shadeTex;
-        static Texture2D ShadeTexture()
+        internal static Texture2D ShadeTexture()
         {
             if (shadeTex != null) return shadeTex;
             shadeTex = new Texture2D(1, 256, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "InterludeShade" };

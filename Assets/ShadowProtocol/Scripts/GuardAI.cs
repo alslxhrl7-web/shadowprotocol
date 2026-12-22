@@ -119,8 +119,18 @@ namespace ShadowProtocol
         public float KnockedOutTime { get; private set; }
         /// <summary>기절 판정 후 쓰러지는 모습을 늦추는 시간(암살 연출에서 타격 순간에 맞춤)</summary>
         [System.NonSerialized] public float FallDelay;
-        /// <summary>쓰러지는 애니메이션을 보여 줄 때인가</summary>
-        public bool ShowDown => IsKnockedOut && Time.time >= KnockedOutTime + FallDelay;
+        /// <summary>쓰러지는 애니메이션(뒤로 넘어가는 HitFall 클립)을 보여 줄 때인가. 무너져 내리는 중(Crumple)에는 클립을 틀지 않는다</summary>
+        public bool ShowDown => FallShown && !Crumple;
+        /// <summary>쓰러지기 시작했는가(클립이든 무너져 내림이든)</summary>
+        public bool FallShown => IsKnockedOut && Time.time >= KnockedOutTime + FallDelay;
+        /// <summary>쓰러지기 시작한 뒤 지난 시간(초, 게임 시간). 아직이면 음수</summary>
+        public float FallTime => IsKnockedOut ? Time.time - (KnockedOutTime + FallDelay) : -1f;
+        /// <summary>
+        /// 2026-12-22 「찔린 경비가 꼿꼿이 서 있다가 다리를 하늘로 든 채 넘어진다」: 쓰러짐 클립(HitFall)은 주먹에 맞아 뒤로 날아가는 동작이라
+        /// 칼에 찔린 몸에는 맞지 않았다 → 지상에서 칼에 찔린 경비는 클립 대신 무릎부터 꺾여 옆으로 무너진다(CharacterProceduralPose.Combat.cs ApplyCrumple).
+        /// PlayerTools가 찌르기 전에 켠다. 끌기 시작하면 자세 코드가 끄고 누운 클립 자세로 넘긴다(끌기는 누운 자세 기준으로 맞춰져 있다).
+        /// </summary>
+        [System.NonSerialized] public bool Crumple;
         /// <summary>쓰러지는 동작이 끝나 바닥에 누웠다(끌기 허용). 그 전에 잡으면 팔을 든 채 서 있는 몸을 끌어 두 인물이 겹쳤다(2026-12-11).</summary>
         public bool Settled => IsKnockedOut && Time.time >= KnockedOutTime + FallDelay + SettleTime;
         public const float SettleTime = 1.5f;

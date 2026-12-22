@@ -26,7 +26,7 @@ namespace ShadowProtocol.EditorTools
 
         public static float Interval = 2.5f;
         public static string Report = "";
-        static int vi, shots, total, warm;
+        static int vi, shots, total, warm, cutSeen;
         static float nextAt;
         static string Dir => Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Captures", "endings");
 
@@ -63,7 +63,8 @@ namespace ShadowProtocol.EditorTools
                 KillLedger.Reset();
                 for (int i = 0; i < v.kills; i++) KillLedger.Kill();
                 for (int i = 0; i < v.kos; i++) KillLedger.KnockOut();
-                shots = 0; nextAt = 1.5f;
+                shots = 0; nextAt = 1.5f; cutSeen = 0;
+                PutHeroAtBike(gm);
                 if (!EndingCinematics.Play(v.ending, null, true)) Report += $"{v.name}: 재생 실패(카메라 없음?)\n";
                 return true;
             }
@@ -79,8 +80,10 @@ namespace ShadowProtocol.EditorTools
                 ShadowProtocolHoldProbe.Log(ShadowProtocolHoldProbe.Overlap(Variants[vi].name + " 가족 반대로", fb ? fb.transform : null, fa ? fa.transform : null));
                 if (fa && fb) ShadowProtocolHoldProbe.Log(Variants[vi].name + " 사진: " + ShadowProtocolHoldProbe.Shots("bench_" + Variants[vi].name, (fa.transform.position + fb.transform.position) * 0.5f + Vector3.up * 0.6f, 1.8f, 0.2f));
             }
+            if (EndingCinematics.CutIndex != cutSeen) { cutSeen = EndingCinematics.CutIndex; nextAt = EndingCinematics.Clock + 1.3f; } // 2초짜리 가까운 컷도 빠지지 않게(2026-12-22)
             if (EndingCinematics.Clock >= nextAt && (title || EndingCinematics.FadeAlpha < 0.35f))
             {
+                HandShots(Variants[vi].name);
                 string stem = $"{Variants[vi].name}_{shots:00}_c{EndingCinematics.CutIndex}_t{EndingCinematics.Clock:00.0}";
                 if (!title) { ShootCamera(Path.Combine(Dir, stem + ".jpg")); total++; }
                 ShootWithUi(Path.Combine(Dir, stem + "_ui.jpg")); total++;
@@ -88,6 +91,47 @@ namespace ShadowProtocol.EditorTools
                 nextAt = EndingCinematics.Clock + Interval;
             }
             return true;
+        }
+
+        /// <summary>물건 쥔 손 컷(기록 봉투 · 들것)은 다른 각도에서도 찍고 손목 둘레를 잰다(2026-12-22, Captures/hands/)</summary>
+        static void HandShots(string variant)
+        {
+            string cut = EndingCinematics.CutName;
+            if (cut == "기록을 든 손")
+            {
+                var h = Object.FindAnyObjectByType<EndingHeroPose>(); if (h == null) return;
+                Vector3 k = h.Knuckle, f = h.Forward, r = Vector3.Cross(Vector3.up, f);
+                ShadowProtocolHumanProbe.HandShot(variant + "_rec_side", k + r * 0.5f + f * 0.05f + Vector3.up * 0.08f, k); ShadowProtocolHumanProbe.HandShot(variant + "_rec_top", k - f * 0.05f + r * 0.12f + Vector3.up * 0.55f, k);
+                ShadowProtocolHumanProbe.HandShot(variant + "_rec_low", k - r * 0.3f + f * 0.4f - Vector3.up * 0.25f, k);
+                Report += $"{variant} 기록 든 손: {ShadowProtocolHumanProbe.ArmGirth(h.transform)}\n";
+            }
+            else if (cut == "들것을 쥔 손")
+            {
+                // 화면 가운데에서 가장 가까운 사람의 오른손
+                Transform hand = null; float best = 9f; var cam = Camera.main.transform;
+                foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsSortMode.None))
+                    if (t.name.EndsWith("RightHand") && Vector3.Dot(t.position - cam.position, cam.forward) > 0f && (t.position - cam.position).magnitude < best) { best = (t.position - cam.position).magnitude; hand = t; }
+                if (hand == null) return;
+                Transform root = hand; while (root.parent != null && root.GetComponentInChildren<SkinnedMeshRenderer>() == null) root = root.parent;
+                Vector3 k = hand.position, f = root.forward; f.y = 0f; f.Normalize(); Vector3 r = Vector3.Cross(Vector3.up, f);
+                ShadowProtocolHumanProbe.HandShot(variant + "_str_side", k + r * 0.55f - Vector3.up * 0.03f, k + f * 0.05f); ShadowProtocolHumanProbe.HandShot(variant + "_str_front", k + f * 0.6f + r * 0.1f + Vector3.up * 0.25f, k - r * 0.1f, 40f);
+                Report += $"{variant} 들것 쥔 손: {ShadowProtocolHumanProbe.ArmGirth(root)}\n";
+            }
+        }
+
+        /// <summary>
+        /// 결말은 주인공이 오토바이 옆에 닿아야 나온다 → 사진에서도 그 자리에 세운다(2026-12-22, 전에는 시작 자리에 있어 첫 컷에 주인공이 없을 때가 있었다).
+        /// 사진 판은 놀이가 끝나지 않은 채라 경비가 쫓아와 때린다 → 경비를 멈춰 둔다.
+        /// </summary>
+        static void PutHeroAtBike(GameManager gm)
+        {
+            foreach (var g in Object.FindObjectsByType<GuardAI>(FindObjectsSortMode.None)) g.enabled = false;
+            if (gm.player == null) return;
+            var cc = gm.player.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            gm.player.transform.position = new Vector3(-56.5f, 0.02f, -13f);
+            if (cc != null) cc.enabled = true;
+            Physics.SyncTransforms();
         }
 
         static void CloseVariant()
@@ -113,9 +157,32 @@ namespace ShadowProtocol.EditorTools
         {
             var cam = Camera.main;
             if (cam == null) return;
-            var tex = ShadowProtocol.UiShot.Capture(cam, 1920, 1080, 3); // 화면 글은 후처리 없이 얹는다(게임 화면과 같게, 2026-12-21)
+            var tex = CaptureSharp(cam);
             File.WriteAllBytes(path, tex.EncodeToJPG(88));
             Object.DestroyImmediate(tex);
+        }
+
+        /// <summary>
+        /// 1920×1080 사진에 맞는 크기로 글자를 다시 새긴 뒤 찍는다(2026-12-22). 화면 글은 게임 창 크기(최소화된 편집기는 905×408)로 새겨 둔 글자를 늘려 찍어서
+        /// 사진에서만 흐릿했다 → 찍는 동안 캔버스 배율을 1로 두고 글자를 다시 만든다.
+        /// </summary>
+        public static Texture2D CaptureSharp(Camera cam)
+        {
+            var on = new System.Collections.Generic.List<UnityEngine.UI.CanvasScaler>();
+            foreach (var c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                var s = c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay ? c.GetComponent<UnityEngine.UI.CanvasScaler>() : null;
+                if (s == null || !s.enabled) continue;
+                s.enabled = false; c.scaleFactor = 1f; on.Add(s);
+                foreach (var g in c.GetComponentsInChildren<UnityEngine.UI.Text>()) g.SetAllDirty();
+            }
+            var tex = ShadowProtocol.UiShot.Capture(cam, 1920, 1080, 3); // 화면 글은 후처리 없이 얹는다(게임 화면과 같게, 2026-12-21)
+            foreach (var s in on)
+            {
+                s.enabled = true;
+                foreach (var g in s.GetComponentsInChildren<UnityEngine.UI.Text>()) g.SetAllDirty();
+            }
+            return tex;
         }
 
         static void Save(Camera cam, string path, int w, int h, int renders)

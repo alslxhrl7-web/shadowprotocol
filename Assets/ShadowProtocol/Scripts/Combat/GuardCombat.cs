@@ -47,6 +47,7 @@ namespace ShadowProtocol
             agent = GetComponent<NavMeshAgent>();
             loco = GetComponent<GuardLocomotion>();
             Health = S.guardHealth;
+            if (GetComponent<GuardBeamNearLimit>() == null) gameObject.AddComponent<GuardBeamNearLimit>();
         }
 
         /// <summary>플레이어가 내딛으며 밀어낸다. 한 번에 옮기면 튀므로 쌓아 두고 Update에서 짧게 나눠 민다</summary>
@@ -319,6 +320,44 @@ namespace ShadowProtocol
             Engaged = false;
             phase = Phase.Ready;
             if (agent.enabled && agent.isOnNavMesh) agent.isStopped = false;
+        }
+    }
+
+    /// <summary>
+    /// 2026-12-22 「맞붙는 순간 흰 섬광이 주인공 머리를 통째로 덮는다」(전투 사진 찌르기 f00562~f00610):
+    /// 경비 손전등(400cd)이 50cm 앞 주인공 얼굴(흰 탈) · 흰 옷깃을 비춰 하얗게 날아간 것이었다.
+    /// 손전등의 가까운 거리 줄임(GuardGear.LimitNearBeam)은 「빛줄기가 주인공 가슴(발밑 + 1.1m) 쪽 35° 안」일 때만 걸려,
+    /// 팔을 휘두르다 빛줄기가 머리 · 어깨로 올라가면(가슴 방향에서 40~50° 벗어남) 줄임 없이 그대로 비췄다.
+    /// → 손전등 처리(실행 순서 960) 뒤에, 주인공 몸(무릎~머리 선분)에서 손전등에 가장 가까운 점까지 거리로 한 번 더 줄인다.
+    ///   빛줄기가 수평으로 주인공 쪽 70° 안을 볼 때만. 밝기 식은 GuardGear와 같다(NearDist에서의 밝기로 맞춤) — 더 밝아지는 일은 없다.
+    /// </summary>
+    [DefaultExecutionOrder(970)]
+    public class GuardBeamNearLimit : MonoBehaviour
+    {
+        Light beam; float nextLook;
+        static PlayerController pl;
+
+        void LateUpdate()
+        {
+            if (beam == null)
+            {
+                if (Time.time < nextLook) return;
+                nextLook = Time.time + 1f;
+                foreach (var l in GetComponentsInChildren<Light>(true)) if (l.name == "GuardGear_Beam") { beam = l; break; }
+                if (beam == null) return;
+            }
+            if (!beam.enabled || !beam.gameObject.activeInHierarchy) return;
+            if (pl == null) pl = FindAnyObjectByType<PlayerController>();
+            if (pl == null) return;
+            Vector3 o = beam.transform.position, feet = pl.transform.position;
+            float y = Mathf.Clamp(o.y, feet.y + 0.4f, feet.y + 1.7f); // 몸 선분에서 가장 가까운 높이
+            Vector3 to = new Vector3(feet.x, y, feet.z) - o;
+            float d = Mathf.Max(0.15f, to.magnitude - 0.15f), nd = GuardGear.NearDist; // 몸 겉면까지(반지름 0.15m)
+            if (d >= nd) return;
+            Vector3 fh = beam.transform.forward, th = to; fh.y = 0f; th.y = 0f;
+            if (fh.sqrMagnitude > 1e-4f && th.sqrMagnitude > 1e-4f && Vector3.Angle(fh, th) > 70f) return;
+            float k = Mathf.Max(GuardGear.NearFloor, d * d / (nd * nd));
+            beam.intensity = Mathf.Min(beam.intensity, GuardGear.LightCandela * k);
         }
     }
 }

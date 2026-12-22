@@ -109,14 +109,17 @@ namespace ShadowProtocol
 
         // ---------------- 2026-12-16 시작 얼굴 비추기(사용자 지시 "처음에 시작할때 얼굴 비춰서 포커싱 해주고") ----------------
         // 새로 시작할 때만: 탈 얼굴 정면 아래에서 천천히 다가가며(초점 = 탈) 잠깐 멈췄다가, 오른쪽으로 돌아 등 뒤 평소 시점으로 빠진다.
+        // 2026-12-22 평가 "첫 장면이 컨테이너 벽을 보는 뒷모습": 첫째 밤은 얼굴 1.25초 → 야드 전경(갈 곳) 1.55초로 끊어 보여 준 뒤, 카메라가 등 뒤로 내려온다.
         // 그동안 조작은 막고, 아무 키나 누르면 바로 넘어간다. 플레이 시험(봇·사진)은 건너뛴다(PlayFaceIntro로 부르면 시험에서도 돈다).
         public static bool IntroPlaying { get; private set; }
-        public const float IntroSeconds = 3.4f;
+        public const float IntroSeconds = 3.9f, IntroFaceSeconds = 2.4f; // 2026-12-22 얼굴 1.25 → 2.4초(탈 표정이 읽히게), 야드 전경 1.5초
         static bool TestRun => Application.isBatchMode || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-autotest") >= 0
 #if UNITY_EDITOR
             || UnityEditor.SessionState.GetBool("sp.playtest.running", false)
 #endif
             ;
+        /// <summary>첫째 밤 야드 전경 자리(부두 북쪽 위)와 보는 곳(기록판이 걸린 야드 너머 7번 창고 정면)</summary>
+        public static readonly Vector3 YardShotPos = new Vector3(-50f, 9.5f, 11f), YardShotLook = new Vector3(-22f, 1.5f, -4f);
         IEnumerator FaceIntro(bool forced = false)
         {
             if (player == null || (TestRun && !forced)) yield break;
@@ -127,8 +130,35 @@ namespace ShadowProtocol
             IntroPlaying = true;
             bool hadInput = player.InputEnabled;
             player.InputEnabled = false;
-            yield return null; // 첫 프레임 자세가 잡힌 뒤 머리 자리를 읽는다
+            // 2026-12-22 첫째 밤: 시작 자리(-52,14)는 가로등 불빛이 닿지 않아 얼굴이 어둠에 묻혔다. 얼굴 장면 동안만 주인공을 씬에 이미 있는 가로등 · 투광등이
+            // 얼굴 앞 위에서 비추는 자리(FindLitSpot)로 옮겨 그 불빛 쪽을 보게 하고, 장면이 끝나면 시작 자리 · 방향 그대로 되돌린다(새 빛은 없음).
+            // 첫 프레임에 등 뒤 화면이 비치지 않게 얼굴 샷은 밤 시작 자리 기준으로 바로 잡는다(밤 표지의 검은 막이 처음 0.35초 덮는다)
+            bool n1 = Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard;
+            bool lit = false; Vector3 litPos = Vector3.zero; float litYaw = 180f;
+            Vector3 origPos = Chapters.NightLayout.Night1Start; Quaternion origRot = Quaternion.Euler(0f, 180f, 0f);
             Transform pt = player.transform;
+            if (n1)
+            {
+                lit = FindLitSpot(Chapters.NightLayout.Night1Start, out litPos, out litYaw);
+                if (lit)
+                {
+                    // 첫 프레임부터 얼굴 샷(섞는 시간 없이)이고 주인공도 그 자리에 있게 한다. 밤 배치가 주인공을 시작 자리로 옮기면(다음 프레임) 그 프레임에 다시 옮긴다
+                    MoveHero(pt, litPos, Quaternion.Euler(0f, litYaw, 0f));
+                    Vector3 fa = litPos + Vector3.up * 1.745f + Quaternion.Euler(0f, litYaw, 0f) * Vector3.forward * 0.07f;
+                    cam.CinematicShot(fa + Quaternion.Euler(0f, litYaw, 0f) * Vector3.forward * 0.62f - Vector3.up * 0.05f, fa, 2.6f);
+                    cam.SnapCinematicShot();
+                }
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                yield return null; // 첫 프레임 자세가 잡힌 뒤 머리 자리를 읽는다 / 밤 배치(ChapterRunner.ApplyLayoutNextFrame)가 다음 프레임에 주인공을 옮긴다
+                if (n1 && lit)
+                {
+                    Vector3 d = pt.position - Chapters.NightLayout.Night1Start; d.y = 0f;
+                    if (d.sqrMagnitude < 0.25f) { origPos = pt.position; origRot = pt.rotation; } // 밤 배치가 옮긴 시작 자리 · 방향을 기억
+                    MoveHero(pt, litPos, Quaternion.Euler(0f, litYaw, 0f));
+                }
+            }
             // 겨눌 점 = 탈 한가운데(코 높이): 머리뼈 원점은 두개골 아래(턱 높이)라 그대로 겨누면 얼굴이 화면 위로 밀렸다(시작 영상 1차)
             Vector3 Face() => (head != null ? head.position + Vector3.up * 0.085f : pt.position + Vector3.up * 1.66f) + pt.forward * 0.07f;
             float t0 = Time.unscaledTime;
@@ -138,21 +168,87 @@ namespace ShadowProtocol
             cam.CinematicShot(f + pt.forward * 0.62f - Vector3.up * 0.05f, f, 2.6f);
             yield return null;
             f = Face();
-            cam.CinematicShot(f + pt.forward * 0.44f - Vector3.up * 0.04f, f, 2.6f, 2.0f);
-            while (Time.unscaledTime - t0 < 2.3f && !(skip = SkipPressed())) yield return null;
+            cam.CinematicShot(f + pt.forward * 0.44f - Vector3.up * 0.04f, f, 2.6f, 1.2f);
+            while (Time.unscaledTime - t0 < IntroFaceSeconds && !(skip = SkipPressed())) yield return null;
+            if (n1 && lit) MoveHero(pt, origPos, origRot); // 얼굴 장면이 끝나면 시작 자리 · 방향 그대로(플레이가 시작되는 자리와 방향은 바뀌지 않는다)
             // 2) 오른쪽 앞 3/4로 물러나 탈과 몸을 함께 보인 뒤(1.6m), 오른쪽 어깨 쪽으로 돌아 평소 등 뒤 시점에 이어진다
             //    (정면에서 곧장 등 뒤로 섞으면 카메라가 몸을 뚫고 지나간다 → 옆 자리를 한 번 거친다)
-            if (!skip)
+            if (!skip && Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard)
+            {
+                // 첫째 밤: 부두 위에서 갈 곳(야드 · 7번 창고)을 내려다본다. 끊어 넘기고 천천히 나아간다
+                cam.CinematicShot(YardShotPos, YardShotLook, 2f);
+                yield return null;
+                cam.CinematicShot(YardShotPos + new Vector3(1.6f, -0.5f, -1.2f), YardShotLook, IntroSeconds - IntroFaceSeconds, 1.6f, 0.6f);
+                while (Time.unscaledTime - t0 < IntroSeconds && !(skip = SkipPressed())) yield return null;
+                if (skip) cam.EndCinematicShot(0.25f);
+            }
+            else if (!skip)
             {
                 f = Face();
                 Vector3 side = (pt.forward * 0.75f + pt.right).normalized;
                 cam.CinematicShot(f + side * 1.6f - Vector3.up * 0.12f, f - Vector3.up * 0.25f, 1.1f, 0.75f, 1.1f);
                 while (Time.unscaledTime - t0 < IntroSeconds && !SkipPressed()) yield return null;
             }
-            else cam.CinematicShot(Face(), Face() + pt.forward, 0.01f, 0f, 0.35f);
+            else cam.EndCinematicShot(0.08f); // 얼굴 앞에서 등 뒤로: 천천히 섞으면 머리를 뚫고 지나간다 → 거의 끊어 넘긴다
             player.InputEnabled = hadInput;
             IntroPlaying = false;
         }
+        static void MoveHero(Transform pt, Vector3 pos, Quaternion rot)
+        {
+            var cc = pt.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            pt.SetPositionAndRotation(pos, rot);
+            if (cc != null) cc.enabled = true;
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>
+        /// 시작 자리(start) 가까이에서 씬의 가로등 · 투광등(스포트/점 빛)이 얼굴 앞 위에서 비추는 서는 자리와 방향(도)을 계산으로 고른다.
+        /// 빛 아래 땅에서 1.6 · 2.2 · 3.0m 떨어진 12방향 후보 중, 걸을 수 있는 땅 · 스포트 원뿔 안 · 빛에서 얼굴까지 막힘 없음 · 카메라 자리(얼굴 앞 0.62m)가 비어 있음 ·
+        /// 근처(14m)에 경비 없음을 지키고, 점수 = 세기 × 앞면 각(수평) / 거리² 가 가장 큰 곳. 못 찾으면 false.
+        /// 씬 파일 계산: 시작 자리(-52,14)에서 16m 안 빛은 부두 가로등(-42.5,5.7,13) 세기 820, (-38.2,5.7,9) 820, 배 옆 조명(-61,7.7,20·6) 2585뿐이고 모두 아래를 향한 스포트 —
+        /// 시작 자리는 어느 원뿔에도 안 들어 어둡다.
+        /// </summary>
+        static bool FindLitSpot(Vector3 start, out Vector3 pos, out float yaw)
+        {
+            pos = start; yaw = 180f;
+            float best = 0f; bool found = false; Light bestLight = null; float bestOff = 0f, bestElev = 0f;
+            foreach (var L in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            {
+                if (L == null || !L.enabled || !L.gameObject.activeInHierarchy || L.type == LightType.Directional || L.intensity < 200f) continue;
+                if (L.GetComponentInParent<GuardAI>() != null || L.GetComponentInParent<PlayerController>() != null) continue;
+                Vector3 lp = L.transform.position;
+                if (Vector2.Distance(new Vector2(lp.x, lp.z), new Vector2(start.x, start.z)) > 16f || lp.y - start.y < 3f) continue;
+                foreach (float r in new[] { 1.6f, 2.4f, 3.2f, 4.2f, 5.5f })
+                    for (int a = 0; a < 360; a += 30)
+                        foreach (float off in new[] { -37.5f, 37.5f }) // 빛이 얼굴 정면에서 앞옆 37.5도(30~45도)로 들어오게 비스듬히 선다
+                        {
+                            Vector3 outward = new Vector3(Mathf.Sin(a * Mathf.Deg2Rad), 0f, Mathf.Cos(a * Mathf.Deg2Rad));
+                            Vector3 g = new Vector3(lp.x, start.y, lp.z) + outward * r;
+                            if (!UnityEngine.AI.NavMesh.SamplePosition(g, out var nh, 0.35f, UnityEngine.AI.NavMesh.AllAreas)) continue;
+                            Vector3 p = nh.position + Vector3.up * 0.05f;
+                            Vector3 fwd = Quaternion.Euler(0f, off, 0f) * (-outward);
+                            Vector3 face = p + Vector3.up * 1.745f;
+                            Vector3 to = lp - face; float d = to.magnitude; Vector3 dir = to / d;
+                            if (L.type == LightType.Spot && Vector3.Angle(L.transform.forward, -dir) > L.spotAngle * 0.5f * 0.8f) continue; // 원뿔 가장자리는 어둡다
+                            if (Physics.Linecast(lp - dir * 0.6f, face + dir * 0.5f, out _, ~0, QueryTriggerInteraction.Ignore)) continue;
+                            if (Physics.CheckSphere(face + fwd * 0.62f - Vector3.up * 0.05f, 0.18f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                            bool guardNear = false;
+                            foreach (var gd in GuardAI.All) if (gd != null && !gd.IsKnockedOut && Vector2.Distance(new Vector2(gd.transform.position.x, gd.transform.position.z), new Vector2(p.x, p.z)) < 14f) { guardNear = true; break; }
+                            if (guardNear) continue;
+                            Vector3 h = new Vector3(dir.x, 0f, dir.z).normalized;
+                            float horiz = Vector3.Angle(fwd, h);                 // 정면에서 빛까지 옆각(목표 37.5도)
+                            float elev = Mathf.Asin(Mathf.Clamp(dir.y, -1f, 1f)) * Mathf.Rad2Deg; // 높이각(너무 가파르면 볼 · 눈가에 검은 그림자)
+                            float sideF = Mathf.Max(0.15f, 1f - Mathf.Abs(horiz - 37.5f) / 40f);
+                            float elevF = elev <= 35f ? 1f : Mathf.Max(0.12f, 1f - (elev - 35f) / 35f);
+                            float sc = L.intensity * sideF * elevF * Mathf.Max(0.1f, Mathf.Cos(horiz * Mathf.Deg2Rad)) / (d * d);
+                            if (sc > best) { best = sc; pos = p; yaw = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg; found = true; bestLight = L; bestOff = horiz; bestElev = elev; }
+                        }
+            }
+            Debug.Log(found ? $"[FaceIntro] 얼굴 빛 {bestLight.name}: 앞옆각 {bestOff:0}도 높이각 {bestElev:0}도 점수 {best:0.##} 자리 {pos}" : "[FaceIntro] 밝은 자리를 못 찾음 — 시작 자리 그대로");
+            return found;
+        }
+
         bool introForced;
         bool SkipPressed() => !introForced && Input.anyKeyDown;
         /// <summary>시험·사진용: 지금 얼굴 비추기를 돌린다(시험 판 건너뛰기를 무시)</summary>
@@ -169,10 +265,9 @@ namespace ShadowProtocol
             bool finalMenu = Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.IsFinal;
             if (GameUI.Instance != null)
                 GameUI.Instance.ShowStoryCard(finalMenu ? "해령항, 새벽 2시 10분" : "해령항, 새벽 1시 40분",
-                    "바람은 잦아들었고, 부두의 크레인 경고등만 붉게 깜박인다.\n\n" +
-                    "3주 전 이맘때, 7번 창고에서 한 사람이 쓰러졌다.\n" +
-                    "회사는 그를 탓하고 서류를 닫았다.\n" +
-                    "경비조는 돈을 받고 입을 닫았다.\n\n" +
+                    "3주 전, 하역 노동자 한도윤이 크레인 7에 깔렸다.\n" +
+                    "회사는 「작업자 부주의」로 덮었고,\n" +
+                    "경비조는 돈을 받고 입을 닫았다.\n" +
                     (Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard ? "<color=#FFE0A0>모레 아침 9시, 그날 밤의 기록이 지워진다.</color>" : "<color=#FFE0A0>아침 9시, 그날 밤의 기록이 지워진다.</color>"), 6.5f, false);
         }
 

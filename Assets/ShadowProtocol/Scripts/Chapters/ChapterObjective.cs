@@ -129,14 +129,13 @@ namespace ShadowProtocol.Chapters
         }
     }
 
-    /// <summary>목표물 앞에서 오른손을 들어 뻗는다. 걷기·대기 동작과 자세 보정(해부학 지킴이 900)이 끝난 뒤에 팔만 덧입힌다.</summary>
+    /// <summary>목표물 앞에서 사진기는 두 손으로 눈높이에 들고(2026-12-22), 점토 통은 오른손으로 뻗는다. 걷기·대기 동작과 자세 보정(해부학 지킴이 900)이 끝난 뒤에 팔만 덧입힌다.</summary>
     [DefaultExecutionOrder(940)]
     public class PlayerReach : MonoBehaviour
     {
-        Transform up, low, hand, item;
+        Transform up, low, hand, item, head, neckB;
         Transform idx, lit;
-        readonly Transform[,] fin = new Transform[4, 3];
-        readonly Transform[] thumb = new Transform[3];
+        readonly Transform[,] fin = new Transform[4, 3]; readonly Transform[] thumb = new Transform[3];
         Vector3 look; bool photo, on; float w;
 
         void Awake()
@@ -147,18 +146,21 @@ namespace ShadowProtocol.Chapters
             for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) fin[i, j] = a.GetBoneTransform(HumanBodyBones.RightIndexProximal + i * 3 + j);
             for (int j = 0; j < 3; j++) thumb[j] = a.GetBoneTransform(HumanBodyBones.RightThumbProximal + j);
             idx = fin[0, 0]; lit = fin[3, 0];
+            head = a.GetBoneTransform(HumanBodyBones.Head); neckB = a.GetBoneTransform(HumanBodyBones.Neck);
         }
 
-        public void Begin(Vector3 lookAt, bool isPhoto, Transform held) { look = lookAt; photo = isPhoto; item = held; on = true; EnsureBox(); }
+        public void Begin(Vector3 lookAt, bool isPhoto, Transform held) { look = lookAt; photo = isPhoto; item = held; on = true; gripLogged = false; }
         public void End() { on = false; }
 
         void LateUpdate()
         {
-            w = Mathf.MoveTowards(w, on ? 1f : 0f, Time.deltaTime / 0.3f);
+            bool both = photo && head != null && (item != null || !on) && GripsReady(); // 내리는 끝에 사진기가 먼저 사라져도 두 손 그대로 내린다
+            w = Mathf.MoveTowards(w, on ? 1f : 0f, Time.deltaTime / (both ? 0.42f : 0.3f)); // 두 손을 얼굴 앞까지 올리는 데는 조금 더 걸린다
             if (w <= 0f || hand == null) return;
             float e = Mathf.SmoothStep(0f, 1f, w);
             Vector3 fwd = look - transform.position; fwd.y = 0f; fwd.Normalize();
             Vector3 right = Vector3.Cross(Vector3.up, fwd), sh = up.position;
+            if (both) { HoldCameraBoth(e, fwd, right); return; }
             // 사진: 눈높이보다 조금 아래, 얼굴 앞으로 든다 / 열쇠: 열쇠 바로 아래 앞쪽에 점토 통을 댄다
             float len = (low.position - up.position).magnitude + (hand.position - low.position).magnitude;
             Vector3 goal = photo ? sh + fwd * 0.36f - right * 0.12f + Vector3.up * 0.06f : look - fwd * 0.22f + Vector3.down * 0.07f;
@@ -171,26 +173,9 @@ namespace ShadowProtocol.Chapters
             // 손 방향: 사진기는 손바닥이 안쪽(왼쪽)을 보고 손가락이 앞면을 감는다 / 점토 통은 손바닥을 위로 해 얹는다
             Vector3 fDir = photo ? (fwd + Vector3.up * 0.08f).normalized : fwd, nDir = photo ? -right : Vector3.up;
             Quaternion grip = Quaternion.LookRotation(fDir, nDir) * Quaternion.Inverse(Quaternion.LookRotation(FingerDir(), PalmDir())) * q2;
-            // 손목만 비틀리지 않게 아래팔이 절반을 나눠 돈다
-            Vector3 axis = (hand.position - low.position).normalized;
-            Quaternion d = grip * Quaternion.Inverse(q2); float tw = 2f * Mathf.Atan2(Vector3.Dot(new Vector3(d.x, d.y, d.z), axis), d.w) * Mathf.Rad2Deg; tw = Mathf.DeltaAngle(0f, tw);
-            low.rotation = Quaternion.AngleAxis(tw * 0.5f * e, axis) * low.rotation;
             hand.rotation = Quaternion.Slerp(q2, grip, e);
+            if (GripsReady()) gR.Settle(e); // 비틀림을 어깨 · 팔꿈치 · 손목에 나눈다(2026-12-22)
             Vector3 f = FingerDir(), n = PalmDir();
-            if (photo && item != null && boxOk)
-            {   // 2026-12-21 Fable 지적 "사진기를 들 때 손가락이 떠 있다": 정한 각도로만 굽혀 손가락 끝만 모서리에 걸렸다
-                // → 사진기를 먼저 손바닥에 놓고, 손가락마다 사진기 상자 면에 닿을 때까지 굽힘을 찾는다(GripCamera)
-                Vector3 top0 = (idx.position - lit.position).normalized, knuckle0 = (idx.position + lit.position) * 0.5f;
-                item.rotation = Quaternion.LookRotation((look - knuckle0).normalized);
-                item.localScale = Vector3.one * (e > 0.25f ? 1f : 0f);
-                // 손바닥 쪽 면이 손바닥 표면(손가락 뿌리에서 palmSkin)에 붙게. 앞면 모서리는 첫 마디 끝(0.85배)에 — 첫 마디는 면에 눕고 둘째·끝마디가 앞면을 감는다
-                // (1차: 앞면을 뿌리에서 3cm에 두었더니 첫 마디가 모서리에 걸쳐 둘째 마디부터 곧게 뻗었다)
-                float prox = fin[1, 0] != null && fin[1, 1] != null ? (fin[1, 1].position - fin[1, 0].position).magnitude : 0.045f;
-                Vector3 c0 = knuckle0 + n * (palmSkin + Extent(n)) + top0 * ((idx.position - lit.position).magnitude * 0.5f - 0.03f) + f * (prox * 0.85f - Extent(f));
-                item.position = c0 - item.rotation * box.center;
-                GripCamera(f, n, top0, e);
-                return;
-            }
             for (int i = 0; i < 4; i++)
             {
                 float ang = 0f;
@@ -226,136 +211,78 @@ namespace ShadowProtocol.Chapters
         Vector3 FingerDir() => ((idx.position + lit.position) * 0.5f - hand.position).normalized;
         Vector3 PalmDir() => Vector3.Cross(lit.position - idx.position, FingerDir()).normalized;
 
-        // ---- 사진기 쥐기(2026-12-21): 사진기 상자(소품 메시 경계)에 손가락이 닿게 ----
-        const float fingerR = 0.009f;  // 손가락 반지름(m) — 뼈 중심선이 면에서 이만큼이면 닿음
-        const float palmSkin = 0.016f; // 손가락 뿌리 뼈에서 손바닥 표면까지(m)
-        Bounds box; bool boxOk; Transform boxOf;
-        readonly Quaternion[] keep = new Quaternion[3];
-        /// <summary>마지막 사진기 쥐기: 닿은 손가락 수(검지~새끼)와 손가락별 면까지 거리(mm, 음수 = 살짝 눌림)</summary>
-        public int GripContacts { get; private set; }
+        // ---- 두 손으로 눈높이에 들기(2026-12-22 두 번째 고침, 평가 3-9 "손목이 사탕 포장처럼 꼬인다" · 3-10 "손가락이 앞면을 덮는다") ----
+        // 두 손이 거울처럼 양옆을 잡는다: 검지는 윗면(오른손은 셔터), 가운뎃손가락부터는 옆면을 지나 끝만 앞 모서리에 걸고(렌즈에서 떨어짐), 엄지는 뒷면을 받친다.
+        // 왼 손바닥을 위로 뒤집어 바닥을 받치던 예전 자세가 왼 손목을 가장 많이 비틀었다. 비틀림 나누기 · 손가락 굽힘은 GripHand.
+        const float EyeUp = 0.085f, EyeFwd = 0.09f;      // 머리 뼈 → 눈(m)
+        const float CamAhead = 0.27f, CamBelow = 0.05f;  // 눈 → 사진기(앞 · 아래, m)
+        const float HandTilt = 30f, HandYaw = 10f;       // 손가락이 앞에서 위로 들린 각 · 안쪽으로 모인 각(도)
+        const float BodyX = 0.0431f, BodyTop = 0.0225f, BodyFront = 0.013f, BodyBack = -0.0136f; // 렌즈를 뺀 몸통 면(소품 기준, m). 렌즈는 가운데 반지름 0.019
+        GripHand gR, gL; bool gripTried, gripLogged;
+        /// <summary>마지막 두 손 자세의 손목 꺾임(도): 오른손, 왼손</summary>
+        public float WristR { get; private set; }
+        public float WristL { get; private set; }
         public string GripInfo { get; private set; } = "";
-        bool gripLogged;
 
-        void EnsureBox()
+        bool GripsReady()
         {
-            if (item == boxOf) return;
-            boxOf = item; boxOk = false; gripLogged = false;
-            if (item == null) return;
-            Matrix4x4 w2l = Matrix4x4.TRS(item.position, item.rotation, Vector3.one).inverse;
-            bool any = false; Bounds b = default;
-            foreach (var mf in item.GetComponentsInChildren<MeshFilter>(true))
+            if (gripTried) return gR != null && gL != null;
+            gripTried = true; var an = GetComponentInChildren<Animator>();
+            gR = GripHand.FromHumanoid(an, false, GripHand.HeroTipsR); gL = GripHand.FromHumanoid(an, true, GripHand.HeroTipsL);
+            if (gR == null || gL == null) Debug.LogWarning("[사진기 쥔 손] 손 뼈대를 못 읽음 — 한 손 자세로 든다");
+            return gR != null && gL != null;
+        }
+
+        void HoldCameraBoth(float e, Vector3 fwd, Vector3 right)
+        {
+            // 고개를 살짝 숙여 사진기 뒷면을 본다
+            if (neckB != null) neckB.rotation = Quaternion.AngleAxis(4f * e, right) * neckB.rotation;
+            head.rotation = Quaternion.AngleAxis(5f * e, right) * head.rotation;
+            Vector3 c = head.position + Vector3.up * (EyeUp - CamBelow) + fwd * (EyeFwd + CamAhead);
+            Quaternion q = Quaternion.LookRotation((look - c).normalized);
+            HoldCamera(gR, c, q, e);
+            // 올리는 중에는 사진기가 오른손을 따라간다
+            Quaternion rel = Quaternion.Inverse(solvedHand) * q; Vector3 off = Quaternion.Inverse(solvedHand) * (c - solvedAt);
+            HoldCamera(gL, c, q, e);
+            if (item != null)
             {
-                if (mf.sharedMesh == null) continue;
-                Bounds mb = mf.sharedMesh.bounds; Matrix4x4 m = w2l * mf.transform.localToWorldMatrix;
-                for (int c = 0; c < 8; c++)
-                {
-                    Vector3 p = m.MultiplyPoint3x4(mb.center + Vector3.Scale(mb.extents, new Vector3((c & 1) == 0 ? -1f : 1f, (c & 2) == 0 ? -1f : 1f, (c & 4) == 0 ? -1f : 1f)));
-                    if (!any) { b = new Bounds(p, Vector3.zero); any = true; } else b.Encapsulate(p);
-                }
+                item.SetPositionAndRotation(gR.hand.position + gR.hand.rotation * off, gR.hand.rotation * rel);
+                item.localScale = Vector3.one * (e > 0.25f ? 1f : 0f);
             }
-            box = b; boxOk = any && b.size.sqrMagnitude > 1e-6f;
-        }
-
-        /// <summary>사진기 상자가 세계 방향 dir 쪽으로 중심에서 뻗은 길이(m)</summary>
-        float Extent(Vector3 dir)
-        {
-            Vector3 l = Quaternion.Inverse(item.rotation) * dir;
-            return Mathf.Abs(l.x) * box.extents.x + Mathf.Abs(l.y) * box.extents.y + Mathf.Abs(l.z) * box.extents.z;
-        }
-
-        /// <summary>상자 면까지 거리(m, 안쪽이면 음수). 소품 크기는 1(쥐는 동안)</summary>
-        float BoxDist(Vector3 p)
-        {
-            Vector3 q = Quaternion.Inverse(item.rotation) * (p - item.position) - box.center;
-            Vector3 d = new Vector3(Mathf.Abs(q.x), Mathf.Abs(q.y), Mathf.Abs(q.z)) - box.extents;
-            return Vector3.Max(d, Vector3.zero).magnitude + Mathf.Min(Mathf.Max(d.x, Mathf.Max(d.y, d.z)), 0f);
-        }
-
-        /// <summary>손가락 i의 마디 j 선분과 상자 사이 가장 가까운 거리(m, 손가락 두께 뺌). 끝마디는 자식 뼈가 없어 둘째 마디 길이의 0.8배로 끝을 잡는다</summary>
-        float SegGap(int i, int j)
-        {
-            var b = fin[i, j]; if (b == null) return 9f;
-            Vector3 a = b.position, c;
-            if (b.childCount > 0) c = b.GetChild(0).position;
-            else
+            WristR = gR.Wrist; WristL = gL.Wrist;
+            if (e >= 0.999f && !gripLogged)
             {
-                var m = fin[i, 1]; if (m == null || m.childCount == 0) return 9f;
-                c = a + b.rotation * (Quaternion.Inverse(m.rotation) * (m.GetChild(0).position - m.position)) * 0.8f;
+                gripLogged = true;
+                GripInfo = $"돈 각 오른 {gR.Twist:0}° 왼 {gL.Twist:0}°(위팔 · 팔꿈치 · 손목이 나눔) · 자리 어긋남 {gR.Miss * 1000f:0}/{gL.Miss * 1000f:0}mm · 손끝에서 렌즈 가운데까지 최소 {LensGap(c, q) * 1000f:0}mm";
+                Debug.Log($"[사진기 쥔 손] {GripInfo} · 손목 꺾임 {WristR:0}°/{WristL:0}°");
             }
-            float best = Mathf.Min(BoxDist((a + c) * 0.5f), BoxDist(c));
-            if (j > 0) best = Mathf.Min(best, BoxDist(a));
-            return best - fingerR;
         }
 
-        /// <summary>첫 마디 방향 = 손가락 방향에서 손바닥 쪽으로 a0°, 둘째 마디 = a0+a1°, 끝마디는 클립 굽힘에 a2°를 더한다</summary>
-        void SetCurl(int i, float a0, float a1, float a2, Vector3 f, Vector3 n, float e)
+        Quaternion solvedHand; Vector3 solvedAt;
+        void HoldCamera(GripHand h, Vector3 c, Quaternion q, float e)
         {
-            Vector3 ax = Vector3.Cross(f, n);
-            for (int j = 0; j < 3; j++) if (fin[i, j] != null) fin[i, j].localRotation = keep[j];
-            for (int j = 0; j < 2; j++)
+            Vector3 P(float x, float y, float z) => c + q * new Vector3(h.side * x, y, z); // x는 그 손 쪽
+            h.Save();
+            Vector3 f = q * new Vector3(-h.side * Mathf.Tan(HandYaw * Mathf.Deg2Rad), Mathf.Tan(HandTilt * Mathf.Deg2Rad), 1f), n = q * new Vector3(-h.side, 0.12f, 0f);
+            h.Solve(P(BodyX + 0.019f, -0.004f, -0.026f), f, n, h.up.position + q * new Vector3(h.side * 0.45f, 0f, 0.05f) - Vector3.up * 0.6f);
+            const float fr = 0.0115f; // 손가락 반지름
+            h.Follow(0, P(BodyX + 0.004f, BodyTop + 0.016f, -0.004f), P(0.024f, BodyTop + fr, 0.004f), P(0.012f, BodyTop + fr, 0.006f));
+            for (int i = 1; i < 4; i++)
             {
-                var b = fin[i, j]; if (b == null || b.childCount == 0) continue;
-                Vector3 to = Quaternion.AngleAxis(j == 0 ? a0 : a0 + a1, ax) * f;
-                b.rotation = Quaternion.Slerp(b.rotation, Quaternion.FromToRotation(b.GetChild(0).position - b.position, to) * b.rotation, e);
+                float y = i == 1 ? 0.010f : i == 2 ? -0.006f : -0.020f;
+                h.Follow(i, P(BodyX + fr, y, BodyFront - 0.004f), P(BodyX + 0.002f, y, BodyFront + fr), P(0.024f, y, BodyFront + fr - 0.002f));
             }
-            if (fin[i, 2] != null) fin[i, 2].rotation = Quaternion.AngleAxis(a2 * e, ax) * fin[i, 2].rotation;
+            h.Follow(4, P(BodyX, -0.012f, BodyBack - 0.030f), P(0.030f, -0.008f, BodyBack - 0.0165f), P(0.010f, -0.004f, BodyBack - 0.0150f));
+            solvedHand = h.hand.rotation; solvedAt = h.hand.position;
+            h.Blend(e);
         }
 
-        /// <summary>g(x)가 0 이하가 되는 가장 작은 x를 [lo, hi]에서 찾는다(닿기 시작하는 굽힘). 끝까지 안 닿으면 hi</summary>
-        static float FirstTouch(System.Func<float, float> g, float lo, float hi)
+        /// <summary>앞으로 넘어온 손끝과 렌즈 가운데 사이 가장 가까운 거리(m, 사진기 앞면에서 본 거리)</summary>
+        float LensGap(Vector3 c, Quaternion q)
         {
-            if (g(lo) <= 0f) return lo;
-            if (g(hi) > 0f) return hi;
-            for (int k = 0; k < 11; k++) { float mid = (lo + hi) * 0.5f; if (g(mid) > 0f) lo = mid; else hi = mid; }
-            return hi;
-        }
-
-        void GripCamera(Vector3 f, Vector3 n, Vector3 top, float e)
-        {
-            var sb = new System.Text.StringBuilder();
-            int touch = 0;
-            for (int i = 0; i < 4; i++)
-            {
-                if (fin[i, 0] == null) continue;
-                for (int j = 0; j < 3; j++) if (fin[i, j] != null) keep[j] = fin[i, j].localRotation;
-                int fi = i;
-                // 1) 첫 마디: 사진기 손바닥 쪽 면에 닿을 때까지(최대 80°) 2) 둘째·끝마디: 앞면을 감아 닿을 때까지(최대 105°, 끝마디는 0.7배)
-                float a0 = FirstTouch(x => { SetCurl(fi, x, 0f, 0f, f, n, 1f); return SegGap(fi, 0); }, 0f, 80f);
-                // 2차 사진: 첫 마디만으로 닿으면 둘째 마디부터 곧게 뻗어 검지가 셔터 위로 떴다 → 첫 마디는 12° 덜 굽히고 둘째 마디부터 굽혀 닿게
-                a0 = Mathf.Max(0f, a0 - 12f);
-                float a1 = FirstTouch(x => { SetCurl(fi, a0, x, x * 0.7f, f, n, 1f); return Mathf.Min(SegGap(fi, 1), SegGap(fi, 2)); }, 0f, 105f);
-                SetCurl(i, a0, a1, a1 * 0.7f, f, n, 1f);
-                float gap = Mathf.Min(SegGap(i, 0), Mathf.Min(SegGap(i, 1), SegGap(i, 2)));
-                if (gap < 0.004f) touch++;
-                sb.Append($"{(i == 0 ? "검지" : i == 1 ? "중지" : i == 2 ? "약지" : "새끼")} {gap * 1000f:0}mm({a0:0}°+{a1:0}°) ");
-                if (e < 0.999f) SetCurl(i, a0, a1, a1 * 0.7f, f, n, e);
-            }
-            // 엄지: 사진기 뒷면(몸 쪽)을 받친다 — 기존 방향에서 상자 중심 쪽으로 닿을 때까지 돌린다
-            Vector3 center = item.position + item.rotation * box.center;
-            for (int j = 0; j < 3; j++)
-            {
-                var b = thumb[j]; if (b == null || b.childCount == 0) continue;
-                Vector3 baseTo = (n * (j == 0 ? 0.55f : 1f) + f * (j == 0 ? 0.6f : 0.35f) + top * 0.25f).normalized;
-                Vector3 toC = (center - b.position).normalized;
-                Quaternion q0 = b.rotation;
-                float tLo = 0f, tHi = 1f, t = 0f;
-                for (int k = 0; k < 8; k++)
-                {
-                    float mid = (tLo + tHi) * 0.5f;
-                    Vector3 to = Vector3.Slerp(baseTo, toC, mid);
-                    b.rotation = Quaternion.FromToRotation(b.GetChild(0).position - b.position, to) * b.rotation;
-                    float g = BoxDist(b.GetChild(0).position) - fingerR;
-                    b.rotation = q0;
-                    if (g > 0f) tLo = mid; else { tHi = mid; t = mid; }
-                }
-                if (t == 0f) t = tLo;
-                Vector3 toF = Vector3.Slerp(baseTo, toC, t);
-                b.rotation = Quaternion.Slerp(q0, Quaternion.FromToRotation(b.GetChild(0).position - b.position, toF) * q0, e);
-            }
-            float tg = thumb[2] != null && thumb[2].childCount > 0 ? BoxDist(thumb[2].GetChild(0).position) - fingerR : 9f;
-            GripContacts = touch;
-            GripInfo = $"닿은 손가락 {touch}/4 · {sb}· 엄지 끝 {tg * 1000f:0}mm · 사진기 {box.size.x * 100f:0.0}×{box.size.y * 100f:0.0}×{box.size.z * 100f:0.0}cm";
-            if (e >= 0.999f && !gripLogged) { gripLogged = true; Debug.Log("[사진기 쥔 손] " + GripInfo); }
+            float best = 9f;
+            foreach (var h in new[] { gR, gL }) for (int i = 1; i < 4; i++) { Vector3 p = Quaternion.Inverse(q) * (h.Tip(i) - c); best = Mathf.Min(best, new Vector2(p.x, p.y).magnitude); }
+            return best;
         }
     }
 }

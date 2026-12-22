@@ -167,4 +167,169 @@ namespace ShadowProtocol
             face.SetBlendShapeWeight(blinkIdx, Mathf.Clamp01(w) * 100f);
         }
     }
+
+    /// <summary>
+    /// 결말 첫 장면의 주인공 자세(2026-12-22 평가 "팔을 벌리고 뻣뻣하게 서 있다").
+    /// 놀이용 대기 동작 위에 몸 방향 · 짝다리 · 내린 왼팔 · 물건을 든 오른손 · 고개를 덧입힌다(대기 동작 · 자세 보정이 끝난 뒤에 돈다).
+    /// 오른손 물건: 서류 봉투(마더에게 맡긴다) 또는 전송 단말(모두에게 공개한다). 손바닥 위에 얹고 엄지로 누른다.
+    /// 장면이 끝나면 Remove로 떼고 몸 방향을 돌려놓는다. 놀이 중에는 붙지 않는다.
+    /// </summary>
+    [DefaultExecutionOrder(990)] // 해부학 지킴이(900) · 윤곽 빛(950) 뒤, 두건 흔들림(1000) 앞
+    public class EndingHeroPose : MonoBehaviour
+    {
+        /// <summary>고개: 숙임(+도) · 옆으로 돌림(+ = 오른쪽). 컷이 바꾼다</summary>
+        public float nod = 24f, turn;
+        public Transform item;
+        public bool phone;
+        public Transform Hand => hand[1];
+        public Transform Head => head;
+        /// <summary>물건을 든 손의 손가락 뿌리 가운데</summary>
+        public Vector3 Knuckle => (fin[0, 0].position + fin[3, 0].position) * 0.5f;
+        public Vector3 Forward => Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+
+        Animator an;
+        Transform hips, spine, chest, neck, head;
+        readonly Transform[] up = new Transform[2], low = new Transform[2], hand = new Transform[2], thigh = new Transform[2], shin = new Transform[2], foot = new Transform[2];
+        readonly Transform[,] fin = new Transform[4, 3];
+        readonly Transform[] thumb = new Transform[3];
+        float yaw; Quaternion rot0; GripHand grip2;
+        readonly System.Collections.Generic.List<Renderer> hidden = new System.Collections.Generic.List<Renderer>();
+
+        public static EndingHeroPose Attach(GameObject player, float yaw)
+        {
+            var an = player != null ? player.GetComponentInChildren<Animator>() : null;
+            if (an == null || !an.isHuman || an.GetBoneTransform(HumanBodyBones.RightIndexProximal) == null || an.GetBoneTransform(HumanBodyBones.RightLittleProximal) == null) return null;
+            var p = player.AddComponent<EndingHeroPose>();
+            p.an = an; p.yaw = yaw; p.rot0 = player.transform.rotation;
+            p.hips = an.GetBoneTransform(HumanBodyBones.Hips); p.spine = an.GetBoneTransform(HumanBodyBones.Spine); p.chest = an.GetBoneTransform(HumanBodyBones.Chest);
+            p.neck = an.GetBoneTransform(HumanBodyBones.Neck); p.head = an.GetBoneTransform(HumanBodyBones.Head);
+            for (int s = 0; s < 2; s++)
+            {
+                bool L = s == 0;
+                p.up[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                p.low[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+                p.hand[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+                p.thigh[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg);
+                p.shin[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg);
+                p.foot[s] = an.GetBoneTransform(L ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
+            }
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) p.fin[i, j] = an.GetBoneTransform(HumanBodyBones.RightIndexProximal + i * 3 + j);
+            for (int j = 0; j < 3; j++) p.thumb[j] = an.GetBoneTransform(HumanBodyBones.RightThumbProximal + j);
+            p.grip2 = GripHand.FromHumanoid(an, false, GripHand.HeroTipsR);
+            // 싸우던 끝이라 손에 칼이 남아 있어도 이 장면에서는 보이지 않게(손 뼈 아래 소품)
+            for (int s = 0; s < 2; s++)
+                foreach (var m in p.hand[s].GetComponentsInChildren<MeshRenderer>(true)) if (!m.forceRenderingOff) { m.forceRenderingOff = true; p.hidden.Add(m); }
+            player.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            return p;
+        }
+
+        public void Remove()
+        {
+            transform.rotation = rot0;
+            foreach (var m in hidden) if (m != null) m.forceRenderingOff = false;
+            enabled = false;
+            Destroy(this);
+        }
+
+        static void Aim(Transform b, Transform c, Vector3 dir)
+        {
+            if (b == null || c == null) return;
+            b.rotation = Quaternion.FromToRotation(c.position - b.position, dir) * b.rotation;
+        }
+
+        Vector3 FingerDir() => (Knuckle - hand[1].position).normalized;
+        Vector3 PalmDir() => Vector3.Cross(fin[3, 0].position - fin[0, 0].position, FingerDir()).normalized;
+
+        void LateUpdate()
+        {
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 f = Forward, r = Vector3.Cross(Vector3.up, f), u = Vector3.up;
+            float breath = Mathf.Sin(Time.time * 1.5f);
+
+            // 짝다리: 왼 다리에 무게, 오른 무릎은 조금 굽혀 앞으로. 발 방향은 그대로 두고, 낮아진 만큼 골반을 내린다
+            if (hips != null && foot[0] != null && foot[1] != null)
+            {
+                float y0 = Mathf.Min(foot[0].position.y, foot[1].position.y);
+                Quaternion fl = foot[0].rotation, fr = foot[1].rotation;
+                hips.rotation = Quaternion.AngleAxis(2.5f, f) * hips.rotation;
+                Aim(thigh[0], shin[0], -u - r * 0.02f + f * 0.02f); Aim(shin[0], foot[0], -u - r * 0.02f - f * 0.03f);
+                Aim(thigh[1], shin[1], -u + r * 0.10f + f * 0.20f); Aim(shin[1], foot[1], -u + r * 0.03f - f * 0.10f);
+                foot[0].rotation = fl; foot[1].rotation = Quaternion.AngleAxis(12f, u) * fr;
+                hips.position += u * (y0 - Mathf.Min(foot[0].position.y, foot[1].position.y));
+            }
+            // 어깨에 힘을 뺀 등: 살짝 숙이고 골반 기울기를 되돌린다
+            if (spine != null) spine.rotation = Quaternion.AngleAxis(-3f, f) * Quaternion.AngleAxis(4f + breath * 0.5f, r) * spine.rotation;
+            if (chest != null) chest.rotation = Quaternion.AngleAxis(3f, r) * chest.rotation;
+
+            // 왼팔: 몸 옆에 내리고 팔꿈치만 조금
+            Aim(up[0], low[0], -u - r * 0.20f - f * 0.03f);
+            Aim(low[0], hand[0], -u - r * 0.05f + f * 0.24f);
+
+            // 오른손: 물건을 배꼽 위 앞으로
+            Vector3 sh = up[1].position;
+            if (!phone && grip2 != null) HoldEnvelope(sh + f * 0.27f - r * 0.06f - u * (0.30f - breath * 0.003f), sh + r * 0.45f - u * 0.6f, f, r, u);
+            else HoldByHand(sh, f, r, u, breath);
+            if (neck != null) neck.rotation = Quaternion.AngleAxis(turn * 0.4f, u) * Quaternion.AngleAxis(nod * 0.4f, r) * neck.rotation;
+            if (head != null) head.rotation = Quaternion.AngleAxis(turn * 0.6f, u) * Quaternion.AngleAxis(nod * 0.6f + breath * 0.4f, r) * head.rotation;
+        }
+
+        /// <summary>
+        /// 서류 봉투를 집는다(2026-12-22, 평가 "봉투 위에 주먹이 얹혀 있고 봉투가 떠 보인다"): 엄지는 윗면, 네 손가락은 밑면에 붙여 뒤쪽 모서리를 문다.
+        /// 전에는 봉투가 손가락 뿌리에서 2cm만 물려 엄지 볼록살이 모서리에 얹힌 주먹처럼 보였다. 비틀림은 GripHand가 나눈다.
+        /// </summary>
+        void HoldEnvelope(Vector3 wrist, Vector3 pole, Vector3 f, Vector3 r, Vector3 u)
+        {
+            const float Half = 0.005f, Bite = 0.030f; // 봉투 두께 절반, 뒤 모서리가 손가락 뿌리보다 손바닥 쪽으로 들어온 길이(m)
+            const float Lift = 0.0235f;               // 손가락 뿌리 뼈 → 봉투 가운데(m)
+            Vector3 fd = (f * 0.90f - r * 0.35f + u * 0.10f).normalized, nd = u * 0.95f - r * 0.25f - f * 0.2f;
+            grip2.Solve(wrist + fd * (grip2.Knuckle - hand[1].position).magnitude, fd, nd, pole);
+            Vector3 fg = grip2.FingerDir, n = grip2.PalmDir, x = Vector3.Cross(n, fg), k = grip2.Knuckle;
+            for (int i = 0; i < 4; i++)
+            {   // 밑면: 손가락 반지름만큼 아래를 곧게
+                Vector3 lo = k + n * (Lift - Half - 0.0095f) + x * Vector3.Dot(fin[i, 0].position - k, x);
+                grip2.Follow(i, lo + fg * 0.03f, lo + fg * 0.14f);
+            }
+            float side = Vector3.Dot(thumb[0].position - k, x); float over = Lift + Half + 0.0135f; // 윗면 + 엄지 반지름
+            grip2.Follow(4, k - fg * (Bite + 0.012f) + n * (over + 0.0045f) + x * (side * 0.8f), k + n * over + x * (side * 0.55f), k + fg * 0.05f + n * over + x * (side * 0.35f));
+            if (item == null) return;
+            item.rotation = Quaternion.LookRotation(fg, n);
+            item.position = k + n * Lift + fg * (0.13f - Bite); // 봉투 뒤 모서리는 물건 기준 z −0.13
+        }
+
+        /// <summary>전송 단말(손바닥 위) 또는 손 뼈대를 못 읽은 모델의 봉투</summary>
+        void HoldByHand(Vector3 sh, Vector3 f, Vector3 r, Vector3 u, float breath)
+        {
+            Vector3 goal = phone ? sh + f * 0.30f - r * 0.10f - u * 0.20f : sh + f * 0.27f - r * 0.06f - u * 0.30f;
+            goal += u * (breath * 0.003f);
+            CharacterProceduralPose.TwoBoneIK(up[1], low[1], hand[1], goal, sh + r * 0.45f - u * 0.6f, 1f);
+            Quaternion q2 = hand[1].rotation;
+            Vector3 fd = (phone ? -r * 0.75f + f * 0.55f + u * 0.18f : f * 0.72f - r * 0.62f + u * 0.10f).normalized;
+            Vector3 nd = phone ? u * 0.78f - f * 0.55f : u * 0.95f - f * 0.25f;
+            Quaternion grip = Quaternion.LookRotation(fd, nd) * Quaternion.Inverse(Quaternion.LookRotation(FingerDir(), PalmDir())) * q2;
+            hand[1].rotation = grip;
+            if (grip2 != null) grip2.Settle(1f); // 비틀림을 어깨 · 팔꿈치 · 손목에 나눈다
+            Vector3 fg = FingerDir(), n = PalmDir(), top = (fin[0, 0].position - fin[3, 0].position).normalized;
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = 0f;
+                for (int j = 0; j < 3; j++)
+                {
+                    var b = fin[i, j]; if (b == null || b.childCount == 0) continue;
+                    ang += phone ? (j == 0 ? 8f : j == 1 ? 58f : 34f) : (j == 0 ? -2f : 1f); // 단말: 먼 모서리를 감는다 / 봉투: 밑을 받친다
+                    Aim(b, b.GetChild(0), Quaternion.AngleAxis(ang, Vector3.Cross(fg, n)) * fg);
+                }
+            }
+            for (int j = 0; j < 3; j++)
+            {   // 엄지는 윗면을 누른다
+                var b = thumb[j]; if (b == null || b.childCount == 0) continue;
+                Vector3 to = j == 0 ? fg * 0.45f + n * 0.75f + top * 0.45f : j == 1 ? fg * 0.85f + n * 0.25f + top * 0.15f : fg * 0.9f - n * 0.12f;
+                Aim(b, b.GetChild(0), to);
+            }
+            if (item != null)
+            {
+                item.rotation = phone ? Quaternion.LookRotation(top, n) : Quaternion.LookRotation(fg, n);
+                item.position = Knuckle + n * (phone ? 0.023f : 0.027f) + fg * (phone ? 0.012f : 0.075f);
+            }
+        }
+    }
 }

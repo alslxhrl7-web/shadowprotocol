@@ -71,6 +71,7 @@ namespace ShadowProtocol.EditorTools
             Bot("봇 HallQuiet(도구 없이 정면)", () => ShadowProtocolBotRoutes.HallQuiet()),
             Bot("봇 OfficeTools(사무동·도구)", () => ShadowProtocolBotRoutes.OfficeTools()),
             Bot("봇 CatwalkProbe(캣워크 적응 2회)", () => ShadowProtocolBotRoutes.CatwalkProbe(2)),
+            Probe("물건 쥔 손", () => ShadowProtocolHumanProbe.RunHands(), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report), // 2026-12-22 사진기 · 점토 통 손 확대(Captures/hands/)
             Probe("사람처럼 조작 19단계", () => ShadowProtocolHumanProbe.Run(), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("뛰어넘기·슬라이드", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Parkour(), new Vector3(-32.5f, 0.1f, 6f), 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("제자리 뛰어넘기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.StandVault(), ShadowProtocolHumanProbe.StandVaultStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
@@ -162,6 +163,8 @@ namespace ShadowProtocol.EditorTools
             // 2026-12-14: 소품·힌트 물건을 한 장씩 찍는다(Captures/props/)
             Probe("쪽지 카드 사진", () => ShadowProtocolNoteShot.Begin(), () => ShadowProtocolNoteShot.Step(), () => ShadowProtocolNoteShot.Report),
             // 2026-12-15 결말 장면 4종(유령 · 피의 밤 × 마더 · 공개)을 차례로 재생하며 Captures/endings/ 에 사진을 남긴다
+            // 2026-12-22 화면 안내 확인: 마지막 밤 결과 · 결말 선택 · 쪽지 카드 HUD 사진, 첫째 밤 시작 얼굴 연속 사진(Captures/final_result/). 저장값은 End에서 되돌린다
+            Probe("마지막 밤 결과 사진", () => ShadowProtocolFinalResultShots.BeginFinal(), () => ShadowProtocolFinalResultShots.StepFinal(), () => ShadowProtocolFinalResultShots.End()), Probe("마지막 밤 결과 사진(짧은 글)", () => ShadowProtocolFinalResultShots.BeginFinalShort(), () => ShadowProtocolFinalResultShots.StepFinal(), () => ShadowProtocolFinalResultShots.End()), Probe("첫째 밤 얼굴 사진", () => ShadowProtocolFinalResultShots.BeginFace(), () => ShadowProtocolFinalResultShots.StepFace(), () => ShadowProtocolFinalResultShots.End()),
             Probe("결말 장면 사진", () => ShadowProtocolEndingShots.Begin(), () => ShadowProtocolEndingShots.Step(), () => ShadowProtocolEndingShots.Report),
             Probe("소품 사진", () => { propShotsReport = ShadowProtocolPropShots.Run(); }, () => false, () => propShotsReport),
             // 2026-12-15 배경 교체 확인: Captures/cmd/bgshots.txt(없으면 기본 자리)에서 게임 조명 그대로 찍는다(Captures/bgshots/)
@@ -203,8 +206,10 @@ namespace ShadowProtocol.EditorTools
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("지상 암살", () => ShadowProtocolAssassinProbe.Ground("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+            Probe("지상 암살(반장)", () => ShadowProtocolAssassinProbe.Ground("반장"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("지상 암살(2.2m 뒤)", () => ShadowProtocolAssassinProbe.GroundFar("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("기절체 끌기", () => ShadowProtocolAssassinProbe.GroundDrag("Guard_West"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
+            Probe("기절체 끌기(반장)", () => ShadowProtocolAssassinProbe.GroundDrag("반장"), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
             Probe("공중 암살", () => ShadowProtocolAssassinProbe.Air("Guard_Center", new Vector3(4f, 3.25f, -9.9f), new Vector3(4f, 0.08f, -6.8f)), () => ShadowProtocolAssassinProbe.Running, () => ShadowProtocolAssassinProbe.Report),
         };
 

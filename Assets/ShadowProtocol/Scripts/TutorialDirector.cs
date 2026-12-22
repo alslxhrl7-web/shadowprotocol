@@ -13,6 +13,7 @@ namespace ShadowProtocol
         public float hintSeconds = 7f;
 
         float playTime, cooldown;
+        bool basicsChecked;
 
         void Start()
         {
@@ -31,14 +32,22 @@ namespace ShadowProtocol
 
         void Update()
         {
-            if (!GameManager.GameplayActive || player == null) return;
+            if (!GameManager.GameplayActive || player == null) { basicsChecked = false; return; } // 타이틀로 나갔다 다시 들어오면 밤이 바뀌었을 수 있다
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 싸우는 중엔 새 도움말을 띄우지 않는다
+            if (!basicsChecked)
+            {
+                // 2026-12-22: 첫째 밤을 끝내고 이어지는 작전(이어 하기 · 다음 밤)의 둘째 · 셋째 밤에서는 기초(이동 · 앉기 · 경비 표시)를 다시 알리지 않는다.
+                // 타이틀에서 이어 하기를 고르기 전에 Start가 이미 돌았으므로 플레이가 시작된 첫 프레임에 한 번 본다. 밤 고르기 연습 판(Campaign=false)은 그대로
+                basicsChecked = true;
+                if (Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.Campaign && Chapters.ChapterRunner.Active != Chapters.ChapterId.Night1Yard)
+                { Session.TutorialShown.Add("move"); Session.TutorialShown.Add("crouch"); Session.TutorialShown.Add("icons"); }
+            }
             float dt = Time.deltaTime;
             playTime += dt;
             cooldown -= dt;
             if (cooldown > 0f) return;
 
-            if (playTime > 1f && Try("move", "<b>이동</b>  WASD 이동 · 마우스로 시점 · 휠 카메라 거리\nShift 달리기(빠르지만 발소리가 크다)  ·  Space 뛰어넘기/슬라이딩  ·  P/Esc 일시정지")) return;
+            if (playTime > 1f && Try("move", "<b>이동</b>  WASD · 마우스로 시점\nShift 달리기(발소리가 크다) · Space 뛰어넘기\nEsc 일시정지에 조작표가 있다")) return;
 
             GuardAI nearest = null;
             float nd = float.MaxValue;
@@ -63,17 +72,17 @@ namespace ShadowProtocol
                 }
                 if (visible)
                 {
-                    if (Try("icons", "<b>경비 표시</b>  머리 위 구슬\n<color=#59F273>초록=순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n시야는 표시되지 않는다 — 경비의 얼굴 방향을 보고 피할 것. 화면 밖에서 경계 중인 경비는 가장자리에 방향이 표시된다.")) return;
+                    if (Try("icons", "<b>경비 머리 위 표시</b>\n<color=#59F273>초록 순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n얼굴이 향한 쪽을 피해 움직여라.")) return;
                 }
             }
 
-            if (playTime > 6f && nd < 20f && Try("crouch", "<b>앉기</b>  Ctrl 또는 C — 앉은 채 움직이면 앉아 걷기\n발소리가 나지 않고, 시야에 잘 걸리지 않는다. 환기구·덕트는 앉아서 지나간다.")) return;
+            if (playTime > 6f && nd < 20f && Try("crouch", "<b>앉기</b>  Ctrl 또는 C\n발소리가 나지 않고 눈에 덜 띈다.")) return;
 
             // 2026-12-21: 안내는 시간이 아니라 상황에 건다 — 숨기: 첫 경비가 12m 안에 올 때 / 휘파람: 길이 처음 막힐 때(경비가 길목에 서 있을 때)
             float maxSusp = 0f;
             foreach (var g in GuardAI.All) if (!g.IsKnockedOut) maxSusp = Mathf.Max(maxSusp, g.Suspicion);
             if ((nd < 12f || maxSusp > 0.12f) &&
-                Try("hide", "<b>숨기</b>  위쪽 탐지 게이지가 차면 들킨다.\n어두운 곳·컨테이너와 상자 뒤에 앉으면 게이지가 천천히 오르고, 시야에서 벗어나면 줄어든다.")) return;
+                Try("hide", "<b>숨기</b>  위쪽 막대가 다 차면 들킨다.\n어두운 곳이나 상자 뒤에 앉으면 천천히 찬다.")) return;
 
             bool blocked = false;
             foreach (var g in GuardAI.All)
@@ -82,7 +91,7 @@ namespace ShadowProtocol
                 if (!g.stationary && g.WaitTimer <= 0.5f) continue;
                 if (Vector3.Distance(g.transform.position, player.transform.position) < 14f) { blocked = true; break; }
             }
-            if (blocked && Try("whistle", "<b>휘파람</b>  Z — 가까운 경비를 지금 자리로 부른다\n숨은 채 불러 등 뒤를 잡거나, 길을 비킬 때 쓴다.")) return;
+            if (blocked && Try("whistle", "<b>휘파람</b>  Z — 가까운 경비를 부른다\n숨어서 불러 등 뒤를 잡거나 길을 비워라.")) return;
 
             // 2026-12-13: 브리핑을 줄인 대신 현장에서 알려 준다(고스트 비전)
             if (playTime > 25f && nd < 25f && Try("vision", "<b>고스트 비전</b>  Q 누르고 있기\n벽 너머 경비 · 목표 · 쪽지가 보인다.")) return;
@@ -95,7 +104,7 @@ namespace ShadowProtocol
                 Vector3 toPlayer = player.transform.position - nearest.transform.position;
                 toPlayer.y = 0f;
                 if (Vector3.Angle(nearest.transform.forward, toPlayer) > 100f &&
-                    Try("takedown", "<b>암살</b>  들키지 않은 경비의 등 뒤에서 [E] — <color=#FF6A5A>죽는다</color>. 맞서 싸워 벤 경비는 기절만 한다.\n[F]로 쓰러진 경비를 끌어 숨긴다. 발견되거나 무전에 답이 없으면 동료가 온다.")) return;
+                    Try("takedown", "<b>암살</b>  들키지 않은 경비의 등 뒤에서 [E] — <color=#FF6A5A>죽는다</color>. 죽인 수가 결말을 가른다.\n맞서 싸워 벤 경비는 기절만 한다. [F]로 끌어 숨겨라.")) return;
             }
         }
     }

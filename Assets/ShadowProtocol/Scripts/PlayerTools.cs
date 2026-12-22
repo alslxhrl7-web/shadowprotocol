@@ -457,14 +457,17 @@ namespace ShadowProtocol
             }
             else if (HasAssassinClip())
             {
-                g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f // 찔린 뒤 잠깐 붙잡혀 있다가 쓰러짐
+                // 2026-12-22: 찌르는 순간부터 무릎이 꺾인다(예전 +0.15초는 느린 화면 속에서 0.7초 가까이 꼿꼿이 서 있는 것으로 보였다)
+                g.FallDelay = hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + CrumpleDelay
                     : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
+                backStabNow = hasStandStab && !g.IsKnockedOut; // 2026-12-22: 서 있는 경비를 등 뒤에서 — 바짝 붙어 앞손으로 잡고 찌른다(AssassinRoutine)
+                g.Crumple = hasStandStab && !g.IsKnockedOut; // 뒤로 넘어가는 클립 대신 무릎부터 꺾여 옆으로 무너진다(이미 누운 몸은 그대로. 바닥에 눌러 찌르는 예전 클립은 쓰러짐 클립 그대로)
                 g.Kill();
                 // 2026-12-13: 등 뒤 판정을 2.4m로 넓혔다. 찌르기 클립은 약 1.5m 안에서 한 걸음에 붙는다 → 그보다 멀면 먼저 소리 없이 달려 붙는다
                 if (f.magnitude > ApproachStart) StartCoroutine(ApproachThenStab(g));
                 else StartCoroutine(GroundAssassinRoutine(g));
             }
-            else { g.FallDelay = TakedownDashTime + 0.06f; g.Kill(); StartCoroutine(TakedownRoutine(g)); }
+            else { g.FallDelay = TakedownDashTime + 0.06f; g.Crumple = !g.IsKnockedOut; g.Kill(); StartCoroutine(TakedownRoutine(g)); }
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
             if (GameManager.Instance != null) GameManager.Instance.RegisterKnockout();
             KillLedger.Kill(); // 2026-12-14: 칼 = 죽임(등 뒤 E·공중 암살). 위에서 g.Kill()로 죽은 경비 표시(IsDead)
@@ -510,8 +513,10 @@ namespace ShadowProtocol
             Vector3 side = FinisherDir(g, dist);
             // 판정(죽음)은 바로, 쓰러지는 모습은 찌르는 순간에(등 뒤 암살과 같은 방식)
             g.FallDelay = !clip ? TakedownDashTime + 0.06f
-                : hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + 0.15f
+                : hasStandStab ? ShadowProtocolStandStabTiming.ToImpact + CrumpleDelay
                 : ShadowProtocolAssassinTiming.ToImpact(ShadowProtocolAssassinTiming.GroundStartFrame, ShadowProtocolAssassinTiming.Speed);
+            g.Crumple = !clip || hasStandStab; // 2026-12-22: 무릎부터 꺾여 주인공 반대쪽 옆으로 무너진다
+            backStabNow = false; // 전투 마무리는 예전 그대로(붙지 않고 뻗어 찌른다)
             gc.MarkKilled();
             g.Kill();
             StartCoroutine(clip ? GroundAssassinRoutine(g, side) : TakedownRoutine(g, side));
@@ -523,6 +528,8 @@ namespace ShadowProtocol
         }
 
         const float TakedownDashTime = 0.2f;
+        /// <summary>서서 찌르기: 칼이 들어간 뒤 무릎이 꺾이기 시작할 때까지(초, 게임 시간)</summary>
+        const float CrumpleDelay = 0.03f;
         /// <summary>이보다 멀면(m) 찌르기 전에 달려 붙는다. 찌르기 클립이 한 걸음에 메우는 거리(예전 판정 1.6m 안쪽)</summary>
         const float ApproachStart = 1.5f;
 
@@ -615,6 +622,12 @@ namespace ShadowProtocol
         // ---------------- 칼끝 맞춤(2026-12-14 "빈 공간을 찌르지 않게") ----------------
         /// <summary>서서 찌르기 클립에서 찌르는 순간 칼끝이 주인공 발밑에서 앞으로 나간 거리(m). 처음 찌를 때 재고(그 전엔 NaN), 다음부터 설 자리를 이 값으로 정한다.</summary>
         static float stabReach = float.NaN;
+        /// <summary>등 뒤 암살(2026-12-22 손을 당겨 붙어 찌름)에서 잰 칼끝 거리. 전투 마무리와 팔 모양이 달라 따로 기억한다</summary>
+        static float stabReachBack = float.NaN;
+        /// <summary>클립 그대로(팔을 뻗음) 찌를 때 칼끝이 주인공 발밑에서 앞으로 나가는 거리(m, 2026-12-22 시험 기록: 중심 사이 0.98m − 겉면 0.36 + 깊이 0.07)</summary>
+        const float ClipStabReach = 0.69f;
+        /// <summary>지금 하는 지상 찌르기가 「서 있는 경비를 등 뒤에서」인가(TryTakedown이 켜고 CombatFinisher가 끈다)</summary>
+        bool backStabNow;
 
         /// <summary>from 쪽에서 본 경비 몸통 겉면 반지름(m): 앞뒤는 얇고 옆은 넓다(CombatSettings.stabTorsoRadiusFront·Side).
         /// 2026-12-14 사진 검수: 0.11/0.17은 장갑 입은 경비 겉면보다 작아, "칼끝 7cm 안"으로 맞추면 18cm 칼날이 통째로 묻히고 주먹이 허리띠에 닿았다</summary>
@@ -629,9 +642,16 @@ namespace ShadowProtocol
         }
 
         /// <summary>서서 찌르기에서 경비 중심까지 설 거리: 잰 칼끝 거리가 있으면 칼끝이 몸통 표면 안 stabDepth에 오게, 없으면 클립 기준값</summary>
-        static float StandStabDistance(GuardAI g, Vector3 seenFrom)
+        static float StandStabDistance(GuardAI g, Vector3 seenFrom, bool back = false)
         {
             float d0 = ShadowProtocolStandStabTiming.GuardDistance;
+            if (back)
+            {
+                // 등 뒤 암살: 칼 쥔 손을 당겨 두는 만큼 붙는다. 처음(아직 재지 않았을 때)에도 어림값으로 붙어 선다 — 찌르는 순간 크게 미끄러지지 않게
+                var S = CombatSettings.Current;
+                // 2026-12-22 7차: 칼이 경비 옆구리로 들어가므로(손목은 골반 앞 · 옆구리 바깥) 칼끝 거리로 설 자리를 정하지 않고 정한 거리에 선다
+                return Mathf.Clamp(S.backStabStandDistance, S.backStabMinDistance, d0 + 0.4f);
+            }
             if (float.IsNaN(stabReach)) return d0;
             return Mathf.Clamp(stabReach + TorsoRadius(g, seenFrom) - CombatSettings.Current.stabDepth, d0 - 0.2f, d0 + 0.4f);
         }
@@ -652,7 +672,7 @@ namespace ShadowProtocol
             {
                 // 서서 찌르기(2026-12-03): 처음부터 재생, 한 걸음 들어가며(클립 0~8) 경비 중심 0.67m 뒤로 붙고 13프레임에 찌른다
                 // 2026-12-14: 한 번 찌르고 나면 잰 칼끝 거리(stabReach)로 설 자리를 정해 칼끝이 몸통 안 stabDepth에 온다(첫 번째는 찌르는 순간 맞춤)
-                Vector3 at = g.transform.position + sideDir * StandStabDistance(g, sideDir);
+                Vector3 at = g.transform.position + sideDir * StandStabDistance(g, sideDir, backStabNow && !side.HasValue);
                 return AssassinRoutine(g, HAssassinGround, ShadowProtocolStandStabTiming.Speed, ShadowProtocolStandStabTiming.ToImpact, ShadowProtocolStandStabTiming.ToExit, at, 0f, 0f);
             }
             float s = ShadowProtocolAssassinTiming.Speed;
@@ -726,6 +746,8 @@ namespace ShadowProtocol
             if (pose != null) { pose.overlaySuppressed = trigger != 0; pose.clipTakedown = trigger != 0 && trigger == HAssassinGround; } // 클립이 자세를 맡는다(없으면 절차적 팔). clipTakedown: 지상만 발 고정을 천천히 놓음
             // 2026-12-14: 서서 찌르기는 칼이 들어갈 자리(몸통, 찌르는 쪽 표면)를 화면 가운데에 두고, 찌를 때 설 자리 기준으로 측면을 잡는다
             bool standStab = trigger != 0 && trigger == HAssassinGround && hasStandStab && hop <= 0f;
+            bool backStab = standStab && backStabNow; // 2026-12-22 등 뒤 암살 손맛(붙기 · 앞손 · 즉시 반응 · 피). 전투 마무리 · 공중 암살은 false
+            Transform woundBone = null; Vector3 woundLocal = Vector3.zero; Vector3 backStabOut = transform.right; Vector3 flankLocal = Vector3.zero; bool haveFlank = false; // 5차: 피가 튀어나갈 옆구리 바깥 방향 / 6차: 피가 나오는 옆구리 겉(상처 뼈 기준)
             if (standStab)
             {
                 Vector3 fromG = dest - g.transform.position; fromG.y = 0f;
@@ -736,8 +758,10 @@ namespace ShadowProtocol
                 bool draw = stabProps != null && !stabProps.Shown && CombatSettings.Current.stabDrawTime > 0.01f;
                 if (draw) propsAt = CombatSettings.Current.stabDrawTime * Mathf.Clamp01(CombatSettings.Current.stabDrawShowAt);
                 if (pose != null) pose.BeginStabAim(stabCenter, impact, draw);
+                if (pose != null && backStab) pose.BeginStabGrab(g.Combat != null && g.Combat.Pose != null ? g.Combat.Pose : g.GetComponentInChildren<CharacterProceduralPose>());
                 // 가까운 화면은 찌르는 순간까지 붙든다(느린 화면 속이라 실제 시간으로는 impact ÷ 배율쯤 — 예전 0.85초는 찌르기 전에 끝나 평소 화면으로 돌아갔다가 다시 잡혔다)
                 var ad = ActionDirector.Instance;
+                ad.CloseStab = backStab;
                 ad.Takedown(player, g, true, woundGuess, dest, impact / Mathf.Max(0.1f, ad.takedownSlowScale) + 0.4f);
             }
             else if (hop > 0f && face.HasValue)
@@ -746,7 +770,10 @@ namespace ShadowProtocol
                 Vector3 f0 = face.Value; f0.y = 0f; f0 = f0.sqrMagnitude > 0.001f ? f0.normalized : transform.forward;
                 Vector3 chest = dest + f0 * ShadowProtocolAssassinTiming.KnifeForward + Vector3.Cross(Vector3.up, f0) * ShadowProtocolAssassinTiming.KnifeRight + Vector3.up * 0.2f;
                 // 2026-12-21 4차: 뛰는 동안은 발판이 화면과 주인공 사이를 막았다(통과 점검 「카메라가 벽 뒤」 25틱) → 처음엔 예전 화면, 내려온 뒤에 앞쪽 옆 화면
-                ActionDirector.Instance.Takedown(player, g, trigger != 0);
+                // 2026-12-22: 예전 화면은 두 사람 가운데 2m 옆이라 뛰어내리는 주인공이 화면 밖이었다(컨테이너만 찍힘)
+                // → 뛰는 자리 · 내려앉을 자리 · 경비가 한 화면에 드는 먼 자리를 고른다(가리는 물건 · 역광을 점수로). 못 고르면 예전 화면
+                var adWide = ActionDirector.Instance;
+                if (!adWide.AirShot(player, g, transform.position, dest, adWide.takedownSlowSeconds + impact + 0.4f)) adWide.Takedown(player, g, trigger != 0);
                 airShotPending = true; airShotChest = chest; airShotForward = f0;
             }
             else ActionDirector.Instance.Takedown(player, g, trigger != 0);
@@ -834,15 +861,32 @@ namespace ShadowProtocol
                 Vector3 rightDir = Vector3.Cross(Vector3.up, fwd);
                 Vector3 reach = knifeTip - transform.position; reach.y = 0f;
                 float reachF = Vector3.Dot(reach, fwd);
-                if (reachF > 0.2f && reachF < 1.2f) stabReach = reachF; // 말이 되는 값만 기억
+                if (reachF > 0.2f && reachF < 1.2f) { if (backStab) stabReachBack = reachF; else stabReach = reachF; } // 말이 되는 값만 기억
                 Vector3 to = TorsoCenter(g, knifeTip.y) - knifeTip;
                 if (to.magnitude < 0.7f)
                 {
                     float radius = TorsoRadius(g, -fwd);
                     float gapF = Mathf.Clamp(Vector3.Dot(to, fwd) - (radius - CS.stabDepth), -CS.stabAlignMax, CS.stabAlignMax);
+                    if (backStab)
+                    {
+                        // 몸이 겹치지 않게: 중심 사이가 backStabMinDistance보다 가까워지지는 않는다
+                        Vector3 gd = g.transform.position - transform.position; gd.y = 0f;
+                        gapF = Mathf.Min(gapF, Mathf.Max(0f, Vector3.Dot(gd, fwd) - CS.backStabMinDistance));
+                    }
                     float lat = Vector3.Dot(to, rightDir);
                     float gapR = Mathf.Abs(lat) > 0.06f ? Mathf.Clamp(lat - Mathf.Sign(lat) * 0.06f, -0.12f, 0.12f) : 0f; // 칼끝이 몸통 가운데 6cm 안이면 그대로
                     Vector3 shift = fwd * gapF + rightDir * gapR;
+                    if (backStab)
+                    {
+                        // 7차: 칼은 옆구리로 비스듬히 들어간다 → 칼끝이 몸통 겉(그 방향 반지름 − stabDepth) 밖일 때만, 모자란 만큼 몸통 중심 쪽으로 옮긴다(안이면 그대로)
+                        Vector3 off = knifeTip - TorsoCenter(g, knifeTip.y); off.y = 0f;
+                        float outside = off.magnitude - (TorsoRadius(g, off) - CS.stabDepth);
+                        shift = outside > 0f && off.sqrMagnitude > 1e-6f ? Vector3.ClampMagnitude(-off.normalized * outside, CS.stabAlignMax) : Vector3.zero;
+                        Vector3 gd = g.transform.position - transform.position; gd.y = 0f;
+                        float room = Mathf.Max(0f, Vector3.Dot(gd, fwd) - CS.backStabMinDistance); // 몸이 겹치지 않게
+                        float sf = Vector3.Dot(shift, fwd); if (sf > room) shift -= fwd * (sf - room);
+                        gapF = Vector3.Dot(shift, fwd); gapR = Vector3.Dot(shift, rightDir);
+                    }
                     Debug.Log($"[ShadowProtocol] 찌르기 맞춤: 칼끝 거리 {reachF:0.00}m, 칼끝→몸통 중심 앞 {Vector3.Dot(to, fwd):0.00}m 옆 {lat:0.00}m, 겉면 반지름 {radius:0.00}m, 옮김 앞 {gapF:0.00} 옆 {gapR:0.00}");
                     if (shift.magnitude > 0.015f)
                     {
@@ -890,7 +934,7 @@ namespace ShadowProtocol
             if (g != null && hop <= 0f)
             {
                 var gPose = g.Combat != null ? g.Combat.Pose : g.GetComponentInChildren<CharacterProceduralPose>();
-                if (gPose != null) gPose.Wound(haveWound ? wound : g.transform.position + Vector3.up * 1.1f, transform.forward);
+                if (gPose != null) gPose.Wound(haveWound ? wound : g.transform.position + Vector3.up * 1.1f, transform.forward, false, backStab);
             }
             if (g != null)
             {
@@ -904,16 +948,67 @@ namespace ShadowProtocol
                 // 2026-12-21 가는 물줄기: 카메라 쪽으로 쏘면 조각이 점으로 보인다 → 화면을 가로지르게(카메라에서 본 옆, 주인공 몸 반대쪽) 위로 비스듬히, 칼이 들어온 쪽으로 조금 되뿜는다
                 Vector3 camSide = Vector3.Cross(Vector3.up, toCam.sqrMagnitude > 0.001f ? toCam.normalized : transform.right);
                 if (Vector3.Dot(camSide, -transform.forward) < 0f) camSide = -camSide; // 되뿜는 방향과 화면에서 같은 쪽으로
-                BloodFx.Spray(at, hop > 0f ? camSide * 0.8f + Vector3.up * 0.9f : camSide * 0.55f - transform.forward * 0.5f + Vector3.up * 0.6f);
+                Vector3 sprayDir = hop > 0f ? camSide * 0.8f + Vector3.up * 0.9f : camSide * 0.55f - transform.forward * 0.5f + Vector3.up * 0.6f;
+                // 2026-12-22 5차(실행 163934 사진: 붉은 방울이 주인공 도포 가슴 앞에 떠 보임): 등 뒤 암살은 주인공 쪽(뒤)으로 되뿜지 않는다.
+                // 상처(옆구리 뒤)에서 그 옆구리 바깥으로 튀어나와, 조금 경비 앞쪽 · 아래로 떨어진다. 주인공 몸에 들어온 방울은 BloodFx.AvoidBody가 지운다
+                Vector3 bloodOut = transform.right;
+                if (backStab)
+                {
+                    Vector3 gc0 = TorsoCenter(g, at.y);
+                    float lat0 = Vector3.Dot(at - gc0, transform.right);
+                    bloodOut = transform.right * (lat0 < -0.01f ? -1f : 1f); backStabOut = bloodOut;
+                    // 10차(실행 192542 · 194706 비교): 칼 든 손이 앞 · 바깥으로 옮겨져 피 길에 들어왔다 → 손 반대쪽(경비 앞쪽)으로 더 튀게
+                    sprayDir = transform.forward * CS.backStabBloodDir.x + bloodOut * CS.backStabBloodDir.y + Vector3.up * CS.backStabBloodDir.z;
+                    // 2026-12-22 6차(실행 171648 사진: 피 덩이가 주인공 도포 허리 앞에 그려짐): 상처는 경비 등 = 두 몸 사이 틈이라, 거기서 나온 방울이 카메라에서 주인공 앞에 보였다
+                    // → 피가 나오는 자리를 경비 옆구리 겉(가슴 중심에서 옆 반지름, 상처 높이)으로 옮긴다. 옷 얼룩은 실제 상처 자리 그대로
+                    Vector3 flank = gc0 + bloodOut * (TorsoRadius(g, bloodOut) * CS.backStabBloodFlank) - transform.forward * 0.04f; flank.y = at.y;
+                    // 7차(실행 173313 게임 화면: 피 덩이가 주인공 도포 허리 앞에 그려짐): 게임 카메라 → 피 자리 선이 주인공 몸(발밑 축에서 0.3m 안)을 지나면
+                    // 카메라에서 주인공 몸 너머라 도포와 겹쳐 보인다 → 경비 옆구리를 따라 앞쪽(경비 배 쪽)으로 옮기고, 경비 앞쪽으로 더 뿜는다
+                    var camB = Camera.main;
+                    if (camB != null)
+                    {
+                        Vector3 cp = camB.transform.position; cp.y = flank.y;
+                        Vector3 o = transform.position; o.y = flank.y;
+                        Vector3 dl = flank - cp; float tl = dl.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(o - cp, dl) / dl.sqrMagnitude) : 1f;
+                        if (tl < 0.97f && (cp + dl * tl - o).magnitude < 0.3f)
+                        {
+                            flank += transform.forward * 0.17f;
+                            sprayDir = transform.forward * CS.backStabBloodFrontDir.x + bloodOut * CS.backStabBloodFrontDir.y + Vector3.up * CS.backStabBloodFrontDir.z;
+                        }
+                    }
+                    at = flank;
+                    BloodFx.AvoidBody(transform, CS.backStabBloodAvoidRadius, CS.stabHitStop + CS.stabSlowSeconds + 2.5f);
+                }
+                BloodFx.ClearCoat();
+                BloodFx.Spray(at, sprayDir);
                 // 옷 얼룩: 상처 자리에 번진다(가슴 뼈를 따라간다)
                 var ga = g.GetComponentInChildren<Animator>();
                 Transform gChest = ga != null && ga.isHuman ? (ga.GetBoneTransform(HumanBodyBones.Chest) ?? ga.GetBoneTransform(HumanBodyBones.Spine)) : null;
-                if (haveWound && gChest != null) BloodFx.Stain(gChest, wound, hop > 0f ? Vector3.down : transform.forward, 0.26f);
+                if (haveWound && gChest != null) BloodFx.Stain(gChest, wound, hop > 0f ? Vector3.down : transform.forward, backStab ? CS.backStabStain : 0.26f);
+                // 2026-12-22 등 뒤 암살: 피 조각은 게임 시간으로 움직여, 정지(배율 0.03) · 느린 화면 동안 상처에 붙어 있어 안 보였다(평가 3차 「찌르는 순간과 직후에 피가 안 보인다」)
+                // → 그동안만 실제 시간으로 날게 하고, 찌르는 순간 실제 시간으로 짧게 이어 뿜는다
+                if (backStab)
+                {
+                    if (haveWound && gChest != null) { woundBone = gChest; woundLocal = gChest.InverseTransformPoint(wound); flankLocal = gChest.InverseTransformPoint(at); haveFlank = true; }
+                    BloodFx.BackStab(at, sprayDir, CS.stabHitStop + CS.stabSlowSeconds, CS.backStabSpurts, CS.backStabSpurtGap, CS.backStabFloorMark, CS.backStabFloorMarkSmall);
+                }
             }
 
             float rest = Mathf.Max(0.2f, exit - impact);
+            if (backStab && woundBone != null)
+            {
+                // 칼을 뺄 때(클립 30프레임쯤) 상처에서 한 번 더 조금 흐른다
+                yield return new WaitForSeconds(rest * 0.72f);
+                if (woundBone != null) BloodFx.Hit(woundBone.TransformPoint(haveFlank ? flankLocal : woundLocal), backStabOut * 0.7f + transform.forward * 0.1f - Vector3.up * 0.15f); // 5차: 주인공 쪽(뒤)이 아니라 옆구리 바깥 · 아래로
+                // 빠져나온 칼날에 피가 묻어 있다(칼을 집어넣을 때 지운다)
+                if (stabProps != null && stabProps.Shown && stabProps.KnifeTip(out Vector3 coatTip, out Vector3 coatDir))
+                    BloodFx.Coat(stabProps.transform, coatTip, coatDir, Mathf.Clamp(stabProps.BladeLength * 0.7f, 0.05f, 0.16f));
+                rest *= 0.28f;
+            }
             yield return new WaitForSeconds(rest);
+            if (backStab) ActionDirector.Instance.CloseStab = false;
             ShowStabProps(false);
+            BloodFx.ClearCoat();
             if (pose != null) { pose.overlaySuppressed = false; pose.clipTakedown = false; pose.EndStabAim(); }
             player.MotionLocked = false;
             player.ResetMotion();

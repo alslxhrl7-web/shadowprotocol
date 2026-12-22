@@ -29,7 +29,31 @@ namespace ShadowProtocol
         static BloodFx inst;
         static Texture2D splatTex;
 
-        ParticleSystem drops, mist;
+        ParticleSystem drops, mist, blobs;
+        // ---- 2026-12-22 평가 3차 「가늘고 검은 직선 몇 개로 보여 먼지나 머리카락 같다」 ----
+        // 방울 재질(Resources/SP_BloodDrop, 바탕색 0.36)은 어두운 창고에서 검게 읽혔다 → 복제해 바탕색을 밝은 붉은색으로(조명에 곱해지는 색이라 빛나 보이지는 않는다),
+        // 완전한 그늘에서 새까맣게만 보이지 않을 만큼만 아주 약한 붉은빛을 준다. 모양은 짧고 굵은 줄기(drops) + 크기가 제각각인 둥근 방울(blobs) + 잔 방울(mist).
+        static readonly Color DropColor = new Color(0.50f, 0.014f, 0.012f, 1f); // 4차 사진: 0.66은 밝은 등 아래에서 분홍빛으로 떴다
+        const float DropGlow = 0.012f;
+        Material dropMat;
+        // 실제 시간으로 날리기(등 뒤 암살: 정지 · 느린 화면 동안에도 피가 보이게). realUntil(실제 시각)까지 조각과 이어 뿜기 시계가 실제 시간으로 간다
+        float clock, realUntil; bool realOn;
+
+        /// <summary>지금부터 realSeconds초(실제 시간) 동안 피 조각이 실제 시간으로 난다(정지 · 느린 화면 속에서도 보이게). 「피 표현」이 꺼져 있으면 아무것도 안 한다</summary>
+        public static void RealTime(float realSeconds)
+        {
+            var b = Get();
+            if (b == null || realSeconds <= 0f) return;
+            b.realUntil = Mathf.Max(b.realUntil, Time.unscaledTime + realSeconds);
+            b.SetRealTime(true);
+        }
+
+        void SetRealTime(bool on)
+        {
+            realOn = on;
+            foreach (var ps in new[] { drops, blobs, mist })
+                if (ps != null) { var m = ps.main; m.useUnscaledTime = on; }
+        }
         Transform emitter; // 분사 위치·방향을 잡을 때 움직이는 것은 이것뿐(뿌리는 원점에 고정 — 데칼이 딸려 가지 않게)
 
         // ---- 색(sRGB 값. 조명에 곱해지는 바탕색이라 어두운 창고에서는 화면에 훨씬 어둡게 나온다) ----
@@ -159,17 +183,30 @@ namespace ShadowProtocol
             emitter = emitGo.transform;
 
             // 물줄기 조각: 속도 방향으로 길게 늘인 가는 조각(공 메시가 아니다). 중력으로 휘어 떨어지며 가늘어진다
-            drops = MakeSystem(emitGo, mat, sphere, 160, new Vector2(0.35f, 0.7f), new Vector2(2.2f, 4.8f), new Vector2(0.006f, 0.014f), 1.3f, 12f);
+            dropMat = new Material(mat) { name = "SP_BloodDropBright (runtime)" };
+            SPRender.SetColor(dropMat, DropColor);
+            if (dropMat.HasProperty("_Smoothness")) dropMat.SetFloat("_Smoothness", 0.85f);
+            if (DropGlow > 0f) SPRender.SetEmission(dropMat, new Color(DropGlow, DropGlow * 0.03f, DropGlow * 0.03f, 1f));
+            HDMaterial.ValidateMaterial(dropMat);
+            mat = dropMat; // 아래 조각 · 방울 · 안개가 모두 이 재질을 쓴다(웅덩이는 색 지도를 따로 쓴다)
+            drops = MakeSystem(emitGo, mat, sphere, 200, new Vector2(0.35f, 0.7f), new Vector2(2.2f, 4.8f), new Vector2(0.006f, 0.014f), 1.3f, 12f);
             var dr = emitGo.GetComponent<ParticleSystemRenderer>();
-            dr.renderMode = ParticleSystemRenderMode.Stretch;
-            dr.velocityScale = StreakPerSpeed; // 길이 = 너비 × lengthScale + 속도 × velocityScale
-            dr.lengthScale = StreakLength;
-            dr.cameraVelocityScale = 0f;
-            dr.mesh = null;
+            // 2026-12-22 3차 과제: 늘인 빌보드(Stretch)는 네모 판이라 굵게 하면 분홍 판 조각으로 보였다 → 공 메시를 날아가는 방향으로 길게 늘인 덩이(끝이 둥글다)로 바꾼다.
+            // 크기는 조각마다 RunSpurts가 정한다(굵기 × 굵기 × 길이), 방향은 속도를 따라간다(떨어지며 휜다)
+            dr.renderMode = ParticleSystemRenderMode.Mesh;
+            dr.mesh = sphere;
+            dr.alignment = ParticleSystemRenderSpace.Velocity;
+            var dmain = drops.main; dmain.startSize3D = true;
             // 안개: 아주 작은 입자가 넓게 퍼지고 공기 저항으로 금방 멈춰 사라진다(지름 3~7mm — 가까운 화면에서도 구슬로 안 보이게)
             var mistGo = new GameObject("BloodMist");
             mistGo.transform.SetParent(emitter, false);
-            mist = MakeSystem(mistGo, mat, sphere, 90, new Vector2(0.2f, 0.45f), new Vector2(0.4f, 1.6f), new Vector2(0.003f, 0.007f), 0.15f, 60f);
+            mist = MakeSystem(mistGo, mat, sphere, 90, new Vector2(0.2f, 0.45f), new Vector2(0.4f, 1.6f), new Vector2(0.004f, 0.011f), 0.15f, 60f);
+            // 둥근 방울: 크기가 제각각(이어 뿜기 RunSpurts가 줄기와 섞어 내보낸다). 중력으로 포물선을 그리며 떨어진다
+            var blobGo = new GameObject("BloodBlobs");
+            blobGo.transform.SetParent(emitter, false);
+            blobs = MakeSystem(blobGo, mat, sphere, 140, new Vector2(0.45f, 0.85f), new Vector2(1.5f, 3.5f), new Vector2(0.008f, 0.03f), 1.4f, 14f);
+            var bsol = blobs.sizeOverLifetime;
+            bsol.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(0.7f, 0.9f), new Keyframe(1f, 0.35f))); // 끝까지 방울로 남는다
             var lv = mist.limitVelocityOverLifetime;
             lv.enabled = true;
             lv.limit = new ParticleSystem.MinMaxCurve(100f); // 속도 제한은 쓰지 않고 공기 저항만
@@ -436,13 +473,15 @@ namespace ShadowProtocol
             emitter.SetPositionAndRotation(pos, Quaternion.LookRotation(dir.normalized));
         }
 
-        const float StreakPerSpeed = 0.032f, StreakLength = 3f; // 조각 길이 = 너비 × StreakLength + 속도 × StreakPerSpeed(초속 3m면 약 12cm)
+        // 2026-12-22: 0.032 · 3(초속 3m면 12cm 넘는 가는 직선)은 머리카락처럼 보였다 → 짧고 굵게(굵기 1.6배, 길이 = 너비 × 2 + 속도 × 0.016 — 초속 3m · 굵기 2cm면 약 9cm)
+        // 4차 사진: 굵기 1.6배는 네모난 붉은 판으로 보였다(늘인 조각은 네모 판이다) → 굵기 0.6배의 가는 짧은 줄기로 줄이고 둥근 방울이 주가 되게
+        const float StreakPerSpeed = 0.016f, StreakLength = 2f, StreakWidth = 0.7f; // 줄기 길이 = 굵기 × StreakLength + 속도 × StreakPerSpeed(굵기 8mm · 초속 3m면 약 6cm)
 
         /// <summary>seconds 동안 pos에서 dir 쪽으로 조각을 이어 뿜는다(SpurtStep마다 per개). 압력이 빠지듯 뒤로 갈수록 느려진다.</summary>
         void Spurt(Vector3 pos, Vector3 dir, float seconds, int per, float speedMin, float speedMax, float spreadDeg, float sizeMin, float sizeMax)
         {
             if (dir.sqrMagnitude < 0.001f) dir = Vector3.up;
-            var j = new SpurtJob { pos = pos, dir = dir.normalized, start = Time.time, end = Time.time + seconds, next = Time.time, per = per,
+            var j = new SpurtJob { pos = pos, dir = dir.normalized, start = clock, end = clock + seconds, next = clock, per = per,
                                    speedMin = speedMin, speedMax = speedMax, spread = Mathf.Tan(spreadDeg * Mathf.Deg2Rad), sizeMin = sizeMin, sizeMax = sizeMax };
             if (spurtCount < spurts.Length) spurts[spurtCount++] = j;
             else spurts[0] = j; // 꽉 차면 가장 먼저 것 자리를 쓴다
@@ -464,10 +503,22 @@ namespace ShadowProtocol
                         Vector3 d = (j.dir + Random.insideUnitSphere * j.spread).normalized;
                         ep.position = j.pos + Random.insideUnitSphere * 0.012f;
                         ep.velocity = d * (Random.Range(j.speedMin, j.speedMax) * pressure);
-                        ep.startSize = Random.Range(j.sizeMin, j.sizeMax);
+                        float sw = Random.Range(j.sizeMin, j.sizeMax) * StreakWidth;
+                        ep.startSize3D = new Vector3(sw, sw, sw * StreakLength + ep.velocity.magnitude * StreakPerSpeed);
                         ep.startLifetime = Random.Range(0.4f, 0.75f);
                         ep.applyShapeToPosition = false;
-                        drops.Emit(ep, 1);
+                        // 조각 수는 예전 그대로: 그 가운데 60%를 줄기 대신 둥근 방울로 내보낸다. 작은 것이 많고 큰 것은 드물게(줄기 굵기의 0.6~2배, 최대 2.6cm), 줄기보다 조금 느리고 넓게 흩어진다
+                        if (blobs == null || Random.value >= 0.6f) drops.Emit(ep, 1);
+                        else
+                        {
+                            float r = Random.value;
+                            Vector3 bd = (j.dir + Random.insideUnitSphere * (j.spread * 1.6f + 0.08f)).normalized;
+                            ep.position = j.pos + Random.insideUnitSphere * 0.015f;
+                            ep.velocity = bd * (Random.Range(j.speedMin, j.speedMax) * pressure * Random.Range(0.55f, 0.9f));
+                            ep.startSize = Mathf.Min(0.026f, j.sizeMax * Mathf.Lerp(0.6f, 2.0f, r * r * r));
+                            ep.startLifetime = Random.Range(0.45f, 0.85f);
+                            blobs.Emit(ep, 1);
+                        }
                     }
                     j.next += SpurtStep;
                 }
@@ -519,7 +570,7 @@ namespace ShadowProtocol
             if (decalMat == null || pendingCount >= pending.Length) return;
             int best = FindFloor(from + Vector3.up * 0.4f, 3.5f);
             if (best < 0) return;
-            pending[pendingCount++] = new Pending { at = Time.time + delay, pos = hits[best].point, normal = hits[best].normal, size = size };
+            pending[pendingCount++] = new Pending { at = clock + delay, pos = hits[best].point, normal = hits[best].normal, size = size };
         }
 
         /// <summary>start에서 아래로 쏴서 가장 가까운 바닥(위를 향한 면, 경비·주인공·움직이는 강체 충돌체 제외)의 hits 번호. 없으면 -1.</summary>
@@ -551,9 +602,11 @@ namespace ShadowProtocol
         /// <summary>옷 얼룩: 상처 바깥 8cm에서 몸 안쪽으로 22cm 깊이만 비춘다(뒤쪽 벽 · 바닥에 묻지 않게). bone의 자식이라 쓰러지는 몸을 따라간다.</summary>
         void PlaceStain(Transform bone, Vector3 pos, Vector3 into, float size)
         {
-            if (stainMat == null) return;
             if (into.sqrMagnitude < 0.001f) into = bone.forward;
             into.Normalize();
+            // 2026-12-22: 투사 얼룩은 경비 옷에서 사진 · 게임 화면에 보이지 않았다 → 몸 겉면을 따라 붙는 메시 얼룩을 먼저 만든다. 겉면을 못 찾을 때만 예전 투사 얼룩
+            if (PlaceStainMesh(bone, pos, into, size)) return;
+            if (stainMat == null) return;
             int i = nextStain;
             nextStain = (nextStain + 1) % MaxStains;
             var dp = stains[i];
@@ -581,6 +634,339 @@ namespace ShadowProtocol
             stainBorn[i] = Time.time; stainSize[i] = size;
             dp.enabled = decalsShown;
             if (!dp.gameObject.activeSelf) dp.gameObject.SetActive(true);
+        }
+
+        // ---------------------------------------------------------------- 옷 얼룩(메시, 2026-12-22)
+        // 상처 자리에서 칼이 들어간 방향으로 몸의 그 순간 겉면(스킨 메시를 한 번 구워서)을 찾아, 그 겉면을 따라 휘는 작은 얼룩 판(가장자리가 울퉁불퉁하고 아래로 흘러내린 모양)을 만든다.
+        // 불투명 재질이라 투명 정렬 · 데칼 설정과 상관없이 그려진다(웅덩이와 같은 방식). bone의 자식이라 쓰러지는 몸을 따라간다. 처음 55% 크기에서 StainGrow초에 걸쳐 번진다.
+        const int StainRings = 5, StainSegs = 20;
+        const float StainLift = 0.004f; // 겉면에서 띄우는 높이(m)
+        static readonly Color StainMeshColor = new Color(0.33f, 0.011f, 0.01f, 1f); // 4차 사진: 0.50 · 윤기 0.78은 분홍빛 판으로 떴다
+        readonly MeshRenderer[] stainMeshes = new MeshRenderer[MaxStains];
+        readonly float[] stainMeshBorn = new float[MaxStains];
+        int nextStainMesh;
+        Material stainMeshMat;
+        Mesh bakeTmp;
+        readonly System.Collections.Generic.List<Vector3> bakeVerts = new System.Collections.Generic.List<Vector3>();
+        readonly System.Collections.Generic.List<int> bakeTris = new System.Collections.Generic.List<int>();
+        readonly System.Collections.Generic.List<Vector3> nearTris = new System.Collections.Generic.List<Vector3>(); // 세 점씩(월드)
+
+        /// <summary>선(o → d, 길이 maxT)이 nearTris와 만나는 가장 가까운 점. 없으면 false. n = 그 면의 법선(선을 마주 보는 쪽)</summary>
+        bool RayNear(Vector3 o, Vector3 d, float maxT, out Vector3 p, out Vector3 n)
+        {
+            float best = maxT; p = Vector3.zero; n = -d; bool hit = false;
+            for (int i = 0; i + 2 < nearTris.Count; i += 3)
+            {
+                Vector3 a = nearTris[i], e1 = nearTris[i + 1] - a, e2 = nearTris[i + 2] - a;
+                Vector3 h = Vector3.Cross(d, e2);
+                float det = Vector3.Dot(e1, h);
+                if (det > -1e-9f && det < 1e-9f) continue;
+                float inv = 1f / det;
+                Vector3 s = o - a;
+                float u = Vector3.Dot(s, h) * inv;
+                if (u < 0f || u > 1f) continue;
+                Vector3 q = Vector3.Cross(s, e1);
+                float v = Vector3.Dot(d, q) * inv;
+                if (v < 0f || u + v > 1f) continue;
+                float t = Vector3.Dot(e2, q) * inv;
+                if (t <= 1e-4f || t >= best) continue;
+                best = t; hit = true; p = o + d * t;
+                n = Vector3.Cross(e1, e2).normalized; if (Vector3.Dot(n, d) > 0f) n = -n;
+            }
+            return hit;
+        }
+
+        bool PlaceStainMesh(Transform bone, Vector3 pos, Vector3 into, float size)
+        {
+            var root = bone.GetComponentInParent<Animator>();
+            if (root == null || dropMat == null || size < 0.02f) return false;
+            float reach = size * 0.5f + 0.2f;
+            nearTris.Clear();
+            if (bakeTmp == null) bakeTmp = new Mesh { name = "BloodStainBake (runtime)" };
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (smr == null || !smr.enabled || smr.sharedMesh == null) continue;
+                if ((smr.bounds.ClosestPoint(pos) - pos).sqrMagnitude > reach * reach) continue;
+                smr.BakeMesh(bakeTmp, true);
+                bakeTmp.GetVertices(bakeVerts);
+                if (bakeVerts.Count == 0) continue;
+                Matrix4x4 m = smr.transform.localToWorldMatrix;
+                Vector3 lp = smr.transform.InverseTransformPoint(pos);
+                float lr = reach / Mathf.Max(1e-4f, Mathf.Min(smr.transform.lossyScale.x, Mathf.Min(smr.transform.lossyScale.y, smr.transform.lossyScale.z)));
+                float lr2 = lr * lr;
+                for (int sub = 0; sub < bakeTmp.subMeshCount; sub++)
+                {
+                    if (bakeTmp.GetTopology(sub) != MeshTopology.Triangles) continue;
+                    bakeTmp.GetTriangles(bakeTris, sub);
+                    for (int i = 0; i + 2 < bakeTris.Count; i += 3)
+                    {
+                        Vector3 a = bakeVerts[bakeTris[i]];
+                        if ((a - lp).sqrMagnitude > lr2) continue;
+                        nearTris.Add(m.MultiplyPoint3x4(a)); nearTris.Add(m.MultiplyPoint3x4(bakeVerts[bakeTris[i + 1]])); nearTris.Add(m.MultiplyPoint3x4(bakeVerts[bakeTris[i + 2]]));
+                    }
+                }
+            }
+            // 겉면을 못 읽으면(읽기 꺼진 메시 등) 상처 자리에 칼 방향을 마주 보는 평평한 얼룩으로 붙인다
+            Vector3 P = pos, N = -into;
+            bool surf = nearTris.Count >= 9 && RayNear(pos - into * 0.4f, into, 0.9f, out P, out N);
+            if (!surf) { nearTris.Clear(); P = pos; N = -into; }
+
+            // 얼룩 판: 가운데 + 고리 StainRings개 × StainSegs. 가장자리 반지름은 각도마다 다르고, 아래쪽으로 길게 흘러내린다
+            Vector3 U = Vector3.Cross(N, Vector3.up); if (U.sqrMagnitude < 1e-4f) U = Vector3.Cross(N, Vector3.forward); U.Normalize();
+            Vector3 V = Vector3.Cross(N, U); // 겉면 위에서 아래쪽(중력) 방향
+            if (V.y > 0f) V = -V;
+            int seed = Random.Range(0, 1000);
+            int vc = 1 + StainRings * StainSegs;
+            var verts = new Vector3[vc]; var norms = new Vector3[vc]; var uvs = new Vector2[vc];
+            Vector3 lP = bone.InverseTransformPoint(P + N * StainLift);
+            verts[0] = Vector3.zero; norms[0] = bone.InverseTransformDirection(N); uvs[0] = new Vector2(0.5f, 0.5f);
+            for (int s = 0; s < StainSegs; s++)
+            {
+                float th = s * Mathf.PI * 2f / StainSegs;
+                Vector3 dir = U * Mathf.Cos(th) + V * Mathf.Sin(th);
+                float down = Mathf.Max(0f, Vector3.Dot(dir, V));
+                float edge = size * 0.5f * (0.62f + 0.38f * ValueNoise(s * 0.9f, seed * 0.37f, seed, StainSegs)) * (1f + 0.9f * down * down * down * (0.5f + ValueNoise(s * 2.3f, 7.1f, seed + 5, StainSegs)));
+                Vector3 prev = P + N * StainLift, prevN = N;
+                for (int r = 1; r <= StainRings; r++)
+                {
+                    Vector3 q = P + dir * (edge * r / StainRings);
+                    Vector3 hp, hn;
+                    if (!surf) { prev = q + N * StainLift; prevN = N; }
+                    else if (RayNear(q + N * 0.12f, -N, 0.3f, out hp, out hn) && Vector3.Dot(hn, N) > 0.2f) { prev = hp + hn * StainLift; prevN = hn; }
+                    int vi = 1 + (r - 1) * StainSegs + s;
+                    verts[vi] = bone.InverseTransformPoint(prev) - lP;
+                    norms[vi] = bone.InverseTransformDirection(prevN);
+                    uvs[vi] = new Vector2(0.5f + 0.5f * Mathf.Cos(th) * r / StainRings, 0.5f + 0.5f * Mathf.Sin(th) * r / StainRings);
+                }
+            }
+            var tri = new int[StainSegs * 3 + (StainRings - 1) * StainSegs * 6];
+            int ti = 0;
+            for (int s = 0; s < StainSegs; s++)
+            {
+                int s1 = (s + 1) % StainSegs;
+                tri[ti++] = 0; tri[ti++] = 1 + s; tri[ti++] = 1 + s1;
+                for (int r = 1; r < StainRings; r++)
+                {
+                    int a = 1 + (r - 1) * StainSegs + s, b = 1 + (r - 1) * StainSegs + s1, c = 1 + r * StainSegs + s, d = 1 + r * StainSegs + s1;
+                    tri[ti++] = a; tri[ti++] = c; tri[ti++] = b;
+                    tri[ti++] = b; tri[ti++] = c; tri[ti++] = d;
+                }
+            }
+            StainMat();
+            int k = nextStainMesh; nextStainMesh = (nextStainMesh + 1) % MaxStains;
+            var mr = stainMeshes[k];
+            if (mr == null)
+            {
+                var go = new GameObject("BloodStainMesh");
+                go.AddComponent<MeshFilter>().sharedMesh = new Mesh { name = "BloodStainMesh (runtime)" };
+                mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = stainMeshMat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                stainMeshes[k] = mr;
+            }
+            var mesh = mr.GetComponent<MeshFilter>().sharedMesh;
+            mesh.Clear();
+            mesh.vertices = verts; mesh.normals = norms; mesh.uv = uvs; mesh.triangles = tri;
+            mesh.RecalculateBounds();
+            mr.transform.SetParent(bone, false);
+            mr.transform.localPosition = lP; mr.transform.localRotation = Quaternion.identity; mr.transform.localScale = Vector3.one * 0.55f;
+            stainMeshBorn[k] = Time.time;
+            mr.enabled = decalsShown;
+            if (!mr.gameObject.activeSelf) mr.gameObject.SetActive(true);
+            return true;
+        }
+
+        Material StainMat()
+        {
+            if (stainMeshMat != null) return stainMeshMat;
+            stainMeshMat = new Material(dropMat) { name = "SP_BloodStainMesh (runtime)" };
+            SPRender.SetColor(stainMeshMat, StainMeshColor);
+            if (stainMeshMat.HasProperty("_Smoothness")) stainMeshMat.SetFloat("_Smoothness", 0.55f); // 젖은 윤기(약하게)
+            if (stainMeshMat.HasProperty("_SupportDecals")) stainMeshMat.SetFloat("_SupportDecals", 0f);
+            if (stainMeshMat.HasProperty("_DoubleSidedEnable")) stainMeshMat.SetFloat("_DoubleSidedEnable", 1f); // 감는 방향과 상관없이 그려지게
+            HDMaterial.ValidateMaterial(stainMeshMat);
+            return stainMeshMat;
+        }
+
+        // ---------------------------------------------------------------- 등 뒤 암살: 실제 시간으로 이어 뿜기(2026-12-22, PlayerTools의 코루틴에서 옮김)
+        int burstLeft, burstDone; float burstNext, burstGap, burstMark, burstMarkSmall; Vector3 burstAt, burstDir;
+
+        /// <summary>등 뒤 암살의 찌르는 순간: realSeconds초(실제 시간) 동안 피가 실제 시간으로 날고, 처음에 spurts번(gap초 간격, 실제 시간) 작게 이어 뿜는다.
+        /// 두 번째 뿜을 때 바닥에 작은 핏자국 두 개(상처 아래 지름 floorMark, 튄 쪽 floorMarkSmall — 0이면 없음). 「피 표현」이 꺼져 있으면 아무것도 안 한다</summary>
+        public static void BackStab(Vector3 at, Vector3 dir, float realSeconds, int spurts, float gap, float floorMark, float floorMarkSmall)
+        {
+            var b = Get();
+            if (b == null || dir.sqrMagnitude < 1e-6f) return;
+            RealTime(Mathf.Max(0.1f, realSeconds));
+            b.burstAt = at; b.burstBegan = Time.unscaledTime; b.burstDir = dir; b.burstLeft = Mathf.Clamp(spurts, 0, 10); b.burstDone = 0;
+            b.burstGap = Mathf.Max(0.01f, gap); b.burstNext = Time.unscaledTime; b.burstMark = floorMark; b.burstMarkSmall = floorMarkSmall;
+            b.RunBurst();
+        }
+
+        void RunBurst()
+        {
+            int guard = 0;
+            while (burstLeft > 0 && Time.unscaledTime >= burstNext && guard++ < 3)
+            {
+                Vector3 side = Vector3.Cross(Vector3.up, burstDir); side = side.sqrMagnitude > 1e-6f ? side.normalized : Vector3.right;
+                // 한 방향으로 좁게 모아 줄기로 읽히게(양옆으로 나누면 절반은 두 몸 뒤에 가린다)
+                EmitHit(burstAt, burstDir + side * Random.Range(-0.07f, 0.07f) + Vector3.up * Random.Range(-0.06f, 0.08f));
+                if (burstDone == 1)
+                {
+                    // 바닥 핏자국: 상처 아래와 튄 쪽에 작게 고인다(몸 아래 큰 웅덩이는 GuardStatusIndicator가 쓰러진 뒤에 만든다)
+                    Vector3 flat = new Vector3(burstDir.x, 0f, burstDir.z); flat = flat.sqrMagnitude > 1e-6f ? flat.normalized : side;
+                    if (burstMark > 0.01f) PlacePool(burstAt + flat * 0.12f, burstMark, 1.2f, null);
+                    if (burstMarkSmall > 0.01f) PlacePool(burstAt + flat * 0.55f + side * 0.12f, burstMarkSmall, 0.8f, null);
+                }
+                burstDone++; burstLeft--; burstNext += burstGap;
+            }
+        }
+
+        // ---------------------------------------------------------------- 주인공 몸에 닿은 방울 지우기(2026-12-22 5차)
+        // 실행 163934 사진: 등 뒤 암살에서 되튄 붉은 방울이 주인공 도포 앞에 흩어져 공중에 뜬 것처럼 보였다(입자는 몸과 부딪히지 않는다).
+        // → 지정한 실제 시간 동안 주인공 몸 둘레(발밑 기준: 옆으로 radius, 앞으로 radius × 1.2, 키 1.9m)에 들어온 방울은 바로 없앤다(옷에 스며든 것처럼)
+        Transform avoidRoot; Vector3 avoidFwd; float avoidRadius, avoidUntil;
+        /// <summary>AvoidBody로 지운 방울 수(시험 기록용, 누적)</summary>
+        public static int AvoidKilled;
+        ParticleSystem.Particle[] avoidBuf;
+
+        /// <summary>realSeconds초(실제 시간) 동안 body(주인공 뿌리) 몸 둘레에 들어온 피 방울을 지운다. 몸 앞쪽 경계는 지금 body가 보는 방향 기준</summary>
+        public static void AvoidBody(Transform body, float radius, float realSeconds)
+        {
+            var b = Get();
+            if (b == null || body == null || radius <= 0.01f) return;
+            b.avoidRoot = body; b.avoidRadius = radius; b.avoidUntil = Time.unscaledTime + Mathf.Max(0.1f, realSeconds);
+            Vector3 f = body.forward; f.y = 0f; b.avoidFwd = f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.forward;
+        }
+
+        // 시험 기록용(2026-12-22 8차): 살아 있는 피 방울과 인물 몸(뼈 마디를 둥근 막대로 본 것: 몸통 0.15m · 머리 0.12 · 다리(도포 자락 포함) 0.14 · 팔 0.06 · 손 0.05) 사이 가장 짧은 거리(m). 방울이 없으면 무한대
+        static readonly (HumanBodyBones a, HumanBodyBones b, float r)[] BodySegs =
+        {
+            (HumanBodyBones.Hips, HumanBodyBones.Spine, 0.15f), (HumanBodyBones.Spine, HumanBodyBones.Chest, 0.15f), (HumanBodyBones.Chest, HumanBodyBones.Neck, 0.15f), (HumanBodyBones.Neck, HumanBodyBones.Head, 0.08f),
+            (HumanBodyBones.Head, HumanBodyBones.Head, 0.12f),
+            (HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, 0.06f), (HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, 0.05f), (HumanBodyBones.LeftHand, HumanBodyBones.LeftHand, 0.05f),
+            (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, 0.06f), (HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, 0.05f), (HumanBodyBones.RightHand, HumanBodyBones.RightHand, 0.05f),
+            (HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, 0.14f), (HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, 0.12f),
+            (HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, 0.14f), (HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, 0.12f),
+        };
+        /// <summary>시험 기록용(10차): 마지막 MinGapToBody에서 가장 가까웠던 뼈 마디 번호와 방울 자리</summary>
+        public static int MinGapSeg = -1; public static Vector3 MinGapDrop;
+        public static string SegName(int i) => i >= 0 && i < BodySegs.Length ? $"{BodySegs[i].a}~{BodySegs[i].b}" : "-";
+        float burstBegan = -99f;
+        /// <summary>시험 기록용(10차): 방금(실제 0.5초 안) 시작한 등 뒤 암살 피의 시작 자리 · 방향</summary>
+        public static bool BurstStart(out Vector3 at, out Vector3 dir)
+        {
+            at = inst != null ? inst.burstAt : Vector3.zero; dir = inst != null ? inst.burstDir : Vector3.zero;
+            return inst != null && inst.burstDone > 0 && Time.unscaledTime - inst.burstBegan < 0.5f;
+        }
+        public static float MinGapToBody(Animator body)
+        {
+            MinGapSeg = -1;
+            if (inst == null || body == null || !body.isHuman) return float.PositiveInfinity;
+            var segA = new Vector3[BodySegs.Length]; var segB = new Vector3[BodySegs.Length]; var ok = new bool[BodySegs.Length];
+            for (int i = 0; i < BodySegs.Length; i++)
+            {
+                Transform ta = body.GetBoneTransform(BodySegs[i].a), tb = body.GetBoneTransform(BodySegs[i].b);
+                if (ta == null) continue; if (tb == null) tb = ta;
+                segA[i] = ta.position; segB[i] = tb.position; ok[i] = true;
+            }
+            float best = float.PositiveInfinity;
+            foreach (var ps in new[] { inst.drops, inst.blobs, inst.mist })
+            {
+                if (ps == null || ps.particleCount == 0) continue;
+                if (inst.avoidBuf == null || inst.avoidBuf.Length < ps.main.maxParticles) inst.avoidBuf = new ParticleSystem.Particle[Mathf.Max(256, ps.main.maxParticles)];
+                int n = ps.GetParticles(inst.avoidBuf);
+                for (int k = 0; k < n; k++)
+                {
+                    if (inst.avoidBuf[k].remainingLifetime <= 0f) continue;
+                    Vector3 p = inst.avoidBuf[k].position;
+                    for (int i = 0; i < BodySegs.Length; i++)
+                    {
+                        if (!ok[i]) continue;
+                        Vector3 ab = segB[i] - segA[i]; float t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector3.Dot(p - segA[i], ab) / ab.sqrMagnitude) : 0f;
+                        float d = (p - (segA[i] + ab * t)).magnitude - BodySegs[i].r;
+                        if (d < best) { best = d; MinGapSeg = i; MinGapDrop = p; }
+                    }
+                }
+            }
+            return best;
+        }
+
+        void KillInBody(ParticleSystem ps)
+        {
+            if (ps == null || ps.particleCount == 0) return;
+            if (avoidBuf == null || avoidBuf.Length < ps.main.maxParticles) avoidBuf = new ParticleSystem.Particle[Mathf.Max(256, ps.main.maxParticles)];
+            int n = ps.GetParticles(avoidBuf);
+            Vector3 o = avoidRoot.position, r = Vector3.Cross(Vector3.up, avoidFwd);
+            bool any = false;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 d = avoidBuf[i].position - o;
+                if (d.y < -0.05f || d.y > 1.9f) continue;
+                float fw = Vector3.Dot(d, avoidFwd), lat = Vector3.Dot(d, r);
+                // 6차: 앞 경계 0.6배(0.18m)는 도포 자락이 앞으로 퍼진 허리 아래를 못 덮었다 → 1.2배(0.36m). 피가 나오는 자리(경비 옆구리, 발밑에서 앞 0.6m 안팎)는 이 밖이다
+                if (Mathf.Abs(lat) < avoidRadius && fw < avoidRadius * 1.2f && fw > -avoidRadius * 0.8f) { avoidBuf[i].remainingLifetime = 0f; any = true; AvoidKilled++; }
+            }
+            if (any) ps.SetParticles(avoidBuf, n);
+        }
+
+        // ---------------------------------------------------------------- 칼날에 묻은 피(2026-12-22)
+        Transform coat;
+
+        /// <summary>칼날에 피를 묻힌다: blade(칼 소품)의 자식으로, 칼끝 tip에서 손잡이 쪽으로 length만큼 날을 감싸는 얇은 피막. ClearCoat로 지운다(칼을 집어넣을 때)</summary>
+        public static void Coat(Transform knifeRoot, Vector3 tip, Vector3 dir, float length)
+        {
+            var b = Get();
+            if (b == null || knifeRoot == null || b.dropMat == null || dir.sqrMagnitude < 1e-6f || length < 0.01f) return;
+            dir.Normalize();
+            // 칼 메시: 칼끝을 품은 가장 작은 메시
+            MeshRenderer knife = null; float bestVol = float.MaxValue;
+            foreach (var r in knifeRoot.GetComponentsInChildren<MeshRenderer>(false))
+            {
+                if (b.coat != null && r.transform == b.coat) continue;
+                var bb = r.bounds; bb.Expand(0.03f);
+                if (!bb.Contains(tip)) continue;
+                float vol = bb.size.x * bb.size.y * bb.size.z;
+                if (vol < bestVol) { bestVol = vol; knife = r; }
+            }
+            if (knife == null) return;
+            // 날의 얇은 쪽: 메시 축 셋 가운데 날 방향과 가장 나란한 것을 빼고, 남은 둘 중 크기가 작은 축
+            Vector3 thin = Vector3.Cross(dir, Vector3.up); float width = 0.022f;
+            var mf = knife.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+            {
+                Transform kt = knife.transform;
+                Vector3 e = Vector3.Scale(mf.sharedMesh.bounds.size, kt.lossyScale);
+                Vector3[] ax = { kt.right, kt.up, kt.forward }; float[] ex = { Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z) };
+                int along = 0;
+                for (int i = 1; i < 3; i++) if (Mathf.Abs(Vector3.Dot(ax[i], dir)) > Mathf.Abs(Vector3.Dot(ax[along], dir))) along = i;
+                int a1 = (along + 1) % 3, a2 = (along + 2) % 3;
+                int th = ex[a1] <= ex[a2] ? a1 : a2, wd = th == a1 ? a2 : a1;
+                thin = ax[th]; width = Mathf.Clamp(ex[wd] * 0.7f, 0.012f, 0.03f);
+            }
+            thin = Vector3.ProjectOnPlane(thin, dir);
+            if (thin.sqrMagnitude < 1e-6f) thin = Vector3.Cross(dir, Vector3.right);
+            if (b.coat == null)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                go.name = "BloodCoat";
+                var col = go.GetComponent<Collider>(); if (col != null) Destroy(col);
+                var mr = go.GetComponent<MeshRenderer>();
+                mr.sharedMaterial = b.StainMat();
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                b.coat = go.transform;
+            }
+            // 날을 감싸는 납작한 피막: 길이 length, 너비는 날보다 좁게, 두께 7mm(날 면 위로 살짝 도드라진다)
+            b.coat.SetParent(null, false);
+            b.coat.SetPositionAndRotation(tip - dir * (length * 0.5f), Quaternion.LookRotation(dir, thin.normalized));
+            b.coat.localScale = new Vector3(width, 0.007f, length);
+            b.coat.SetParent(knife.transform, true);
+            b.coat.gameObject.SetActive(true);
+        }
+
+        public static void ClearCoat()
+        {
+            if (inst != null && inst.coat != null) inst.coat.gameObject.SetActive(false);
         }
 
         bool PlacePool(Vector3 from, float size, float growTime, Transform body)
@@ -701,10 +1087,17 @@ namespace ShadowProtocol
             float now = Time.time;
             bool show = GameSettings.Blood;
             if (!show) { pendingCount = 0; spurtCount = 0; }
-            RunSpurts(now);
+            // 이어 뿜기 · 바닥 자국 시계: 평소엔 게임 시간, RealTime()으로 건 동안은 실제 시간(정지 화면 0.03배 속에서도 줄기가 이어진다)
+            bool rt = Time.unscaledTime < realUntil;
+            if (rt != realOn) SetRealTime(rt);
+            clock += rt ? Mathf.Max(Time.deltaTime, Mathf.Min(Time.unscaledDeltaTime, 0.05f)) : Time.deltaTime;
+            if (!show) burstLeft = 0;
+            RunBurst();
+            RunSpurts(clock);
+            if (avoidRoot != null && Time.unscaledTime < avoidUntil) { KillInBody(drops); KillInBody(blobs); KillInBody(mist); }
             for (int k = pendingCount - 1; k >= 0; k--)
             {
-                if (now < pending[k].at) continue;
+                if (clock < pending[k].at) continue;
                 Place(pending[k]);
                 pending[k] = pending[--pendingCount];
             }
@@ -735,6 +1128,18 @@ namespace ShadowProtocol
                 float s = stainSize[i] * Mathf.Lerp(0.45f, 1f, 1f - (1f - Mathf.Clamp01(t)) * (1f - Mathf.Clamp01(t)));
                 dp.size = new Vector3(s, s, dp.size.z);
             }
+
+            // 옷 얼룩(메시): 처음 55% 크기에서 StainGrow초에 걸쳐 번진다
+            for (int i = 0; i < MaxStains; i++)
+            {
+                var sm = stainMeshes[i];
+                if (sm == null || !sm.gameObject.activeSelf) continue;
+                if (toggle) sm.enabled = show;
+                float t = (now - stainMeshBorn[i]) / StainGrow;
+                if (t > 1.05f) continue;
+                sm.transform.localScale = Vector3.one * Mathf.Lerp(0.55f, 1f, 1f - (1f - Mathf.Clamp01(t)) * (1f - Mathf.Clamp01(t)));
+            }
+            if (coat != null && toggle && !show) coat.gameObject.SetActive(false);
 
             // 웅덩이: 옅어지지 않는다. 번지는 동안만 크기를 바꾼다(처음 빨리, 끝에 느리게).
             for (int i = 0; i < MaxPools; i++)

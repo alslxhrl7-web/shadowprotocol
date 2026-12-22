@@ -146,7 +146,13 @@ namespace ShadowProtocol
         [Tooltip("위 상한이 들고 빠지는 시간(초): 싸움에 들어갈 때 / 쓰러질 때")]
         public float guardHitLeanFade = 0.25f;
         [Tooltip("주인공이 맞아 움찔하는 각(도) / 막았을 때")]
-        public float playerKick = 16f, playerKickBlocked = 6f;
+        public float playerKick = 9f, playerKickBlocked = 5f; // 2026-12-22: 16/6 → 9/5(피격 클립이 이미 상체를 젖힌다 — 더하면 허리가 뒤로 꺾여 보였다)
+        [Tooltip("맞은 주인공 상체(허리→목)가 뒤로 기울 수 있는 최대 각(도) / 목(목→머리)이 뒤로 기울 수 있는 최대 각. 피격 클립 + 젖혀짐을 합쳐 이 안으로 세운다")]
+        public float playerHitLeanMax = 13f, playerHitNeckMax = 10f; // 목 값은 「맞기 전 고개보다 더 젖혀질 수 있는 각」(2026-12-22 3차)
+        [Tooltip("전투 대기(칼을 들고 공격 · 막기를 하지 않을 때) 손 자리(목 뼈 기준 m, x 오른쪽 · y 위 · z 앞): 칼 든 오른손은 허리 앞, 왼손은 그보다 조금 높이 앞으로")]
+        public Vector3 readyRightHand = new Vector3(0.17f, -0.40f, 0.30f), readyLeftHand = new Vector3(-0.15f, -0.29f, 0.34f);
+        [Tooltip("전투 대기: 상체 숙임(도) / 칼날을 앞으로 겨누느라 손목이 돌 수 있는 최대 각(도)")]
+        public float readyLean = 5f, readyBladeMax = 70f;
         [Tooltip("젖혀진 뒤 돌아오는 시간(초)")]
         public float kickRecover = 0.42f; // 2026-12-16: 0.32 → 0.42(빨리 돌아오면 가볍게 보인다)
 
@@ -165,6 +171,79 @@ namespace ShadowProtocol
         public float shakeStab = 1.1f;
         [Tooltip("찔린 경비가 상처를 움켜쥐는 시간(초)")]
         public float woundClutchSeconds = 0.9f;
+
+        // ---------------- 2026-12-22 등 뒤 암살 손맛(평가 3차: 「두 사람 사이가 뜨고, 앞손이 허공에 있고, 경비가 늦게 무너지고, 피가 안 보인다」) ----------------
+        // 등 뒤 E 암살에만 쓴다(전투 마무리 찌르기 · 공중 암살은 그대로). 에셋에 저장하지 않는다(코드 값이 곧 쓰는 값).
+        /// <summary>찌르는 순간 칼 쥔 손을 몸 쪽으로 당겨 두는 거리(m): 그만큼 주인공이 경비 등에 붙는다(칼끝 자리는 그대로)</summary>
+        [System.NonSerialized] public float backStabArmPull = 0.38f; // 2차: 0.34는 중심 사이 0.67~0.71m로 앞손이 14~35cm 모자랐다
+        /// <summary>등 뒤 암살에서 두 사람 중심 사이 최소 거리(m) — 이보다 붙으면 몸이 겹친다</summary>
+        [System.NonSerialized] public float backStabMinDistance = 0.58f;
+        /// <summary>앞손이 잡는 자리: 경비 왼 어깨 관절에서 목 쪽으로 간 비율 / 관절 위로(m) / 경비 앞쪽으로(m, 손목 기준 — 손가락이 어깨 앞을 덮는다)</summary>
+        [System.NonSerialized] public float backStabGrabToNeck = 0.14f, backStabGrabUp = 0.105f, backStabGrabForward = -0.01f; // 2차 사진: 0.185는 손이 헬멧 귀 높이까지 올라갔다(경비 자세가 들어간 뒤의 뼈 기준) → 어깨 장갑 위
+        /// <summary>앞손이 당길 때 경비 상체가 뒤로 젖혀지는 각(도) / 칼이 들어간 순간 더 젖혀지는 각(도)</summary>
+        [System.NonSerialized] public float backStabPullArch = 7f, backStabWoundArch = 20f;
+        /// <summary>찔린 반응(실제 시간): 굳어 등이 휜 채 버티는 시간(초) / 그 뒤 앞으로 꺾이는 각(도, 무너짐의 접힘에 더해진다) / 굳는 순간 골반이 앞으로 밀리는 거리(m)</summary>
+        [System.NonSerialized] public float backStabArchHold = 0.22f, backStabFoldAfter = 20f, backStabArchHips = 0.11f; // 4차 사진(163934): 반장이 고개만 젖혀 하늘을 봤다 → 골반 · 가슴이 더 밀리고 더 빨리 · 크게 앞으로 꺾인다(0.28/9/0.05)
+        /// <summary>찔린 경비 손가락: 갈퀴처럼 굽은 손을 편 손 쪽으로 섞는 비율(0 = 그대로, 1 = 완전히 편 손)</summary>
+        [System.NonSerialized] public float backStabRelaxFingers = 0.6f;
+        /// <summary>칼이 들어간 순간 움찔: 실제 시간 이 초 안에 무릎이 꺾이기 시작(무너짐 진행의 이 비율까지)</summary>
+        [System.NonSerialized] public float backStabFlinchTime = 0.12f, backStabFlinchKnee = 0.2f;
+        /// <summary>정지 · 느린 화면으로 잃은 시간 가운데 경비 무너짐에 돌려주는 비율 / 최대(초)</summary>
+        [System.NonSerialized] public float backStabCatchUp = 0.42f, backStabCatchUpMax = 0.26f;
+        /// <summary>피: 찌르는 순간 실제 시간으로 이어 뿜는 횟수 / 간격(초) / 옷 얼룩 지름(m)</summary>
+        [System.NonSerialized] public int backStabSpurts = 4; // 4차 사진: 6번은 방울이 주인공 도포 앞에 많이 떴다
+        /// <summary>헬멧 없는 경비(반장): 앞손이 입 · 턱을 덮는다 — 손목 자리 = 머리 뼈에서 앞으로 / 위로 / 경비 왼쪽으로(m). 손가락이 입을 가로질러 오른쪽으로 감긴다</summary>
+        [System.NonSerialized] public float backStabFaceForward = 0.115f, backStabFaceUp = 0.03f, backStabFaceSide = 0.085f; // 2026-12-22 모델 치수(반장: 얼굴 앞면이 머리 뼈 앞 15~16cm, 반폭 8~9cm, 입 = 뼈 위 3~5cm)로 다시 잡음
+        /// <summary>바닥에 남는 핏자국(메시 웅덩이 — 투사 자국은 사진 · 화면에 잘 안 보였다): 상처 아래 지름(m) / 튄 쪽 작은 것 지름(m). 0이면 안 만든다</summary>
+        [System.NonSerialized] public float backStabFloorMark = 0.3f, backStabFloorMarkSmall = 0.17f;
+        /// <summary>등 뒤 암살 화면: 두 사람이 붙어 있으니 앞쪽 옆 화면을 이만큼(m) 당겨 잡는다(붙기 전 거리에서는 옆 상자에 걸려 등 뒤 자리로 밀렸다)</summary>
+        [System.NonSerialized] public float backStabCamCloser = 0.3f;
+        [System.NonSerialized] public float backStabSpurtGap = 0.035f, backStabStain = 0.34f;
+        // ---- 2026-12-22 5차(실행 163934 사진: 칼 든 오른팔이 어깨 높이에서 몸 뒤로 수평으로 뻗음) ----
+        /// <summary>찌르는 순간 칼끝 자리(주인공 발밑 기준): 앞으로(m) / 오른쪽으로(m). 손목은 이 칼끝에서 거꾸로 구해 팔꿈치를 몸 옆 아래로 접는다
+        /// (예전: 클립 손목에서 backStabArmPull만큼 뒤로 당긴 자리 → 어깨 바로 앞이라 팔꿈치가 뒤 · 수평으로 튀었다. 시험 로그 칼끝 거리 0.29~0.33m)</summary>
+        [System.NonSerialized] public float backStabTipReach = 0.33f, backStabTipSide = 0.10f;
+        /// <summary>칼 쥔 팔꿈치 방향(어깨 기준, 정규화 전): 아래 / 뒤 / 바깥</summary>
+        [System.NonSerialized] public float backStabElbowDown = 0.92f, backStabElbowBack = 0.18f, backStabElbowOut = 0.05f; // 7차: 0.75/0.55/0.3은 팔꿈치가 뒤 · 바깥으로 꺾여 「허리에 손 얹은」 자세였다(실행 173313, 위팔이 아래에서 뒤로 55~58°) // 6차: 0.85/0.4/0.38은 위팔이 수평 아래 24°(팔꿈치가 어깨보다 11cm 낮을 뿐)로 옆 · 뒤로 들렸다
+        /// <summary>등 뒤 암살 칼날을 위로 세우는 각(도): 칼끝 자리는 그대로, 손목이 그만큼 낮아져 어깨↔손목이 길어지고 팔이 덜 접힌다(옆구리를 아래에서 올려 찌름)
+        /// (실행 171648: 칼날 수평이면 손목이 발밑 기준 앞 0.00m · 어깨 바로 아래 가까이라 팔이 크게 접혀 들렸다)</summary>
+        [System.NonSerialized] public float backStabBladeUp = 15f; // 7차: 28 → 15(손목을 골반 앞에 두니 덜 세워도 팔이 펴진다)
+        /// <summary>7차(실행 173313 「손목이 주인공 자기 허리 옆, 칼이 경비 몸에 들어가는 것이 안 보인다」): 칼 쥔 손목 자리(발밑 기준) 앞(m) / 오른쪽(m).
+        /// 두 몸 사이 틈(경비 등까지 0.27m)에는 손이 들어갈 자리가 없다 → 손목은 주인공 골반 앞 · 경비 오른 옆구리 바깥에 두고, 칼날을 경비 몸통 중심 쪽으로 꺾어 옆구리(콩팥 자리)로 찌른다.
+        /// 칼끝 자리는 손목 + 칼(손목→칼끝 약 0.31m)로 정해진다(예전 backStabTipReach · TipSide는 쓰지 않는다)</summary>
+        [System.NonSerialized] public float backStabWristFwd = 0.2f, backStabWristSide = 0.3f;
+        /// <summary>등 뒤 암살 8차: 칼 든 오른 위팔이 아래에서 앞 · 바깥으로 기운 각(도)</summary>
+        [System.NonSerialized] public float backStabUpperArmFwd = 4f, backStabUpperArmOut = 8f;
+        /// <summary>시험 기록용(8차): 경비 입 자리 = 머리 뼈에서 경비 수평 앞 · 아래(m). 동작에는 쓰지 않는다</summary>
+        [System.NonSerialized] public float backStabMouthFwd = 0.12f, backStabMouthDown = 0.03f; // 옛 측정 기준. 반장 모델 실측으로는 입이 아니라 턱 밑 목이다(10차)
+        /// <summary>10차: 반장의 진짜 입 자리 — 머리 뼈에서 얼굴 앞 · 얼굴 위(m, 머리 회전을 따라감). supervisor_v2_final.fbx 실측: 얼굴 앞면이 뼈 앞 14.4~15.1cm(뼈 위 3~4cm), 턱 끝은 뼈 높이</summary>
+        [System.NonSerialized] public float backStabLipFwd = 0.148f, backStabLipUp = 0.037f;
+        /// <summary>10차: 손바닥 가운데(뼈 기준)를 입 앞으로 띄우는 거리 · 경비 왼쪽으로 비키는 거리(m). 장갑 두께 절반만큼 띄워 파고들지 않게</summary>
+        [System.NonSerialized] public float backStabPalmOff = 0.02f, backStabPalmLeft = 0.015f;
+        /// <summary>10차: 입을 덮은 손이 경비를 따라가도록 상체를 트는 · 숙이는 최대 각(도). 모자란 만큼만 쓴다</summary>
+        [System.NonSerialized] public float backStabReachYaw = 30f, backStabReachLean = 16f; // 11차: 숙임 44 → 16(머리가 경비 어깨뼈 높이까지 내려갔다). 모자란 몫은 아래 골반 이동
+        /// <summary>반장 입 막기: 손이 닿게 골반을 경비 쪽(앞) · 손 높이 쪽(위아래)으로 옮기는 최대(m)</summary>
+        [System.NonSerialized] public float backStabReachHipFwd = 0.10f, backStabReachHipUp = 0.08f;
+        /// <summary>반장 입 막기: 손바닥 가운데를 입보다 아래(얼굴 기준, m)로 — 눈은 보이고 턱이 감싸이게. 엄지를 손가락 쪽으로 눕히는 각(도)</summary>
+        [System.NonSerialized] public float backStabPalmDown = 0.025f, backStabThumbFold = 40f;
+        /// <summary>등 뒤 암살 칼날이 주인공 앞 방향에서 경비 몸통 중심 쪽으로 꺾일 수 있는 최대 각(도). 전투 마무리는 stabBladeInwardMax(8°) 그대로</summary>
+        [System.NonSerialized] public float backStabBladeInward = 42f;
+        /// <summary>등 뒤 암살에서 설 자리: 경비 중심까지(m). 칼이 옆구리로 들어가므로 칼끝 거리로 설 자리를 정하지 않는다(정하면 0.74m로 벌어진다)</summary>
+        [System.NonSerialized] public float backStabStandDistance = 0.63f;
+        /// <summary>찔린 경비 반대쪽 손: 나를 막은 팔뚝(손목에서 팔꿈치 쪽으로 이 비율)을 잡는다. 높이는 경비 가슴 ~ 턱(머리 뼈 − 0.12m) 사이, 경비 가슴 중심보다 앞(+m)</summary>
+        [System.NonSerialized] public float backStabGuardGrabAlongArm = 0.35f, backStabGuardGrabFront = 0.06f;
+        /// <summary>피가 튀어나오는 자리: 상처(등)에서 경비 옆구리 겉(가슴 중심에서 옆 반지름 × 이 값)으로 옮긴다 — 두 몸 사이 틈에서 나오면 카메라에서 주인공 도포 앞에 그려졌다</summary>
+        [System.NonSerialized] public float backStabBloodFlank = 0.95f;
+        /// <summary>등 뒤 암살 10차: 피가 튀는 방향(경비 앞쪽 · 옆구리 바깥 · 위). 팔꿈치 고침으로 칼 든 손이 앞 8cm · 바깥 7cm로 옮겨져 예전 방향(앞 0.25 · 바깥 0.75)이 손 앞을 지났다</summary>
+        [System.NonSerialized] public Vector3 backStabBloodDir = new Vector3(0.7f, 0.5f, 0.3f);
+        /// <summary>카메라에서 주인공 몸에 겹쳐 앞쪽 옆구리에서 나올 때의 방향(앞 · 바깥 · 위): 위로 뿜으면 입 막는 왼 아래팔에, 앞으로만 뿜어도 그 팔에 가까워진다 → 옆 · 앞으로 낮게</summary>
+        [System.NonSerialized] public Vector3 backStabBloodFrontDir = new Vector3(0.7f, 0.7f, 0.05f);
+        /// <summary>찔린 경비 손가락: 마디마다 굽힘을 이 비율만 남긴다(0 = 곧게 편 손, 1 = 대기 동작 그대로). 기준 자세 섞기(backStabRelaxFingers)는 반장 모델에 안 먹었다</summary>
+        [System.NonSerialized] public float backStabFingerKeepBend = 0.3f;
+        /// <summary>입을 막혀 당겨질 때 고개 젖힘 배율(예전 1.7 — 반장이 하늘을 봤다) / 찔린 순간 고개가 젖혀지는 몫(상체 휨에 대한 비율, 예전 0.5)</summary>
+        [System.NonSerialized] public float backStabFaceHeadTilt = 0.6f, backStabHeadArch = 0.2f;
+        /// <summary>피 방울이 주인공 몸(발밑 기준 원기둥: 반지름 m)에 닿으면 사라진다 — 도포 앞에 떠 보이지 않게</summary>
+        [System.NonSerialized] public float backStabBloodAvoidRadius = 0.3f;
 
         // 2026-12-14 사진 검수: 칼날이 경비 몸속에 통째로 묻혀 안 보였고, 마무리 찌르기 시작이 낮았고, 화면이 경비 등 뒤였다
         [Header("찌르기: 칼끝 자리·자세(등 뒤 E 암살·전투 마무리 공통, 서서 찌르기)")]
@@ -241,7 +320,9 @@ namespace ShadowProtocol
         [Tooltip("먼저 설 쪽: +1 = 주인공 오른쪽 앞(칼 든 손 쪽), −1 = 왼쪽 앞. 가리면 반대쪽으로")]
         public float stabFaceCamSide = 1f;
         [Tooltip("카메라 → 탈 / 카메라 → 칼 쥔 손 선이 경비 몸 중심에서 이 거리(m) 안을 지나면 가린 것으로 본다")]
-        public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.27f; // 2026-12-21: 손 0.24 → 0.27(드러난 칼날 가운데 기준)
+        public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.34f; // 2026-12-22: 손 0.27 → 0.34(45° 자리는 경비 어깨 · 팔이 칼 쥔 손을 가렸다 — 57°부터 통과)
+        [Tooltip("찌르기 화면: 화면 앞을 덮는 물건(상자 · 벽)이 화면에서 차지해도 되는 비율(0~1). 넘는 자리는 버린다")]
+        public float stabCamMaxCover = 0.2f; // 2026-12-21: 손 0.24 → 0.27(드러난 칼날 가운데 기준)
         [Tooltip("공중 암살(내려앉아 찌름) 때 주인공 얼굴 높이: 발밑에서(m)")]
         public float stabFaceHeightAir = 1.0f;
         [Tooltip("마주 보고 찌를 때(전투 마무리) 화면 각에 더하는 값(도). 45°면 경비 등 너머라 찌르는 손이 경비 몸에 가린다 → 옆(80° 안팎)에서 잡는다")]

@@ -396,6 +396,49 @@ namespace ShadowProtocol.EditorTools
             }
         }
 
+        // ---- 걸음·웅크림 자세 실측(2026-12-22): 진행 방향 옆 축의 두 발 간격, 디딘 다리 무릎, 팔 흔들림, 상체 숙임, 머리 꼭대기 ----
+        class GaitStat { public int n, stN; public double gap, stKnee, hips, lean, kneeUnder, head; public float gapMax = -9f, stKneeMax, headMax, aLMin = 999f, aLMax = -999f, aRMin = 999f, aRMax = -999f, hipMin = 9f, hipMax; public double cov, sL, sR, vA, vS; }
+        static readonly Dictionary<string, GaitStat> gaitStats = new Dictionary<string, GaitStat>();
+        static float mGap, mKneeL, mKneeR, mLean, mHead, mSag;
+        static void MeasureGait(Act a, Vector2 mv, float dt, float ground, float lToeH, float rToeH, float armL, float armR, bool busy)
+        {
+            Transform T(HumanBodyBones b) => anim.GetBoneTransform(b);
+            Vector3 rt = player.transform.right, fw = player.transform.forward;
+            Vector3 lf = T(HumanBodyBones.LeftFoot).position, rf = T(HumanBodyBones.RightFoot).position;
+            mGap = Vector3.Dot(rf - lf, rt); mSag = Vector3.Dot(rf - lf, fw);
+            float Knee(HumanBodyBones u, HumanBodyBones l, Vector3 ank) => Vector3.Angle(T(l).position - T(u).position, ank - T(l).position);
+            mKneeL = Knee(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, lf); mKneeR = Knee(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, rf);
+            Vector3 hp = T(HumanBodyBones.Hips).position, tr = T(HumanBodyBones.Neck).position - hp;
+            mLean = Mathf.Atan2(Vector3.Dot(tr, fw), tr.y) * Mathf.Rad2Deg;
+            mHead = T(HumanBodyBones.Head).position.y - ground;
+            if (busy || Time.time - actStart < 0.6f) return;
+            bool c = player.IsCrouching, m = mv.sqrMagnitude > 0.1f;
+            string key = c ? (m ? "웅크려 걷기" : "웅크려 멈춤") : m ? (a.run ? "달리기" : "걷기") : "서서 멈춤";
+            if (!gaitStats.TryGetValue(key, out var g)) gaitStats[key] = g = new GaitStat();
+            g.n++; g.gap += mGap; g.gapMax = Mathf.Max(g.gapMax, mGap); g.hips += hp.y - ground; g.hipMin = Mathf.Min(g.hipMin, hp.y - ground); g.hipMax = Mathf.Max(g.hipMax, hp.y - ground);
+            g.lean += mLean; g.head += mHead; g.headMax = Mathf.Max(g.headMax, mHead);
+            g.kneeUnder += hp.y - Mathf.Max(T(HumanBodyBones.LeftLowerLeg).position.y, T(HumanBodyBones.RightLowerLeg).position.y);
+            for (int i = 0; i < 2; i++)
+            {
+                // 디딘 다리: 발끝이 바닥 2cm 안이고 발목이 골반 앞 10cm ~ 뒤 15cm(몸이 그 다리 위를 지나는 동안)
+                float h = i == 0 ? lToeH : rToeH, x = Vector3.Dot((i == 0 ? lf : rf) - hp, fw), k = i == 0 ? mKneeL : mKneeR;
+                if (h < 0.02f && x < 0.10f && x > -0.15f) { g.stN++; g.stKnee += k; g.stKneeMax = Mathf.Max(g.stKneeMax, k); }
+            }
+            g.aLMin = Mathf.Min(g.aLMin, armL); g.aLMax = Mathf.Max(g.aLMax, armL); g.aRMin = Mathf.Min(g.aRMin, armR); g.aRMax = Mathf.Max(g.aRMax, armR);
+            double da = armL - armR; g.sL += da; g.sR += mSag; g.cov += da * mSag; g.vA += da * da; g.vS += mSag * mSag;
+        }
+        static string GaitSummary()
+        {
+            var sb = new StringBuilder("[걸음 실측] 단계 시작 0.6초 뒤부터\n");
+            foreach (var kv in gaitStats)
+            {
+                var g = kv.Value; if (g.n == 0) continue;
+                double r = (g.cov - g.sL * g.sR / g.n) / System.Math.Sqrt(System.Math.Max(1e-9, (g.vA - g.sL * g.sL / g.n) * (g.vS - g.sR * g.sR / g.n)));
+                sb.AppendLine($"  {kv.Key}: 두 발 좌우 간격 평균 {g.gap / g.n * 100:0.0} 최대 {g.gapMax * 100:0.0}cm · 디딘 무릎 굽힘 평균 {(g.stN > 0 ? g.stKnee / g.stN : -1):0} 최대 {g.stKneeMax:0}° · 골반 평균 {g.hips / g.n:0.00} ({g.hipMin:0.00}~{g.hipMax:0.00})m, 높은 무릎보다 {g.kneeUnder / g.n * 100:0}cm 위 · 상체 숙임 {g.lean / g.n:0}° · 머리 뼈 평균 {g.head / g.n:0.00} 최대 {g.headMax:0.00}m · 팔 왼 {g.aLMin:0}~{g.aLMax:0}° 오른 {g.aRMin:0}~{g.aRMax:0}° · 팔과 반대 발 맞음 {r:0.00} ({g.n}프레임)");
+            }
+            return sb.ToString();
+        }
+
         static string LegSummary()
         {
             var sb = new StringBuilder();
@@ -426,14 +469,14 @@ namespace ShadowProtocol.EditorTools
         {
             CharacterProceduralPose.ForceRawOff = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-varco-raw-off") >= 0;
             Csv.Clear(); csvPrevOk = false;
-            startPos = null;
+            startPos = null; camCheck = seq == null; camT0 = -1f; camInfo = "";
             acts = seq ?? Default();
             idx = 0; Frame = 0; started = false; holding = false; actStart = -1f;
             lastHipsY = float.NaN; lastYaw = float.NaN; stuckTime = 0f; lContact = rContact = 0; ankleH = -1f;
             Issues.Clear(); counts.Clear(); worst.Clear(); Trace.Clear();
             autoMode = false; pinned = null; pinDir = 0; gCur = 0f; lastChangeT = -10f; nearT = farT = crouchSince = standSince = 0f; lastCrouch = false; crouchChanges = 0;
             crouchMoveSpeed = crouchMoveHips = standMoveHips = 0; crouchMoveN = standMoveN = 0; crouchSpeedMin = 99f;
-            legStats.Clear(); legShots.Clear(); transLines.Clear(); transSamples.Clear(); transT0 = -1f; armLines.Clear(); armN = 0; armAct = ""; armLMin = armRMin = 999f; armLMax = armRMax = -999f;
+            gaitStats.Clear(); legStats.Clear(); legShots.Clear(); transLines.Clear(); transSamples.Clear(); transT0 = -1f; armLines.Clear(); armN = 0; armAct = ""; armLMin = armRMin = 999f; armLMax = armRMax = -999f;
             log = new StringBuilder();
             player = null; anim = null; handSmr = null; vertClass = null; bodyTris = null;
             Running = true;
@@ -464,6 +507,8 @@ namespace ShadowProtocol.EditorTools
             var sb = new StringBuilder();
             sb.AppendLine($"[사람처럼 시험] 프레임 {Frame}, 단계 {idx}/{acts.Count}");
             if (legStats.Count > 0) sb.Append(LegSummary());
+            if (gaitStats.Count > 0) sb.Append(GaitSummary());
+            if (camInfo.Length > 0) sb.AppendLine("[두 손 사진기] " + camInfo);
             if (autoMode && player != null) { sb.Append(AutoSummary()); GuardAI.IgnorePlayer = false; autoMode = false; TraceFrom = TraceTo = -1; TraceActs = ""; }
             if (counts.Count == 0) sb.AppendLine("이상 없음");
             foreach (var kv in counts) sb.AppendLine($"  {kv.Key}: {kv.Value}프레임 (최악 {worst[kv.Key]:0.00})");
@@ -502,6 +547,119 @@ namespace ShadowProtocol.EditorTools
         /// <summary>지금 하는 동작 이름(돌기 시험 기록용, 2026-12-14)</summary>
         public static string CurrentActName => acts != null && acts.Count > 0 ? acts[Mathf.Min(idx, acts.Count - 1)].name : "";
 
+        // ---- 물건 쥔 손 점검 도구(2026-12-22) ----
+        /// <summary>사진기 · 점토 통을 든 손만 본다(몇 초)</summary>
+        public static void RunHands() { Run(new List<Act> { new Act { name = "서 있기", seconds = 0.6f } }); camCheck = true; }
+
+        /// <summary>손 확대 사진(Captures/hands/): 게임 카메라의 화면 설정을 그대로 쓰고, 어두운 곳에서도 손가락이 보이게 시험용 등 하나를 카메라 옆에 둔다</summary>
+        public static void HandShot(string name, Vector3 from, Vector3 look, float fov = 32f)
+        {
+            string dir = System.IO.Path.Combine(System.IO.Directory.GetParent(Application.dataPath).FullName, "Captures", "hands"); System.IO.Directory.CreateDirectory(dir);
+            var go = new GameObject("HandShotCam"); var cam = go.AddComponent<Camera>(); cam.fieldOfView = fov; cam.nearClipPlane = 0.02f;
+            var hd = Camera.main != null ? Camera.main.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>() : null;
+            if (hd != null) hd.CopyTo(go.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>());
+            go.transform.position = from; go.transform.LookAt(look);
+            var lg = new GameObject("HandShotLight"); lg.transform.position = from + go.transform.right * 0.35f + Vector3.up * 0.35f;
+            var l = lg.AddComponent<Light>(); l.type = LightType.Point; l.range = 4f; l.shadows = LightShadows.None; l.lightUnit = UnityEngine.Rendering.LightUnit.Candela; l.intensity = 3f;
+            var lh = lg.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>(); if (lh == null) lh = lg.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>(); lh.affectsVolumetric = false;
+            var rt = new RenderTexture(900, 900, 24, RenderTextureFormat.ARGB32); cam.targetTexture = rt;
+            for (int k = 0; k < 6; k++) cam.Render(); // 노출이 자리 잡게
+            var prev = RenderTexture.active; RenderTexture.active = rt; var tex = new Texture2D(900, 900, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, 900, 900), 0, 0); tex.Apply(); RenderTexture.active = prev; cam.targetTexture = null;
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, name + ".jpg"), tex.EncodeToJPG(90));
+            Object.DestroyImmediate(go); Object.DestroyImmediate(lg); Object.DestroyImmediate(rt); Object.DestroyImmediate(tex);
+        }
+
+        /// <summary>
+        /// 관절 둘레가 원래(바인드 자세)의 몇 배인가: 관절 앞 10cm ~ 뒤 4cm를 1cm씩 잘라 단면 크기(꼭짓점 퍼짐)를 비교한 가장 작은 값. 0.8 아래면 꼬여 가늘어진 것이다.
+        /// </summary>
+        public static string ArmGirth(Transform root)
+        {
+            var sb = new StringBuilder("둘레비(원래=1)");
+            SkinnedMeshRenderer s = null; int count = 0;
+            foreach (var x in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+                if (x.enabled && x.sharedMesh != null && x.sharedMesh.vertexCount > count && System.Array.FindIndex(x.bones, b => b != null && b.name.EndsWith("RightHand")) >= 0) { s = x; count = x.sharedMesh.vertexCount; }
+            if (s == null || !s.sharedMesh.isReadable) return sb + ": 메시를 못 읽음";
+            var baked = new Mesh(); s.BakeMesh(baked, true); var now = baked.vertices; var v = s.sharedMesh.vertices; var bw = s.sharedMesh.boneWeights; var bp = s.sharedMesh.bindposes; var bones = s.bones;
+            int Find(string n) => System.Array.FindIndex(bones, b => b != null && (b.name == n || b.name.EndsWith(":" + n)));
+            foreach (var side in new[] { "Right", "Left" })
+                foreach (var (a, c, label) in new[] { ("Arm", "ForeArm", "팔꿈치"), ("ForeArm", "Hand", "손목") })
+                {
+                    int ia = Find(side + a), ic = Find(side + c); if (ia < 0 || ic < 0) continue;
+                    var set = new bool[bones.Length]; for (int i = 0; i < bones.Length; i++) set[i] = i == ia || (bones[i] != null && bones[i].IsChildOf(bones[ic]));
+                    Vector3 pa = bp[ia].inverse.GetColumn(3), pc = bp[ic].inverse.GetColumn(3), ax = (pc - pa).normalized; float unit = (pc - pa).magnitude / Mathf.Max(1e-4f, (bones[ic].position - bones[ia].position).magnitude); // 메시 단위/m
+                    float min = 9f; int at = 0;
+                    for (int q = -10; q < 4; q++)
+                    {
+                        var pick = new List<int>();
+                        for (int i = 0; i < v.Length; i++)
+                        {
+                            float d = Vector3.Dot(v[i] - pc, ax) / unit; if (d <= q * 0.01f || d > q * 0.01f + 0.012f) continue;
+                            var w = bw[i]; float k = (set[w.boneIndex0] ? w.weight0 : 0f) + (set[w.boneIndex1] ? w.weight1 : 0f) + (set[w.boneIndex2] ? w.weight2 : 0f) + (set[w.boneIndex3] ? w.weight3 : 0f);
+                            if (k > 0.8f) pick.Add(i);
+                        }
+                        if (pick.Count < 8) continue;
+                        float r = Mathf.Pow(Section(now, pick) * Mathf.Pow(unit, 4f) / Section(v, pick), 0.25f); if (r < min) { min = r; at = q; }
+                    }
+                    sb.Append($" · {(side == "Right" ? "오른" : "왼")} {label} {min:0.00}({at}cm)");
+                }
+            Object.DestroyImmediate(baked);
+            return sb.ToString();
+        }
+        /// <summary>점들이 퍼진 정도(공분산의 둘째 불변량 = 단면 두 축 분산의 곱)</summary>
+        static float Section(Vector3[] p, List<int> pick)
+        {
+            Vector3 m = Vector3.zero; foreach (int i in pick) m += p[i]; m /= pick.Count;
+            double xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, zx = 0;
+            foreach (int i in pick) { Vector3 d = p[i] - m; xx += d.x * d.x; yy += d.y * d.y; zz += d.z * d.z; xy += d.x * d.y; yz += d.y * d.z; zx += d.z * d.x; }
+            double n = pick.Count; return (float)((xx * yy - xy * xy + yy * zz - yz * yz + zz * xx - zx * zx) / (n * n) * 1e6);
+        }
+
+        // ---- 두 손 사진기 자세 점검(2026-12-22): 19단계 끝에 제자리에서 사진기를 들어 보고 앞·옆·뒤로 찍는다(사흘 밤 시험은 6분이라) ----
+        static bool camCheck; static float camT0 = -1f; static bool camShot; static GameObject camHeld; static ShadowProtocol.Chapters.PlayerReach camReach; static string camInfo = ""; static GameObject tinHeld; static bool tinShot = true;
+        static void CamBegin()
+        {
+            player.VirtualMove = Vector2.zero; player.VirtualRun = player.VirtualCrouch = false; camShot = false; camInfo = "";
+        }
+        static bool CamStep()
+        {
+            float t = Time.time - camT0;
+            player.VirtualMove = Vector2.zero;
+            if (t > 0.9f && camReach == null)
+            {
+                var pre = Resources.Load<GameObject>("NightProps/NP_HeldCam");
+                if (pre == null) { camInfo = "사진기 모델 없음"; camT0 = -1f; return true; }
+                camHeld = Object.Instantiate(pre);
+                camReach = player.GetComponent<ShadowProtocol.Chapters.PlayerReach>(); if (camReach == null) camReach = player.gameObject.AddComponent<ShadowProtocol.Chapters.PlayerReach>();
+                camReach.Begin(player.transform.position + player.transform.forward * 1.2f + Vector3.up * 1.35f, true, camHeld.transform);
+            }
+            if (!camShot && t > 1.12f && t < 1.16f) ShadowProtocolPoseShot.Take("campose_raise", 1.6f, 640, 1.3f);
+            if (!camShot && t > 1.7f)
+            {
+                camShot = true;
+                ShadowProtocolPoseShot.Take("campose", 1.6f, 800, 1.3f); ShadowProtocolPoseShot.Take("campose_near", 0.75f, 900, 1.5f);
+                camInfo = $"{camReach.GripInfo} · 손목 오른 {camReach.WristR:0}° 왼 {camReach.WristL:0}° · {ArmGirth(player.transform)}";
+                Vector3 p = camHeld.transform.position, f = player.transform.forward, r = player.transform.right, u = Vector3.up;
+                HandShot("cam_front", p + f * 0.5f + u * 0.08f, p); HandShot("cam_left", p - r * 0.5f + u * 0.12f, p - f * 0.08f - u * 0.03f);
+                HandShot("cam_right", p + r * 0.5f + u * 0.05f, p - f * 0.08f - u * 0.03f); HandShot("cam_back", p - r * 0.36f - f * 0.34f + u * 0.26f, p, 40f);
+            }
+            if (t > 1.75f && camShot && tinHeld == null)
+            {   // 이어서 점토 통(오른손)
+                var tin = Resources.Load<GameObject>("NightProps/NP_HeldTin"); if (tin == null) { t = 9f; tinShot = true; }
+                else { Object.DestroyImmediate(camHeld); camHeld = null; tinHeld = Object.Instantiate(tin); tinShot = false; camReach.Begin(player.transform.position + player.transform.forward * 0.62f + Vector3.up * 1.36f, false, tinHeld.transform); }
+            }
+            if (!tinShot && t > 2.5f)
+            {
+                tinShot = true; camInfo += "\n[점토 통] " + ArmGirth(player.transform);
+                Vector3 p = tinHeld.transform.position, f = player.transform.forward, r = player.transform.right;
+                HandShot("tin_left", p - r * 0.45f + Vector3.up * 0.2f, p - f * 0.05f); HandShot("tin_right", p + r * 0.5f + Vector3.up * 0.12f, p - f * 0.08f);
+            }
+            if (t < 2.6f) return false;
+            Object.DestroyImmediate(tinHeld); tinHeld = null;
+            Object.DestroyImmediate(camReach); camReach = null; Object.DestroyImmediate(camHeld); camHeld = null; camT0 = -1f;
+            return true;
+        }
+
         static void Step()
         {
             BeforeStep?.Invoke();
@@ -520,11 +678,16 @@ namespace ShadowProtocol.EditorTools
                 player.ResetMotion(); Physics.SyncTransforms(); startPos = null; return;
             }
             if (actStart < 0f) { actStart = Time.time; log.AppendLine($"t={Time.time:0.0} ▶ {acts[0].name}"); }
+            if (camT0 >= 0f) { if (CamStep()) Stop(); return; }
             var a = acts[idx];
             if (Time.time - actStart >= a.seconds)
             {
                 idx++; actStart = Time.time;
-                if (idx >= acts.Count) { Stop(); return; }
+                if (idx >= acts.Count)
+                {
+                    if (camCheck) { idx = acts.Count - 1; camCheck = false; camT0 = Time.time; CamBegin(); }
+                    else { Stop(); return; }
+                }
                 a = acts[idx];
                 log.AppendLine($"t={Time.time:0.0} ▶ {a.name} @ {player.transform.position.x:0.0},{player.transform.position.z:0.0}");
             }
@@ -823,15 +986,16 @@ namespace ShadowProtocol.EditorTools
                 var drvC = player.GetComponentInChildren<CharacterAnimDriver>();
                 var inv = System.Globalization.CultureInfo.InvariantCulture;
                 string actName = acts[Mathf.Min(idx, acts.Count - 1)].name.Replace(',', ' ');
-                if (Csv.Length == 0) Csv.AppendLine("frame,t,dt,act,actT,crouch,crouchAnim,running,speed,busy,rawW,ground,lToeH,rToeH,lFootH,rFootH,lToeV,rToeV,lFootV,rFootV,lAbd,rAbd,lFlex,rFlex,lElbow,rElbow,handPen,hipsH,moveScale,stride,strideTarget,loco,locoT,moverYaw,hipsYaw");
-                Csv.AppendLine(string.Format(inv, "{0},{1:0.000},{2:0.0000},{3},{4:0.000},{5},{6:0.000},{7},{8:0.000},{9},{10:0.00},{11:0.000},{12:0.0000},{13:0.0000},{14:0.0000},{15:0.0000},{16:0.000},{17:0.000},{18:0.000},{19:0.000},{20:0.0},{21:0.0},{22:0.0},{23:0.0},{24:0.0},{25:0.0},{26:0.0000},{27:0.000},{28:0.000},{29:0.000},{30:0.000},{31},{32:0.000},{33:0.0},{34:0.0}",
+                if (Csv.Length == 0) Csv.AppendLine("frame,t,dt,act,actT,crouch,crouchAnim,running,speed,busy,rawW,ground,lToeH,rToeH,lFootH,rFootH,lToeV,rToeV,lFootV,rFootV,lAbd,rAbd,lFlex,rFlex,lElbow,rElbow,handPen,hipsH,moveScale,stride,strideTarget,loco,locoT,moverYaw,hipsYaw,gap,sag,kneeL,kneeR,lean,headH,animN,inTr");
+                MeasureGait(acts[Mathf.Min(idx, acts.Count - 1)], mv, dt, ground, lt.y - gLt, rt.y - gRt, Flex(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), Flex(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm), busy);
+                Csv.AppendLine(string.Format(inv, "{0},{1:0.000},{2:0.0000},{3},{4:0.000},{5},{6:0.000},{7},{8:0.000},{9},{10:0.00},{11:0.000},{12:0.0000},{13:0.0000},{14:0.0000},{15:0.0000},{16:0.000},{17:0.000},{18:0.000},{19:0.000},{20:0.0},{21:0.0},{22:0.0},{23:0.0},{24:0.0},{25:0.0},{26:0.0000},{27:0.000},{28:0.000},{29:0.000},{30:0.000},{31},{32:0.000},{33:0.0},{34:0.0},{35:0.000},{36:0.000},{37:0.0},{38:0.0},{39:0.0},{40:0.000},{41:0.000},{42}",
                     Frame, Time.time, dt, actName, Time.time - actStart, player.IsCrouching ? 1 : 0, anim.GetFloat("Crouch"), player.IsRunning ? 1 : 0, speed, busy ? 1 : 0,
                     poseC != null ? poseC.RawWeight : -1f, ground, lt.y - gLt, rt.y - gRt, lh.y - ground, rh.y - ground, vlt, vrt, vlf, vrf,
                     AbdS(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, -1f), AbdS(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, 1f),
                     Flex(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), Flex(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm),
                     Elbow(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand), Elbow(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand),
                     lastHandPen, T(HumanBodyBones.Hips).position.y - ground, anim.GetFloat("MoveScale"), poseC != null ? poseC.StandStrideNow : -1f, poseC != null ? poseC.standStrideTarget : -1f, drvC != null ? drvC.LocoMode : -1, anim.GetFloat("LocoT"),
-                    player.transform.eulerAngles.y, HipsYaw()));
+                    player.transform.eulerAngles.y, HipsYaw(), mGap, mSag, mKneeL, mKneeR, mLean, mHead, anim.GetCurrentAnimatorStateInfo(0).normalizedTime % 1f, anim.IsInTransition(0) ? 1 : 0));
             }
 
             // 동작과 속도 불일치

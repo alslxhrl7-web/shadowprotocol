@@ -89,25 +89,17 @@ namespace ShadowProtocol.Chapters
         public static Vector3 ObjectivePos => ObjectiveHint;
         static Vector3 ObjectiveHint => Active == ChapterId.Night1Yard ? new Vector3(-26f, 0f, -6.05f) : new Vector3(-13.7f, 0f, 16.2f);
 
-        /// <summary>브리핑 본문(이야기 · 목표). 마지막 밤이면 null(GameUI의 원래 브리핑)</summary>
+        /// <summary>브리핑 본문(핵심 3줄, 2026-12-22에 줄임). 마지막 밤이면 null(GameUI의 원래 브리핑)</summary>
         public static string BriefingStory()
         {
             switch (Active)
             {
                 case ChapterId.Night1Yard:
-                    return "<color=#8FA3AE><i>3주 전, 7번 창고 하역 노동자 한도윤이 크레인 7에 깔렸다. 회사는 \"작업자 부주의\"로 덮었다.</i></color>\n" +
-                           "<color=#AFC4CF>그날 밤 기록은 모레 아침 9시에 폐기된다. 금고는 한 번에 못 연다 — 먼저 보고, 먼저 열쇠를 만든다.\n" +
-                           "<color=#FF9EC8>마더</color>: \"오늘은 보기만 해. 크레인 7 기록판, 사진 한 장.\"</color>\n\n" +
-                           "<b><color=#7CFFB0>첫째 밤 목표</color></b>\n" +
-                           "1. 부두에서 야드로 들어가 <b>크레인 7 정지 기록판</b> 촬영(기록함 앞에서 E)\n" +
-                           "2. 서쪽 부두 <b>오토바이</b>로 복귀. 오늘 밤 창고 건물은 셔터가 내려져 있다\n\n";
+                    return GameUI.ThreeLines("한도윤 사고의 원본 기록이 <color=#FFE0A0>모레 아침 9시</color>에 폐기된다.",
+                        "야드에 걸린 <b>크레인 7 정지 기록판</b>을 찍는다.", "서쪽 부두 <b>오토바이</b>로 돌아온다.");
                 case ChapterId.Night2Hall:
-                    return "<color=#8FA3AE><i>어젯밤 찍은 크레인 7 기록판 사진: 02:14 안전 정지 해제, 서명란은 빈칸. 누가 풀었는지는 금고 기록에 있다.</i></color>\n" +
-                           "<color=#AFC4CF>금고가 있는 서버실은 사무동을 지나야 한다. 사무동 열쇠는 경비실 사물함에 있다.\n" +
-                           "<color=#FF9EC8>마더</color>: \"열쇠는 가져오지 마. 본만 떠. 없어진 걸 알면 내일 밤이 없다.\"</color>\n\n" +
-                           "<b><color=#7CFFB0>둘째 밤 목표</color></b>\n" +
-                           "1. 하역문으로 홀에 들어가 <b>경비실 사물함</b>에서 사무동 열쇠 본뜨기(열쇠함 앞에서 E)\n" +
-                           "2. 하역문 밖 <b>시작 지점</b>으로 복귀\n\n";
+                    return GameUI.ThreeLines("금고로 가려면 <color=#FFE0A0>사무동 열쇠</color>가 있어야 한다.",
+                        "홀 경비실 <b>사물함</b>에서 열쇠의 본을 뜬다.", "하역문 밖 <b>시작 지점</b>으로 돌아온다.");
                 default:
                     return null;
             }
@@ -311,10 +303,15 @@ namespace ShadowProtocol.Chapters
         }
     }
 
-    /// <summary>밤 표지: 검은 화면에 밤 제목 한 줄, 3.2초에 걸쳐 사라진다(시간은 멈추지 않는다)</summary>
+    /// <summary>
+    /// 밤 표지: 밤 제목 한 줄, 2.9초에 걸쳐 사라진다(시간은 멈추지 않는다).
+    /// 2026-12-22: 화면 전체를 어둡게 덮어 뒤에서 도는 시작 연출(얼굴 → 야드 전경)이 안 보였다 → 처음 0.35초만 검은 막, 글은 아래쪽 옅은 어둠 위에 둔다.
+    /// </summary>
     public class TitleCard : MonoBehaviour
     {
+        const float Hold = 2.2f, Total = 2.9f, OpenSeconds = 0.35f;
         CanvasGroup group;
+        Image black;
         float t;
         static TitleCard current;
         /// <summary>밤 표지가 떠 있는 동안 true(도입 글 상자가 겹치지 않게 기다린다)</summary>
@@ -327,22 +324,28 @@ namespace ShadowProtocol.Chapters
             var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 500;
+            canvas.pixelPerfect = true;
             var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
             var card = go.AddComponent<TitleCard>();
             current = card;
             card.group = go.AddComponent<CanvasGroup>();
             card.group.blocksRaycasts = false;
-            var bg = new GameObject("Bg").AddComponent<Image>();
-            bg.transform.SetParent(go.transform, false);
-            bg.color = new Color(0f, 0f, 0f, 0.55f); // 시작 얼굴 비추기(StoryDirector.FaceIntro)가 비쳐 보이게
-            var r = bg.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero;
+            var shade = new GameObject("Shade").AddComponent<RawImage>();
+            shade.transform.SetParent(go.transform, false);
+            shade.texture = Interlude.ShadeTexture(); shade.raycastTarget = false;
+            var sr = shade.rectTransform; sr.anchorMin = Vector2.zero; sr.anchorMax = new Vector2(1f, 0.5f); sr.offsetMin = sr.offsetMax = Vector2.zero;
+            card.black = new GameObject("Bg").AddComponent<Image>();
+            card.black.transform.SetParent(go.transform, false);
+            card.black.color = Color.black; card.black.raycastTarget = false;
+            var r = card.black.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero;
             Font font = null;
             try { font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Arial" }, 32); } catch { }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            MakeText(go.transform, title, 64, new Color(0.35f, 0.85f, 1f), new Vector2(0f, 190f), font, FontStyle.Bold);
-            MakeText(go.transform, sub, 28, new Color(0.75f, 0.8f, 0.85f), new Vector2(0f, 120f), font, FontStyle.Normal);
+            MakeText(go.transform, title, 76, new Color(0.62f, 0.92f, 1f), new Vector2(90f, 160f), font, FontStyle.Bold); // 2026-12-22: 왼쪽 아래 모서리. 줄 높이 약 1.3배: 작은 줄 중심 70(아래 여백 48, 위 92), 큰 줄 중심 160(아래 110 = 작은 줄 위 92 + 간격 18) 화면 맨 아래로(-270 → -430)
+            MakeText(go.transform, sub, 34, new Color(0.9f, 0.93f, 0.95f), new Vector2(94f, 70f), font, FontStyle.Normal);
         }
 
         static void MakeText(Transform p, string s, int size, Color c, Vector2 pos, Font font, FontStyle style)
@@ -350,20 +353,21 @@ namespace ShadowProtocol.Chapters
             var t = new GameObject("Text").AddComponent<Text>();
             t.transform.SetParent(p, false);
             t.font = font; t.fontSize = size; t.color = c; t.text = s; t.fontStyle = style;
-            t.alignment = TextAnchor.MiddleCenter;
-            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            t.alignment = TextAnchor.MiddleLeft; t.raycastTarget = false;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow;
+            var sh = t.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0f, 0f, 0f, 0.85f); sh.effectDistance = new Vector2(2f, -2f);
             var r = t.rectTransform;
-            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
-            r.anchoredPosition = pos; r.sizeDelta = new Vector2(1600f, 90f);
+            r.anchorMin = r.anchorMax = Vector2.zero; r.pivot = new Vector2(0f, 0.5f); // 왼쪽 아래 모서리 기준
+            r.anchoredPosition = pos; r.sizeDelta = new Vector2(1100f, 90f);
         }
 
         void Update()
         {
             t += Time.unscaledDeltaTime;
-            // 1.6초 그대로 → 1.6초에 걸쳐 사라짐. 아무 키나 누르면 빨리 넘긴다
-            if (Input.anyKeyDown && t < 1.6f) t = 1.6f;
-            group.alpha = t < 1.6f ? 1f : Mathf.Clamp01(1f - (t - 1.6f) / 1.6f);
-            if (t > 3.2f) Destroy(gameObject);
+            if (Input.anyKeyDown && t > 0.1f && t < Hold) t = Hold; // 아무 키나 누르면 빨리 넘긴다
+            black.color = new Color(0f, 0f, 0f, Mathf.Clamp01(1f - t / OpenSeconds));
+            group.alpha = t < Hold ? 1f : Mathf.Clamp01((Total - t) / (Total - Hold));
+            if (t > Total) Destroy(gameObject);
         }
     }
 }
