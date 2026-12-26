@@ -55,18 +55,18 @@ namespace ShadowProtocol
         public static int Throwables = 0;
         public static bool Extract;
         public static float Elapsed;
-        public static int Detections, Knockouts, CombatKnockouts;
-        /// <summary>체크포인트를 지날 때의 KillLedger 값(칼로 죽인 수 · 주먹으로 기절시킨 수)</summary>
-        public static int Kills, FistKnockouts;
+        public static int Detections;
         public static float CombatDamage;
+        public static int Kills, Knockouts; // 2026-12-25 3차: 체크포인트 전에 죽이거나 기절시킨 수(결과 화면 표시)
         public static readonly HashSet<int> SavedKeys = new HashSet<int>();
+        /// <summary>열어 둔 보안문 · 내린 배전반(이름). 2026-12-24: 되살리지 않아 서버실에서 다시 시작하면 두 문이 다시 잠겨 갇혔다</summary>
+        public static readonly HashSet<string> Opened = new HashSet<string>();
 
         public static void Clear()
         {
             Has = false; Index = -1; Label = null; Throwables = 0; Extract = false;
-            Elapsed = 0f; Detections = 0; Knockouts = 0; CombatKnockouts = 0; CombatDamage = 0f;
-            Kills = 0; FistKnockouts = 0;
-            SavedKeys.Clear();
+            Elapsed = 0f; Detections = 0; CombatDamage = 0f; Kills = Knockouts = 0;
+            SavedKeys.Clear(); Opened.Clear();
             PuzzleState.NewRun();
         }
     }
@@ -150,6 +150,43 @@ namespace ShadowProtocol
         {
             Heat.Clear(); RouteUses.Clear(); CoverSeconds.Clear(); CoverHidePos.Clear();
             Applied.Clear(); History.Clear(); Attempts = 0;
+            NightSnapshot = false; LearnCap = int.MaxValue;
+        }
+
+        // ---------------- 2026-12-25 Fable 블라인드 평가 4번 「실패로 쌓이는 어려움 막기」 ----------------
+        // 「경비가 배운 것」(경로 감시 · 순찰 강화)은 쓰러져 다시 할 때 쌓지 않는다: 밤 첫 시도 때 기록을 찍어 두고, 다시 할 때마다 그 자리로 되돌린다.
+        // 밤을 깨면 그 판에 배운 것을 다음 밤으로 넘긴다(CarryToNextNight). 첫째 밤에서 넘어가는 것은 한 가지(1단계)까지만.
+        public static bool NightSnapshot { get; private set; }
+        /// <summary>이번 밤에 걸 수 있는 「배운 것」 수 상한(경로 감시 + 순찰 강화 경비 수). 첫째 밤에서 넘어온 밤은 1</summary>
+        public static int LearnCap = int.MaxValue;
+        static readonly Dictionary<Vector2Int, float> sHeat = new Dictionary<Vector2Int, float>();
+        static readonly Dictionary<string, int> sUses = new Dictionary<string, int>();
+        static readonly Dictionary<string, float> sCover = new Dictionary<string, float>();
+        static readonly Dictionary<string, Vector3> sHide = new Dictionary<string, Vector3>();
+        static readonly List<string> sApplied = new List<string>(), sHistory = new List<string>();
+
+        static void Copy<K, V>(Dictionary<K, V> from, Dictionary<K, V> to) { to.Clear(); foreach (var kv in from) to[kv.Key] = kv.Value; }
+        static void Copy(List<string> from, List<string> to) { to.Clear(); to.AddRange(from); }
+
+        /// <summary>밤 첫 시도 시작: 지금 기록(앞 밤에서 넘어온 것)을 찍어 둔다</summary>
+        public static void TakeNightSnapshot()
+        {
+            Copy(Heat, sHeat); Copy(RouteUses, sUses); Copy(CoverSeconds, sCover); Copy(CoverHidePos, sHide); Copy(Applied, sApplied); Copy(History, sHistory);
+            NightSnapshot = true;
+        }
+
+        /// <summary>같은 밤을 다시 할 때: 실패한 판에서 배운 것을 버리고 밤 시작 때로 되돌린다(시도 횟수는 그대로 센다)</summary>
+        public static void RestoreNightSnapshot()
+        {
+            Copy(sHeat, Heat); Copy(sUses, RouteUses); Copy(sCover, CoverSeconds); Copy(sHide, CoverHidePos); Copy(sApplied, Applied); Copy(sHistory, History);
+        }
+
+        /// <summary>밤을 깨고 다음 밤으로: 이번 판에 배운 것을 넘긴다. 첫째 밤에서 넘어가면 한 가지까지만</summary>
+        public static void CarryToNextNight(int clearedNight)
+        {
+            NightSnapshot = false;
+            LearnCap = clearedNight == 1 ? 1 : int.MaxValue;
+            if (Applied.Count > LearnCap) Applied.RemoveRange(LearnCap, Applied.Count - LearnCap);
         }
     }
 }

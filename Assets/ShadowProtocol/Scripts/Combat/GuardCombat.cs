@@ -86,6 +86,7 @@ namespace ShadowProtocol
             var a = drv != null ? drv.Animator : GetComponentInChildren<Animator>();
             anim = new CombatAnim(a);
             pose = GetComponentInChildren<CharacterProceduralPose>();
+            Armored = a != null && a.avatar != null && a.avatar.name.ToLowerInvariant().Contains("heavyguard");
             if (a != null && a.isHuman)
             {
                 headBone = a.GetBoneTransform(HumanBodyBones.Head);
@@ -104,7 +105,49 @@ namespace ShadowProtocol
         /// <summary>시험 기록용 상태 한 줄(2026-12-16 경비 2명 교착 진단)</summary>
         public string DebugState => agent == null ? phase.ToString() : $"{phase} 멈춤 {(agent.enabled && agent.isOnNavMesh ? agent.isStopped.ToString() : "nav없음")} 목적지까지 {(agent.enabled && agent.isOnNavMesh ? (agent.destination - transform.position).magnitude : -1f):0.0} 속도 {agent.velocity.magnitude:0.00} 상태 {guard.State} 다음공격 {nextAttack - Time.time:0.0} 전체다음 {nextAnyAttack - Time.time:0.0}";
         /// <summary>마무리 찌르기(전투 중 E)를 받을 상태인가: 비틀거리는 중이거나 체력이 finisherHealth01 이하</summary>
-        public bool Finishable => Engaged && !guard.IsKnockedOut && (phase == Phase.Stagger || Health01 <= S.finisherHealth01);
+        // 2026-12-25 Fable 2차 2번 「베기 3대에 기절」: 맞은 수로 체력을 깎는다(일반 3대 · 방호복 4대). 3번 쳐내기: 쳐낸 뒤 비틀거리는 동안(Broken) · 체력이 낮을 때만 숨통 끊기
+        //   (맞을 때마다 0.4초 비틀거리므로 「비틀거림 = 숨통 끊기」로 두면 한 대마다 [E]가 떴다)
+        public bool Finishable => Engaged && !guard.IsKnockedOut && (Health01 <= S.finisherHealth01 || Broken);
+        public int HitsToKnockout => Mathf.Max(1, Armored ? S.hitsToKnockoutArmored : S.hitsToKnockoutNormal);
+        /// <summary>쳐내기 신호(번쩍)가 켜져 있나: 예고 동작의 마지막 parrySignalLead초</summary>
+        public bool ParrySignal => phase == Phase.Windup && timer <= SignalLead;
+        /// <summary>지금 우클릭하면 쳐내지는가: 타격 직전 판정 창(곤봉 0.35초 · 그 밖 0.25초) 안</summary>
+        public bool ParryOpen => phase == Phase.Windup && timer <= ParryWindowNow && timer > 0f;
+        bool HasBaton { get { if (!batonLooked) { batonLooked = true; baton = GetComponent<GuardBatonSwing>() != null; } return baton; } }
+        bool batonLooked, baton;
+        float SignalLead => HasBaton ? S.parrySignalLead : S.parrySignalLeadOther;
+        float ParryWindowNow => HasBaton ? S.parryWindow : S.parryWindowOther;
+        public static int ParryCount; // 시험 기록용
+        static GuardCombat lastStriker; // 2026-12-25 Fable 2차 5번: 두 명이면 번갈아 친다
+        public static GuardCombat LastStriker => lastStriker; // 시험 기록용
+        bool signalShown;
+
+        /// <summary>쳐내기 성공(PlayerCombat이 부른다): 휘두르던 공격이 끊기고 parryStagger초 크게 비틀거리며 그동안 「[E] 숨통 끊기」</summary>
+        public void Parried()
+        {
+            if (guard.IsKnockedOut) return;
+            ParryCount++;
+            pendingBreak = false;
+            brokenUntil = Time.time + S.parryStagger;
+            Stagger(S.parryStagger);
+            var p = PlayerCombat.Instance;
+            if (p != null) { Vector3 away = transform.position - p.transform.position; away.y = 0f; if (away.sqrMagnitude > 1e-4f) stepBack += away.normalized * S.guardHitStepHeavy; }
+            nextAnyAttack = Mathf.Max(nextAnyAttack, Time.time + S.parryStagger * 0.5f);
+        }
+
+        // ---------------- 2026-12-25 Fable 블라인드 평가 5번: 자세 무너짐 ----------------
+        // 일반 경비는 3번, 방호복(heavyguard 모델) 경비는 5번 베이면 크게 비틀거리고 그동안 「[E] 숨통 끊기」. 머리 위 자세 게이지(GuardStatusIndicator)가 이 몫을 보인다
+        int breakHits, landedHits; float brokenUntil;
+        // 2026-12-25 Fable 3차 「경비가 한 번은 휘두르게」: 휘두르지 못한 채 guardCounterAfterHits대 맞으면 끊기지 않는 반격 휘두르기(맞아도 비틀거리지 않음, 쳐내기는 됨)
+        int hitsSinceSwing; bool armoredSwing, pendingBreak; float engagedAt;
+        public bool ArmoredSwing => armoredSwing && phase == Phase.Windup;
+        public static int CounterSwings; // 시험 기록용
+        public bool Armored { get; private set; }
+        public int BreakHits => breakHits;
+        public int HitsToBreak => Mathf.Max(1, Armored ? S.breakHitsArmored : S.breakHitsNormal);
+        public bool Broken => Time.time < brokenUntil;
+        public float Posture01 => Broken ? Mathf.Clamp01((brokenUntil - Time.time) / Mathf.Max(0.1f, S.parryStagger)) : 0f; // 2026-12-25 2차: 쳐낸 뒤 비틀거리는 남은 시간(숨통 끊을 틈)
+        public static int Breaks; // 시험 기록용
 
         /// <summary>겨냥점(뼈 중심): 얼굴(턱 높이) 또는 몸통(명치). 뼈가 없으면 키로 어림한다.</summary>
         public Vector3 AimCenter(bool head)
@@ -142,7 +185,10 @@ namespace ShadowProtocol
             Engaged = true;
             phase = Phase.Ready;
             poiseDamage = 0f;
-            nextAttack = Time.time + S.guardFirstAttackDelay;
+            breakHits = landedHits = 0; brokenUntil = 0f;
+            hitsSinceSwing = 0; armoredSwing = pendingBreak = false; engagedAt = Time.time;
+            // 2026-12-25 Fable 3차 6번 「발각 직후 1초쯤 경비가 무기를 뽑는 틈」: 첫 공격 예고는 guardDrawTime 뒤부터(첫 타격까지 + guardWindup)
+            nextAttack = Time.time + Mathf.Max(S.guardFirstAttackDelay, S.guardDrawTime);
             JoinNearby(S.joinRadius, true);
             return true;
         }
@@ -184,16 +230,28 @@ namespace ShadowProtocol
                 case Phase.Ready:
                     // 권총을 손에 든 동안은 봉으로 치지 않는다: 총을 넣은 뒤(약 0.25초) 친다(사용자 지시 2026-12-18 "권총은 휘두르지 말고")
                     if (pistol == null) pistol = GetComponent<GuardPistol>(); // 권총은 GuardGear.Boot(씬 로드 뒤)에서 늦게 붙는다 → Awake가 아니라 여기서 찾는다(검토 7차)
-                    if (dist <= S.guardAttackRange && (pistol == null || !pistol.IsDrawn) && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < (Crowd() ? S.crowdSimultaneousAttackers : S.maxSimultaneousAttackers))
+                    if (dist <= S.guardAttackRange && (pistol == null || !pistol.IsDrawn) && Time.time >= nextAttack && Time.time >= nextAnyAttack && CountWindingUp() < (Crowd() ? S.crowdSimultaneousAttackers : S.maxSimultaneousAttackers) && !OtherShouldGo())
                     {
-                        phase = Phase.Windup;
+                        phase = Phase.Windup; signalShown = false;
                         timer = S.guardWindup;
                         poiseDamage = 0f;
                         anim.Fire(CombatAnim.GuardAttack);
                     }
                     break;
                 case Phase.Windup:
-                    if (timer <= 0f) { Strike(p, to, dist); phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay); }
+                    if (!signalShown && timer <= SignalLead) // 쳐내기 신호: 번쩍 + 소리
+                    {
+                        signalShown = true;
+                        Vector3 sp = headBone != null ? headBone.position + Vector3.up * 0.15f : transform.position + Vector3.up * 1.9f;
+                        SlashFx.Flash(sp);
+                        VarcoSound.PlayAt("block_clang", sp, 0.45f, 1.9f, 14f, 0f);
+                    }
+                    if (timer <= 0f)
+                    {
+                        lastStriker = this; Strike(p, to, dist); phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay);
+                        hitsSinceSwing = 0; armoredSwing = false;
+                        if (pendingBreak) { pendingBreak = false; landedHits = 0; Breaks++; brokenUntil = Time.time + S.parryStagger; Stagger(S.parryStagger); }
+                    }
                     break;
                 default: // 회복·비틀거림
                     if (timer > 0f) break;
@@ -220,6 +278,20 @@ namespace ShadowProtocol
             return n >= Mathf.Max(2, S.crowdFrom);
         }
 
+        /// <summary>방금 친 경비가 나이고, 칠 수 있는 다른 경비가 있으면 그쪽이 먼저(번갈아)</summary>
+        bool OtherShouldGo()
+        {
+            if (lastStriker != this) return false;
+            var p = PlayerCombat.Instance; if (p == null) return false;
+            foreach (var g in All)
+            {
+                if (g == this || !g.Engaged || g.guard.IsKnockedOut || g.phase != Phase.Ready) continue;
+                Vector3 d = p.transform.position - g.transform.position; d.y = 0f;
+                if (d.magnitude <= S.guardAttackRange && Time.time >= g.nextAttack) return true;
+            }
+            return false;
+        }
+
         static int CountWindingUp()
         {
             int n = 0;
@@ -240,9 +312,13 @@ namespace ShadowProtocol
             away.y = 0f;
             away = away.sqrMagnitude > 0.0001f ? away.normalized : -transform.forward;
             // 2026-12-14: 피는 실제 맞은 자리에서(주먹이 닿은 얼굴·명치). 자리를 모르면 예전처럼 가슴 높이
-            BloodFx.Hit(hitPoint ?? transform.position + Vector3.up * 1.3f + away * 0.15f, away + Vector3.up * 0.45f);
-            Health -= damage;
-            bool down = Health <= 0f;
+            // 2026-12-25 Fable 3차 7번: 칼 베기는 PlayerCombat이 맞은 자리에서 이미 피를 튀긴다(한 대에 두 번 튀어 조각 · 바닥 자국이 두 벌이었다) → 자리를 모를 때만
+            if (!hitPoint.HasValue) BloodFx.Hit(transform.position + Vector3.up * 1.3f + away * 0.15f, away + Vector3.up * 0.45f);
+            // 2026-12-25 Fable 2차 2번 · 확정 수치: 칼 한 대 = 정해진 몫. HitsToKnockout대째에 비틀거리며 [E] 숨통 끊기(체력 막대는 빈다), 비틀거리는 중 한 대 더 베면 기절
+            bool wasBroken = Broken;
+            Health = Mathf.Max(1f, Health - S.guardHealth / HitsToKnockout);
+            bool down = wasBroken;
+            bool breakNow = !down && ++landedHits >= HitsToKnockout;
             // 맞은 방향으로 머리·상체가 젖혀진다. 얼굴을 맞으면 고개도 옆으로 돌아간다(오른 주먹에 왼뺨을 맞음)
             if (pose != null)
             {
@@ -264,15 +340,19 @@ namespace ShadowProtocol
                 Disengage();
                 return true;
             }
-            // 한 발 물러선다(무거운 타는 더 크게). 예고 중에는 버틴다(공격이 끊기지 않으므로 자리도 지킨다)
-            if (phase != Phase.Windup) stepBack += away * (kickDegrees >= S.guardKickHeavy - 0.01f ? S.guardHitStepHeavy : S.guardHitStep);
-            poiseDamage += damage;
-            if (phase != Phase.Windup && poiseDamage >= S.guardPoise) { poiseDamage = 0f; Stagger(S.guardStagger); }
-            else if (phase != Phase.Windup) // 움찔하며 물러난다(밀려날 때 걷는 동작으로 미끄러지지 않게). 예고 중엔 버틴다
+            // 2026-12-25 Fable 2차 1번 「맞은 경비 0.4초 비틀 + 한 걸음 밀려남」: 예고 중이어도 끊고 비틀거리며 한 걸음 밀려난다
+            breakHits++;
+            if (ArmoredSwing) { if (breakNow) pendingBreak = true; return false; } // 반격 휘두르는 중: 끊기지 않는다(무너짐은 휘두른 뒤)
+            stepBack += away * S.guardHitPush;
+            if (!breakNow && !Broken && ++hitsSinceSwing >= S.guardCounterAfterHits && CountWindingUp() == 0 && Time.time >= engagedAt + S.guardDrawTime) // 반격도 무기를 뽑은 뒤
             {
-                anim.Fire(CombatAnim.GuardHit);
-                nextAttack = Mathf.Max(nextAttack, Time.time + S.guardFlinch);
+                phase = Phase.Windup; signalShown = false; timer = S.guardWindup; poiseDamage = 0f;
+                armoredSwing = true; CounterSwings++;
+                anim.Fire(CombatAnim.GuardAttack);
+                return false;
             }
+            if (breakNow) { landedHits = 0; Breaks++; brokenUntil = Time.time + S.parryStagger; Stagger(S.parryStagger); return false; }
+            Stagger(S.hitStagger);
             return false;
         }
 
@@ -312,6 +392,7 @@ namespace ShadowProtocol
             if (guard.IsKnockedOut) return;
             phase = Phase.Stagger;
             timer = seconds;
+            armoredSwing = false;
             anim.Fire(CombatAnim.GuardHit);
         }
 

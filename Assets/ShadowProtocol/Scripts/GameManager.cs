@@ -46,6 +46,9 @@ namespace ShadowProtocol
         /// <summary>전투에서 받은 피해 합계(점수 벌칙)</summary>
         public float CombatDamage { get; private set; }
         public string CaughtBy { get; private set; }
+        /// <summary>시험 기록용: 쓰러짐 동작 시간(초), 실패한 시각(실제 시간)</summary>
+        public float FallSeconds { get; private set; }
+        public float LostAt { get; private set; } = -1f;
         /// <summary>실패 사유 동사("붙잡힘" / "쓰러짐")</summary>
         public string LostReason { get; private set; }
         public bool HasData => Phase == MissionPhase.Extract || result == Result.Won;
@@ -60,7 +63,7 @@ namespace ShadowProtocol
                 if (result == Result.Won) return "임무 완료";
                 if (Phase == MissionPhase.Extract) return !Chapters.ChapterRunner.IsFinal ? Chapters.NightLayout.ReturnText(Chapters.ChapterRunner.Active) : "탈출: 서쪽 부두의 오토바이(녹색 표시)로 복귀";
                 if (!Chapters.ChapterRunner.IsFinal) return Chapters.ChapterRunner.ObjectiveText; // 2026-12-16 사흘 밤: 첫째·둘째 밤 목표
-                return "목표: 북동쪽 서버실 금고의 사고 원본 기록 회수";
+                return "목표: 금고의 사고 원본 기록을 회수하라"; // 어디인지는 화면 표시 · 아래 줄(ObjectiveMarker)
             }
         }
 
@@ -133,17 +136,11 @@ namespace ShadowProtocol
                 if (CheckpointData.Extract) Phase = MissionPhase.Extract;
                 Elapsed = CheckpointData.Elapsed;
                 Detections = CheckpointData.Detections;
-                Knockouts = CheckpointData.Knockouts;
-                CombatKnockouts = CheckpointData.CombatKnockouts;
                 CombatDamage = CheckpointData.CombatDamage;
-                // 죽인 수 · 기절시킨 수는 체크포인트를 지날 때의 값으로 되돌린다(그 뒤에 한 일은 없던 일)
-                KillLedger.Reset();
-                for (int i = 0; i < CheckpointData.Kills; i++) KillLedger.Kill();
-                for (int i = 0; i < CheckpointData.FistKnockouts; i++) KillLedger.KnockOut();
                 if (tools != null) tools.Throwables = CheckpointData.Throwables;
                 ShowBanner("체크포인트에서 재시작: " + CheckpointData.Label, 3f);
             }
-            else KillLedger.Reset(); // 새 작전(브리핑의 작전 개시 · 처음부터 다시 · 타이틀에서 다시): 장부를 비운다
+            KillLedger.Reset(); if (StartedFromCheckpoint) { KillLedger.Carry(CheckpointData.Kills, CheckpointData.Knockouts); GuardAI.BlindUntil = Time.time + GuardAI.CheckpointBlindSeconds; } else GuardAI.BlindUntil = 0f; // 2026-12-25 Fable 3차 5번 · 버그. 어디서 시작하든 경비가 모두 다시 서 있으므로 장부도 비운다(체크포인트의 수를 되살렸더니 같은 경비가 두 번 세어지고 다음 밤 명단과 어긋났다)
             PlayerBehaviorLog.Attempts++;
             SetFlow(FlowState.Playing);
             var tpc = FindAnyObjectByType<ThirdPersonCamera>();
@@ -180,11 +177,11 @@ namespace ShadowProtocol
                         if (pauseKey)
                         {
                             if (GameUI.Instance != null && GameUI.Instance.PuzzleOpen) GameUI.Instance.ClosePuzzle();
-                            else Pause();
+                            else if (!ChoiceOpen) Pause(); // 결말 선택 중에 멈췄다 돌아오면 마우스가 잠겨 단추를 못 눌렀다
                         }
                     }
                     // 결말 장면 중에는 아무 키나 길게 누르면 건너뛰기라, R로 다시 시작하지 않는다
-                    if (Input.GetKeyDown(KeyCode.R) && !EndingCinematics.Playing) Restart();
+                    if (Input.GetKeyDown(KeyCode.R) && !EndingCinematics.Playing && result != Result.Won) Restart(); // 성공 직후(결과 화면 전)에 누르면 그 밤 성공이 사라졌다
                     break;
                 case FlowState.Paused:
                     if (pauseKey) Resume();
@@ -244,6 +241,9 @@ namespace ShadowProtocol
             if (player != null) player.InputEnabled = false;
             ThirdPersonCamera.LockCursor(false);
             resultTimer = resultDelay;
+            // 2026-12-25 Fable 블라인드 평가 7번 「주인공이 쓰러지는 동작 1초 뒤 실패 화면」: 체력이 다해 쓰러지면 쓰러짐 동작을 틀고, 다 쓰러진 뒤 1초에 결과 화면
+            if (reason == "쓰러짐" && player != null) { FallSeconds = PlayerFall.Play(player); resultTimer = FallSeconds + 1f; }
+            LostAt = Time.unscaledTime;
             ShowBanner(string.Format(bannerFormat, CaughtBy), resultDelay + 0.5f);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.failSting, 0.9f);
@@ -432,18 +432,17 @@ namespace ShadowProtocol
             CheckpointData.Has = true;
             CheckpointData.Index = key;
             CheckpointData.Label = label;
-            CheckpointData.Position = player.transform.position;
+            CheckpointData.Position = key % 100 == 3 ? new Vector3(7f, 0.05f, 15.3f) : player.transform.position; // 서버실은 한 자리로: 덕트로 나온 자리는 레이저 줄 위나 낮은 천장 속이었다
             CheckpointData.Yaw = player.transform.eulerAngles.y;
             CheckpointData.Throwables = tools != null ? tools.Throwables : 0;
             CheckpointData.Extract = Phase == MissionPhase.Extract;
             CheckpointData.Elapsed = Elapsed;
             CheckpointData.Detections = Detections;
-            CheckpointData.Knockouts = Knockouts;
-            CheckpointData.CombatKnockouts = CombatKnockouts;
             CheckpointData.CombatDamage = CombatDamage;
-            CheckpointData.Kills = KillLedger.Kills;
-            CheckpointData.FistKnockouts = KillLedger.Knockouts;
+            CheckpointData.Kills = KillLedger.ShownKills; CheckpointData.Knockouts = KillLedger.ShownKnockouts;
             CheckpointData.SavedKeys.Add(key);
+            foreach (var d in FindObjectsByType<SecurityDoor>()) if (!d.locked || (d.guardOverride && key % 100 == 3)) CheckpointData.Opened.Add(d.name); // 경비를 따라 서버실에 들어온 경우도 갇히지 않게
+            foreach (var b in FindObjectsByType<BreakerPanel>()) if (b.Solved) CheckpointData.Opened.Add(b.name);
             ShowBanner("체크포인트 저장: " + label, 2.5f);
             var am = AudioManager.Instance;
             if (am != null) am.PlayUI(am.checkpoint, 0.7f);

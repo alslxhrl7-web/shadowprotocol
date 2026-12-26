@@ -52,6 +52,48 @@ namespace ShadowProtocol.EditorTools
             cam.transform.SetPositionAndRotation(p0, r0);
         }
 
+        /// <summary>2026-12-25 사용자 「이게 제대로 된 봉 잡는 걸로 보이니?」: 봉 쥔 오른손을 가까이(45cm) 앞 · 바깥 옆에서 찍는다(쥔 모양 확인용)</summary>
+        static void HandSnap(GuardAI g, string name)
+        {
+            var cam = Camera.main; var an = g.GetComponentInChildren<Animator>();
+            Transform hand = an != null && an.isHuman ? an.GetBoneTransform(HumanBodyBones.RightHand) : null;
+            Transform mid = an != null && an.isHuman ? an.GetBoneTransform(HumanBodyBones.RightMiddleProximal) : null;
+            if (cam == null || hand == null) return;
+            var gear = g.GetComponent<GuardGear>();
+            if (gear != null && gear.baton != null)
+            {
+                Vector3 o = gear.baton.transform.position, ax = gear.baton.transform.TransformDirection(Vector3.back).normalized;
+                string line = $"{name} 쥠 k {gear.GripK:0.00} 손가락별 {gear.GripFit}원 {gear.GripRadius * 100f:0.0}cm · 마디-봉 축 거리(cm, 뿌리/가운데/끝마디):";
+                string[] fn = { "엄지", "검지", "중지", "약지", "새끼" };
+                for (int f = 0; f < 5; f++)
+                {
+                    line += $" {fn[f]}";
+                    for (int sg = 0; sg < 3; sg++)
+                    {
+                        var b = an.GetBoneTransform((HumanBodyBones)((int)HumanBodyBones.RightThumbProximal + f * 3 + sg));
+                        if (b == null) { line += " -"; continue; }
+                        Vector3 v = b.position - o; line += $" {Vector3.Cross(v, ax).magnitude * 100f:0.0}";
+                    }
+                }
+                Log(line);
+            }
+            Vector3 c = mid != null ? Vector3.Lerp(hand.position, mid.position, 0.6f) : hand.position;
+            Vector3 p0 = cam.transform.position; Quaternion r0 = cam.transform.rotation; float f0 = cam.fieldOfView;
+            var canv = new System.Collections.Generic.List<Canvas>();
+            foreach (var cv in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None)) if (cv.enabled) { cv.enabled = false; canv.Add(cv); }
+            var lg = new GameObject("SwingProbeHandLight"); var L = lg.AddComponent<Light>(); L.type = LightType.Point; L.range = 3f; L.intensity = 900f; L.shadows = LightShadows.None;
+            foreach (var (tag, dir) in new[] { ("front", g.transform.forward), ("side", g.transform.right), ("under", g.transform.right * 0.5f - Vector3.up * 1.15f) })
+            {
+                cam.transform.position = c + (dir + Vector3.up * 0.15f).normalized * 0.45f;
+                cam.transform.LookAt(c); cam.fieldOfView = 32f;
+                lg.transform.position = cam.transform.position + Vector3.up * 0.3f;
+                ShadowProtocolNoteShot.Grab(Path.Combine("swing", name.Replace(".png", "_hand_" + tag + ".png")));
+            }
+            Object.Destroy(lg);
+            foreach (var cv in canv) cv.enabled = true;
+            cam.fieldOfView = f0; cam.transform.SetPositionAndRotation(p0, r0);
+        }
+
         public static bool Step()
         {
             if (!Application.isPlaying) return true;
@@ -94,17 +136,17 @@ namespace ShadowProtocol.EditorTools
             {
                 var g = sw.GetComponent<GuardAI>();
                 if (!gotRaiseMid && sw.Stage == "치켜듦" && sw.RaiseK > 0.4f && sw.RaiseK < 0.7f) { gotRaiseMid = true; Snap(g, "1_raise_mid.png"); Log($"{g.name} 치켜드는 중 사진(진행 {sw.RaiseK:0.00})"); }
-                if (!gotRaise && sw.Stage == "치켜듦" && sw.RaiseK > 0.99f) { gotRaise = true; Snap(g, "2_raised.png"); Log($"{g.name} 치켜든 사진, 얼굴과 손 최소 거리 {sw.MinFaceDist * 100f:0}cm"); }
+                if (!gotRaise && sw.Stage == "치켜듦" && sw.RaiseK > 0.99f) { gotRaise = true; Snap(g, "2_raised.png"); HandSnap(g, "2_raised.png"); Log($"{g.name} 치켜든 사진, 얼굴과 손 최소 거리 {sw.MinFaceDist * 100f:0}cm"); }
                 // 타격 순간(예고 끝 = 피해가 들어가는 프레임) 사진
                 var gc = sw.GetComponent<GuardCombat>();
                 if (!gotStrike && gc != null && gc.RecoverLeft >= 0f && sw.Stage == "내려침")
                 {
-                    gotStrike = true; Snap(g, "3_strike.png");
+                    gotStrike = true; Snap(g, "3_strike.png"); HandSnap(g, "3_strike.png");
                     var pc = PlayerCombat.Instance;
                     hitGap = sw.Gap; hitTilt = sw.HitTilt; hitHead = sw.HeadAim; Log($"{g.name} 타격 순간 사진(내려치기 진행 {sw.SwingK:0.00}), 봉과 몸(뼈 캡슐) 간격 {sw.Gap * 100f:0.0}cm, 봉 기울기 수평 아래 {sw.HitTilt:0}도, 머리-상대 각도 {sw.HeadAim:0}도(기준 {sw.HeadRef}, 서 있을 때 기준-몸 정면 {sw.HeadRestCheck:0}도), 상체 숙임 {sw.Lean:0}도, 파고듦 {sw.Lunge * 100f:0}cm, 주인공과 거리 {(pc != null ? Vector3.Distance(g.transform.position, pc.transform.position) : -1f):0.00}m, 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임");
                 }
                 if (sw.Stage == "풀어줌") { worstPen = Mathf.Max(worstPen, sw.MaxPenetration); worstFace = Mathf.Min(worstFace, sw.MinFaceDist); }
-                if (gotStrike && !gotEnd && sw.Stage == "풀어줌") { gotEnd = true; armStretch = Mathf.Max(armStretch, sw.MaxArmStretch); Snap(g, "4_follow.png"); Log($"{g.name} 끝 자세 사진, 팔 펴짐 최대 {sw.MaxArmStretch * 100f:0}%, 이번 휘두르기 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손목 보정 {sw.WristFixes}프레임, 얼굴 최소 {sw.MinFaceDist * 100f:0}cm"); }
+                if (gotStrike && !gotEnd && sw.Stage == "풀어줌") { gotEnd = true; armStretch = Mathf.Max(armStretch, sw.MaxArmStretch); Snap(g, "4_follow.png"); Log($"{g.name} 끝 자세 사진, 팔 펴짐 최대 {sw.MaxArmStretch * 100f:0}%, 이번 휘두르기 봉 침범 최대 {sw.MaxPenetration * 100f:0.0}cm, 손 물림 {sw.WristFixes}프레임, 손목 각 최대 벗어남 {sw.MaxWristDev:0}도, 얼굴 최소 {sw.MinFaceDist * 100f:0}cm"); }
             }
             if ((gotRaise && gotStrike && gotEnd) || t > 15 || GameManager.IsOver)
             {

@@ -100,10 +100,11 @@ namespace ShadowProtocol.EditorTools
         /// <summary>첫째 밤을 처음부터 걸어서: 북쪽 부두 → 출입문 → 기록판 → 오토바이</summary>
         public static List<Step> Night1Walk()
         {
-            var s = new List<Step>(); ShadowProtocolBot.HidePoints.Clear();
-            AddMoves(s, new[] { V(-52f, 8f), V(-46.2f, -4.4f), V(-41.6f, -4.4f), V(-38.6f, -4.4f), V(-31f, -0.4f), V(-28f, -5.2f), V(-26f, -6.05f) });
+            var s = new List<Step>(); NightHides();
+            // 울타리 문은 한 번에 지난다(문 한가운데에서 멈추면 부두 경비 정면): 문 북쪽 → 문 → 안쪽 컨테이너 뒤
+            AddMoves(s, new[] { V(-43.3f, 11f), V(-42f, 1.4f), V(-35.1f, -6.2f), V(-28f, -5.2f), V(-26f, -6.05f) });
             s.Add(PressGoal());
-            AddMoves(s, new[] { V(-31f, -0.4f), V(-38.6f, -4.4f), V(-41.6f, -4.4f), V(-46.2f, -4.4f), V(-46.6f, -11.4f), Start });
+            AddMoves(s, new[] { V(-35.1f, -6.2f), V(-42.6f, -9.2f), Start });
             s.Add(WaitSeconds(6f));
             return s;
         }
@@ -111,11 +112,80 @@ namespace ShadowProtocol.EditorTools
         /// <summary>둘째 밤을 처음부터 걸어서: 하역문 → 홀 서쪽 → 사무동 복도 → 경비실 열쇠함 → 같은 길로 복귀</summary>
         public static List<Step> Night2Walk()
         {
-            var s = new List<Step>(); SetHidePoints();
-            var go = new[] { V(-17.5f, -1f), V(-5.3f, 12.7f), V(-11.3f, 13.2f), V(-13.7f, 16.2f) }; // 홀 통로는 한 번에 건넌다(중간 자리는 순찰 길 위)
+            var s = new List<Step>(); NightHides();
+            var go = new[] { V(-17.6f, 2.6f), V(-12.6f, 2.5f), V(-8f, 9.2f), V(-11.3f, 13.2f), V(-13.7f, 16.2f) }; // 하역문 밖 → 문 안 북쪽 상자 옆 → 사무동 문 앞 상자 뒤 → 복도 서쪽
             AddMoves(s, go); s.Add(PressGoal());
             var back = Rev(go); back.RemoveAt(0); AddMoves(s, back); s.Add(Move(Chapters.NightLayout.Night2Start));
             s.Add(WaitSeconds(6f));
+            return s;
+        }
+
+        /// <summary>마지막 밤을 처음부터 걸어서: 사무동 서쪽 문 → 쪽지 네 장 → 옆문 키패드 → 코어 → 같은 길로 부두까지(암호 경로에서 앞의 야드 구간만 뺀다)</summary>
+        public static List<Step> Night3Walk()
+        {
+            var s = CodeRoute(); s.RemoveRange(0, YardToOffice.Length - 2); NightHides(true);
+            int back = s.FindIndex(x => x.name == "supervisor inside storage"); back = s.FindIndex(back, x => x.target is Vector3 t && (t - YardToOffice[YardToOffice.Length - 1]).sqrMagnitude < 0.01f); // 사무동 서쪽 문으로 나온 뒤
+            s.RemoveRange(back, s.Count - back);
+            // 홀 서쪽 경비와 사무동 감독관이 비슷한 박자(26 · 25초)로 돌아 사무동 문 앞에 서 있으면 양쪽에서 끼인다 → 홀 북서 모퉁이와 사무실 안에서만 기다리고 한 번에 건넌다
+            int hall = s.FindIndex(x => x.name == "office out"); s.RemoveRange(hall, s.FindIndex(x => x.name == "hide in office") - hall);
+            s.InsertRange(hall, new[] { Move(V(-12.1f, 10.1f)), Move(NoteStand(3), label: "yellow note (hall crate)", standAfter: true), ReadNote(3), Move(V(-12.1f, 10.1f), label: "홀 북서 모퉁이(쪽지 뒤)") });
+            s[s.FindIndex(x => x.name == "hide in office")] = Move(V(-2.2f, 16.6f), label: "hide in office"); // 문 바로 안쪽(-3.3, 16.0)은 감독관이 복도 끝에서 돌아설 때 보인다
+            AddMoves(s, new[] { V(-17.5f, 12.9f), V(-22.6f, 8.3f), V(-30.1f, 7.5f) }); NightExit(s);
+            return s;
+        }
+
+        /// <summary>마지막 밤 야드 → 부두: 컨테이너 뒤 → 울타리 문(한 번에) → 부두 남쪽 → 오토바이</summary>
+        static void NightExit(List<Step> s)
+        {
+            AddMoves(s, new[] { V(-34.5f, -1.9f), V(-41.8f, -2.1f), V(-46.9f, -15.5f) });
+            s.Add(Move(Start, label: "extraction")); s.Add(WaitSeconds(2f));
+        }
+
+        /// <summary>숨을 곳에 2026-12-23 새 순찰에서 어느 경비에게도 안 보이는 자리(계산)를 더한다</summary>
+        static void NightHides(bool last = false)
+        {
+            SetHidePoints(); var h = ShadowProtocolBot.HidePoints;
+            if (last) h.RemoveAll(x => x.Item1 == "홀 서쪽 상자 옆" || x.Item1 == "사무동 문 앞 상자 뒤"); // 마지막 밤에는 홀 서쪽 경비가 바로 옆을 돈다
+            h.Add(("울타리 문 북쪽", V(-42f, 1.4f))); h.Add(("울타리 문 남쪽", V(-42.6f, -9.2f))); h.Add(("울타리 안 컨테이너 남쪽", V(-35.1f, -6.2f))); h.Add(("울타리 안 컨테이너 북쪽", V(-34.5f, -1.9f)));
+            h.Add(("크레인 7 앞", V(-24.4f, -5.8f))); h.Add(("부두 남쪽 끝", V(-46.9f, -15.5f))); h.Add(("하역문 밖 북쪽", V(-17.6f, 2.6f))); h.Add(("하역문 안 상자 옆", V(-12.4f, 2.5f))); h.Add(("홀 북서 모퉁이", V(-12.8f, 10.1f)));
+        }
+
+        /// <summary>길 도중 before 단계 앞에서 seen에 서 있다가 일부러 들키고, flee로 달아나 숨었다가 남은 길을 마저 간다</summary>
+        public static List<Step> Seen(List<Step> s, string before, Vector3 seen, params Vector3[] flee)
+        {
+            s.InsertRange(s.FindIndex(x => x.name.StartsWith(before)), new[] { Move(seen, label: "들킬 자리"), GetSeen(flee) });
+            return s;
+        }
+
+        /// <summary>마지막 밤을 암살로: 창고로 돌아서는 감독관을 뒤따라 제압하고, duct면 배전반으로 환풍기를 멈춰 덕트로, 아니면 몸을 끌고 출입증으로 옆문을 지난다</summary>
+        public static List<Step> Night3Tools(bool duct)
+        {
+            var s = new List<Step>(); var o = OfficeTools(); NightHides(true);
+            AddMoves(s, new[] { V(-17.5f, 12.9f), V(-13.5f, 13.1f), V(-11.3f, 13.2f) });
+            s.Add(Move(V(-2.2f, 16.6f), label: "hide in office"));
+            s.Add(WaitUntil("감독관이 창고로 돌아섬", () => { var g = G("Guard_Office"); var p = g.transform.position; return g.IsKnockedOut || (g.State == GuardState.Patrol && g.patrolPoints[g.PatrolIndex].position.z > 16f && p.x > -0.2f && p.z < 14.2f); }));
+            int a = o.FindIndex(x => x.name.StartsWith("takedown")), b = o.FindLastIndex(x => x.target is Vector3 t && (t - V(-11.3f, 13.2f)).sqrMagnitude < 0.01f);
+            if (!duct) s.AddRange(o.GetRange(a, b + 1 - a));
+            else
+            {
+                Vector3 mouth = V(3.4f, 18.4f), exit = V(7.4f, 18.5f);
+                s.Add(o[a]); s.Add(Move(V(4.1f, 16.3f), crouch: false, check: false, label: "배전반 앞")); s.Add(Breaker());
+                s.Add(Move(mouth, check: false, label: "덕트 입구")); s.Add(WaitSeconds(4.6f)); s.Add(Move(exit, nav: false, check: false, label: "덕트 지나 서버실"));
+                VaultAndBack(s, V(7.2f, 16.4f), V(8.8f, 13.6f));
+                s.Add(Move(exit, nav: false, check: false, label: "덕트 입구(나올 때)")); s.Add(Move(mouth, nav: false, check: false, label: "덕트 지나 창고"));
+                s.Add(Move(V(-3.3f, 13.1f))); s.Add(Move(V(-11.3f, 13.2f)));
+            }
+            AddMoves(s, new[] { V(-17.5f, 12.9f), V(-22.6f, 8.3f), V(-30.1f, 7.5f) }); NightExit(s);
+            return s;
+        }
+
+        /// <summary>마지막 밤을 홀 정문 키패드로: 사무동 서쪽 문 → 쪽지 네 장 → 홀 · 캣워크 → 정문 키패드 → 코어 → 캣워크 · 하역문 → 부두(쪽지 뒤는 홀 경로와 같다)</summary>
+        public static List<Step> Night3Hall()
+        {
+            var s = Night3Walk(); int cut = s.FindIndex(x => x.name == "홀 북서 모퉁이(쪽지 뒤)") + 1; s.RemoveRange(cut, s.Count - cut);
+            var h = HallQuiet(); int i = h.FindIndex(x => x.name == "ramp W foot");
+            s.AddRange(h.GetRange(i, h.FindIndex(x => x.name == "ramp W down") + 2 - i));
+            AddMoves(s, new[] { V(-17.5f, -1f), V(-24f, -0.8f) }); NightExit(s); NightHides(true);
             return s;
         }
 
@@ -291,7 +361,7 @@ namespace ShadowProtocol.EditorTools
             // 옆문 키패드(읽은 숫자로, 모르는 칸은 힌트). 사무실에서 곧장(복도에 따로 서지 않는다)
             s.Add(Move(V(4.4f, 12.75f), hold: 4f, label: "side keypad", standAfter: true));
             s.Add(Keypad("Keypad_Side"));
-            VaultAndBack(s, V(7.2f, 13.2f), V(8.8f, 13.6f), () => { var g = G("Guard_Vault"); return g == null || g.IsKnockedOut || g.State == GuardState.Patrol; }, "east guard back on patrol");
+            VaultAndBack(s, V(7.2f, 13.2f), V(8.8f, 13.6f), () => GuardAI.All.TrueForAll(g => g == null || g.IsKnockedOut || g.State == GuardState.Patrol), "guards back on patrol"); // 확인하러 오는 두 명은 밤 배치마다 다르다
             s.Add(Move(V(6.9f, 12.9f), crouch: true, nav: false, hold: 1.5f));
             s.Add(Move(V(4.2f, 12.9f), crouch: true, nav: false, hold: 2f));
             s.Add(Move(V(-3.3f, 13.1f)));

@@ -1,10 +1,11 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace ShadowProtocol.EditorTools
 {
@@ -76,6 +77,8 @@ namespace ShadowProtocol.EditorTools
             Probe("뛰어넘기·슬라이드", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.Parkour(), new Vector3(-32.5f, 0.1f, 6f), 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("제자리 뛰어넘기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.StandVault(), ShadowProtocolHumanProbe.StandVaultStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
             Probe("난간 넘어 내려가기", () => ShadowProtocolHumanProbe.RunAt(ShadowProtocolHumanProbe.RailDrop(), ShadowProtocolHumanProbe.RailDropStart, 0f), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHumanProbe.Report),
+            Probe("달리기 영상 옆", () => { ShadowProtocolCrouchVideo.Begin(9.5f, "run_side"); ShadowProtocolHumanProbe.Run(ShadowProtocolHumanProbe.RunShow()); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop() + "\n" + ShadowProtocolHumanProbe.Report),
+            Probe("달리기 영상 게임", () => { ShadowProtocolCrouchVideo.Begin(9.5f, true, "run_game", 0f, 12f); ShadowProtocolHumanProbe.Run(ShadowProtocolHumanProbe.RunShow()); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop()),
             Probe("웅크려 영상", () => { ShadowProtocolCrouchVideo.Begin(24f); ShadowProtocolHumanProbe.RunCrouch(); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop()),
             // 2026-12-13 사용자 "모두보정해서 동작에서의 어색함이없게": 서서 걷기·뛰기·꺾기 팔 모양을 눈으로 보려고 19단계를 영상으로
             Probe("사람처럼 영상", () => { ShadowProtocolCrouchVideo.Begin(22f); ShadowProtocolHumanProbe.Run(); }, () => ShadowProtocolHumanProbe.Running && !ShadowProtocolCrouchVideo.Done, () => ShadowProtocolCrouchVideo.Stop()),
@@ -182,6 +185,22 @@ namespace ShadowProtocol.EditorTools
             Probe("배경 사진", () => { propShotsReport = ShadowProtocolBgShots.Run(); }, () => false, () => propShotsReport),
             NightWalk("첫째 밤 걸어서", 1, () => ShadowProtocolBotRoutes.Night1Walk()),
             NightWalk("둘째 밤 걸어서", 2, () => ShadowProtocolBotRoutes.Night2Walk()),
+            NightWalk("마지막 밤 걸어서", 3, () => ShadowProtocolBotRoutes.Night3Walk()),
+            NightWalk("마지막 밤 조심히", 3, () => ShadowProtocolBotRoutes.Night3Walk(), false), // 실수를 넣지 않은 봇: 아무도 안 쓰러뜨리고 지나갈 수 있는지
+            NightWalk("마지막 밤 정문으로", 3, () => ShadowProtocolBotRoutes.Night3Hall(), false),
+            NightWalk("세 밤 이어서", 1, () => walkNight == 1 ? ShadowProtocolBotRoutes.Night1Walk() : walkNight == 2 ? ShadowProtocolBotRoutes.Night2Walk() : ShadowProtocolBotRoutes.Night3Walk(), chain: true),
+            // 일부러 들키고 달아나 숨었다가 끝까지: 경비가 쫓고, 찾고, 자리를 옮기고, 돌아가는 것까지 본다(2026-12-24)
+            NightWalk("첫째 밤 들켰다가", 1, () => ShadowProtocolBotRoutes.Seen(ShadowProtocolBotRoutes.Night1Walk(), "move -28.0,-5.2", new Vector3(-38.2f, 0f, -4.4f), new Vector3(-42f, 0f, 1.4f), new Vector3(-43.3f, 0f, 11f)), film: true),
+            NightWalk("둘째 밤 들켰다가", 2, () => ShadowProtocolBotRoutes.Seen(ShadowProtocolBotRoutes.Night2Walk(), "move -8.0,9.2", new Vector3(-13.4f, 0f, 0.2f), new Vector3(-17.5f, 0f, 0.4f), new Vector3(-22.6f, 0f, 8.3f), new Vector3(-30.1f, 0f, 7.5f)), film: true),
+            NightWalk("마지막 밤 복도에서 들켰다가", 3, () => ShadowProtocolBotRoutes.Seen(ShadowProtocolBotRoutes.Night3Walk(), "guard room", new Vector3(-7.5f, 0f, 13.1f), new Vector3(-17.5f, 0f, 12.9f), new Vector3(-22.6f, 0f, 8.3f), new Vector3(-30.1f, 0f, 7.5f)), film: true),
+            NightWalk("마지막 밤 홀에서 들켰다가", 3, () => ShadowProtocolBotRoutes.Seen(ShadowProtocolBotRoutes.Night3Hall(), "ramp W foot", new Vector3(-13.2f, 0f, -0.8f), new Vector3(-17.5f, 0f, -1f), new Vector3(-24f, 0f, -0.8f), new Vector3(-30.1f, 0f, 7.5f)), film: true),
+            NightWalk("마지막 밤 쓰러진 뒤 다시", 3, () => walkTry <= 2 ? ShadowProtocolBotRoutes.Seen(ShadowProtocolBotRoutes.Night3Walk(), "guard room", new Vector3(-7.5f, 0f, 13.1f)) : ShadowProtocolBotRoutes.Night3Walk()),
+            NightWalk("첫째 밤 암살로", 1, () => ShadowProtocolBotRoutes.Night1Walk(), tactics: true),
+            NightWalk("둘째 밤 암살로", 2, () => ShadowProtocolBotRoutes.Night2Walk(), tactics: true),
+            NightWalk("마지막 밤 암살로", 3, () => ShadowProtocolBotRoutes.Night3Tools(false), tactics: true),
+            NightWalk("마지막 밤 덕트로", 3, () => ShadowProtocolBotRoutes.Night3Tools(true), false, true),
+            CheckpointWatch("다시 시작 확인 둘째", 2, new Vector3(-15f, 0f, 0.5f), new Vector3(-14.5f, 0f, -1f), new Vector3(-14.4f, 0f, -7.9f), new Vector3(-6.3f, 0f, 12.5f), new Vector3(-10f, 0f, 6.8f), new Vector3(-5.3f, 0f, 6.9f)),
+            CheckpointWatch("다시 시작 확인 마지막", 3, new Vector3(-14.6f, 0f, 13.1f), new Vector3(-5.3f, 0f, 6.9f), new Vector3(-8.4f, 0f, 6.6f), new Vector3(-14.5f, 0f, -1f)),
             Probe("사흘 밤 흐름", () => ShadowProtocolNightProbe.Begin(), () => ShadowProtocolNightProbe.Step(), () => ShadowProtocolNightProbe.Report),
             Probe("경비 장비 사진", () => ShadowProtocolGearShots.Begin(), () => ShadowProtocolGearShots.Step(), () => ShadowProtocolGearShots.Report),
             Probe("경비 권총", () => ShadowProtocolPistolProbe.Begin(), () => ShadowProtocolPistolProbe.Step(), () => ShadowProtocolPistolProbe.Report),
@@ -202,6 +221,37 @@ namespace ShadowProtocol.EditorTools
                     for (int s = 0; s < 4 && Time.time < poolUntil; s++) EditorApplication.Step();
                     return Time.time < poolUntil && EditorApplication.timeSinceStartup < poolRealCap; },
                 () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
+            Probe("상황 부두 경비", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Vault()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 지난밤 기록", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Carry()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 서버실", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Room()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 코앞 초소", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Posts()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 울타리 문", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Fence()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 용역 경비", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Roster()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 다시 시작 자리", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Spots()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 느려짐", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Slow()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 다시 꺼냄", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Twice()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("액션 조사", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Survey()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report), // 2026-12-25 Fable 평가 고치기 전 조사
+            // 2026-12-25 Fable 블라인드 평가 고치기 확인(항목 번호는 평가 지시 번호)
+            Probe("고침 1 첫 암살", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixFirstKill()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 3 발각 경고", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixDetect()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 4 배운 것", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixLearn()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 5 전투", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixCombat()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 8 카메라", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixCamera()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 9 길 안내", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixGuide()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 10 높은 곳", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixGangway()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침2 베기 실측", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixSlash()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침2 전투", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixCombat2()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침2 쓰러짐", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixFall()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침2 나머지", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixRest()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침 버그", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixMisc()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침3", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixThree()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 첫 목표 안내", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Mission()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 시작 장면", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Intro()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 낮은 통로", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Low()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 슬라이딩", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Slide()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 배운 하역문", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Front()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 남은 장치", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Left()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("상황 경계 단계", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Level()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("전투 기본", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 선공", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Aggressive), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
             Probe("전투 경비 2명", () => ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.TwoGuards), () => ShadowProtocolCombatProbe.Running, () => ShadowProtocolCombatProbe.Report),
@@ -220,36 +270,136 @@ namespace ShadowProtocol.EditorTools
             running = () => ShadowProtocolBot.Running,
             report = () => ShadowProtocolBot.Log.ToString(),
         };
-        static RenderTexture walkRt; static int walkTry, walkSeed; static bool walkWait; static string walkLog;
-        static Case NightWalk(string name, int night, Func<System.Collections.Generic.List<ShadowProtocolBot.Step>> route) => new Case
+        static RenderTexture walkRt; static int walkTry, walkSeed, walkNight, walkShots, filmTick; static bool walkWait; static string walkLog; static double walkAt;
+        /// <summary>걷는 동안의 게임 화면을 0.32초마다 남긴다(Captures/film/ → 밖에서 빠르게 돌려 보는 영상으로 묶는다)</summary>
+        static void Film()
+        {
+            if ((filmTick++ & 1) == 1) return; // 두 번에 한 번(0.32초): 찍는 데 시간이 가장 많이 든다
+            var gm = GameManager.Instance; if (Camera.main == null || gm == null || gm.Flow != GameManager.FlowState.Playing) return;
+            string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "film");
+            if (walkShots == 0) { Directory.CreateDirectory(dir); foreach (var f in Directory.GetFiles(dir)) File.Delete(f); }
+            var tex = UiShot.Capture(Camera.main, 960, 540, 2);
+            File.WriteAllBytes(Path.Combine(dir, $"f_{walkShots:00000}.jpg"), tex.EncodeToJPG(85)); UnityEngine.Object.DestroyImmediate(tex);
+            File.AppendAllText(Path.Combine(dir, "frames.csv"), FormattableString.Invariant($"{walkShots++},{walkNight},{walkTry},{Time.time:0.00},{gm.Elapsed:0.0},{gm.Detections}\n"));
+        }
+        static string Lineup() { string r = ""; foreach (var g in GuardAI.All) if (g != null) r += $" {g.name}={g.callSign}(시야 {g.viewDistance:0.0})"; return r; }
+        static Case NightWalk(string name, int night, Func<System.Collections.Generic.List<ShadowProtocolBot.Step>> route, bool human = true, bool tactics = false, bool chain = false, bool film = false) => new Case
         {
             name = name,
             start = () =>
             {
                 string save = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "nights", "walk_campaign.json");
                 foreach (var f in new[] { save, save + ".bak" }) if (File.Exists(f)) File.Delete(f);
-                Chapters.ChapterRunner.UseTestSave(save); Chapters.ChapterRunner.Data.next = night;
-                Chapters.ChapterRunner.PlayNight((Chapters.ChapterId)night);
+                Chapters.ChapterRunner.UseTestSave(save);
+                if (chain) Chapters.ChapterRunner.NewCampaign(); // 세 밤을 이어서: 새 작전부터, 밤 사이 기록이 그대로 넘어간다
+                else { Chapters.ChapterRunner.Data.next = night; Chapters.ChapterRunner.Data.interludeSeen = night - 1; Chapters.ChapterRunner.PlayNight((Chapters.ChapterId)night); }
                 if (GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) GameManager.Instance.QuitToTitle();
-                walkTry = 1; walkWait = false; walkLog = ""; ShadowProtocolBot.Tactics = false; // 제압 · 휘파람 없이 피해서만
-                walkSeed = System.DateTime.Now.Minute * 60 + System.DateTime.Now.Second; ShadowProtocolBot.SetHuman(true, walkSeed); ShadowProtocolBot.FramesPerTick = 8; ShadowProtocolBot.Run(name, route());
+                walkNight = night; walkShots = 0; walkTry = 1; walkWait = false; walkLog = ""; walkTrack.Clear(); walkTrackAt = 0f; ShadowProtocolBot.Tactics = tactics; // 끄면 제압 · 휘파람 없이 피해서만
+                walkSeed = System.DateTime.Now.Minute * 60 + System.DateTime.Now.Second; ShadowProtocolBot.SetHuman(human, walkSeed); ShadowProtocolBot.FramesPerTick = 8; ShadowProtocolBot.Run(name, route());
             },
             running = () =>
             {
                 var wc = Camera.main; // 그림은 사진 찍을 때만 필요하다 → 평소엔 아주 작게 그려 빨리 돌린다
-                if (wc != null && wc.targetTexture == null) { if (walkRt == null) walkRt = new RenderTexture(96, 54, 24); wc.targetTexture = walkRt; }
-                if (ShadowProtocolBot.Running) return true;
+                if (wc != null && wc.targetTexture == null) { if (walkRt == null) walkRt = new RenderTexture(96, 54, 24); wc.targetTexture = walkRt; WalkFast(true); }
+                TrackWalk();
+                if (ShadowProtocolBot.Running) { if (chain || film) Film(); return true; }
                 var gm = GameManager.Instance;
+                if (walkWait && chain && gm != null && gm.Flow == GameManager.FlowState.Briefing)
+                {   // 다음 밤: 밤 사이 장면 → 브리핑 → 작전 개시
+                    if (EditorApplication.timeSinceStartup < walkAt) return true;
+                    if (Chapters.Interlude.IsShowing) { walkLog += "밤 사이 장면: " + Chapters.Interlude.DebugState + "\n"; Chapters.Interlude.SkipForTest(); }
+                    else gm.StartMission();
+                    walkAt = EditorApplication.timeSinceStartup + 1.5; return true;
+                }
                 if (walkWait)
                 {   // 사람처럼 「처음부터 다시」 뒤 씬이 다시 열리기를 기다린다
-                    if (gm == null || gm.CurrentResult != GameManager.Result.Playing) return true;
-                    walkWait = false; walkTry++; ShadowProtocolBot.SetHuman(true, walkSeed + walkTry); ShadowProtocolBot.Run(name, route()); return true;
+                    if (gm == null || gm.CurrentResult != GameManager.Result.Playing || Time.timeSinceLevelLoad < 1f || (chain && EditorApplication.timeSinceStartup < walkAt)) return true; // 시작 자리로 옮겨진 뒤에 길을 잡는다(옮기기 전 자리에서 잡아 컨테이너에 막혔다)
+                    walkWait = false; walkTry++; if (chain) walkLog += $"{walkNight}밤 {walkTry}번째 시작:{Lineup()}\n"; ShadowProtocolBot.SetHuman(human, walkSeed + walkTry); ShadowProtocolBot.Run(name, route()); return true;
+                }
+                if (chain && ShadowProtocolBot.Status.StartsWith("WON"))
+                {
+                    EditorApplication.isPaused = false;
+                    if (gm == null || gm.Flow != GameManager.FlowState.Result) return true; // 결과 화면에서 저장된다
+                    var d = Chapters.ChapterRunner.Data; SaveTrack(walkNight);
+                    walkLog += $"--- {walkNight}밤 {walkTry}번째 시도 ---\n{ShadowProtocolBot.Log}{walkNight}밤 끝: 다음 밤 {d.next}, 죽임 {d.kills[walkNight]}, 기절 {d.knockouts[walkNight]}, 결말 {gm.Ending}\n";
+                    if (walkNight == 3) return false;
+                    Chapters.ChapterRunner.GoToNextNight(); walkNight++; walkTry = 0; walkWait = true; walkTrack.Clear(); walkAt = EditorApplication.timeSinceStartup + 3; return true;
                 }
                 if (!ShadowProtocolBot.Status.StartsWith("LOST") || walkTry >= 4) return false;
-                walkLog += $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; walkWait = true; EditorApplication.isPaused = false; gm.RestartFromBeginning(); return true;
+                SaveTrack(walkNight); walkLog += $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; walkWait = true; EditorApplication.isPaused = false; gm.RestartFromBeginning(); return true;
             },
-            report = () => { if (Camera.main != null) Camera.main.targetTexture = null; ShadowProtocolBot.SetHuman(false, 0); ShadowProtocolBot.Tactics = true; return $"우연값 {walkSeed}\n" + walkLog + $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; },
+            report = () => { if (Camera.main != null) Camera.main.targetTexture = null; WalkFast(false); SaveTrack(walkNight); ShadowProtocolBot.SetHuman(false, 0); ShadowProtocolBot.Tactics = true; return $"우연값 {walkSeed}\n" + walkLog + $"--- {walkTry}번째 시도 ---\n" + ShadowProtocolBot.Log; },
         };
+        static int cpI; static bool cpGo; static GameManager cpOld; static string cpLog;
+        /// <summary>자리마다 체크포인트를 저장하고 다시 시작해, 가만히 서 있으면 몇 초 만에 의심받는지 15초씩 본다(2026-12-23: 새 순찰의 첫 점이 하역문 안을 바로 봤다)</summary>
+        static Case CheckpointWatch(string name, int night, params Vector3[] spots) => new Case
+        {
+            name = name,
+            start = () =>
+            {
+                Chapters.ChapterRunner.UseTestSave(Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "nights", "walk_campaign.json"));
+                Chapters.ChapterRunner.Data.next = night; Chapters.ChapterRunner.Data.interludeSeen = night - 1; Chapters.ChapterRunner.PlayNight((Chapters.ChapterId)night);
+                cpI = -1; cpGo = false; cpOld = null; cpLog = "";
+                if (GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) GameManager.Instance.QuitToTitle();
+            },
+            running = () =>
+            {
+                var gm = GameManager.Instance; var pl = UnityEngine.Object.FindAnyObjectByType<PlayerController>();
+                if (gm == null || pl == null || gm == cpOld) return true;
+                if (gm.Flow == GameManager.FlowState.Title || gm.Flow == GameManager.FlowState.Briefing) { gm.StartMission(); return true; }
+                float t = Time.timeSinceLevelLoad;
+                if (!cpGo)
+                {
+                    if (t < 1f) return true;
+                    if (++cpI >= spots.Length) return false;
+                    var cc = pl.GetComponent<CharacterController>(); cc.enabled = false; pl.transform.position = spots[cpI] + Vector3.up * 0.05f; cc.enabled = true;
+                    CheckpointData.Clear(); gm.SaveCheckpoint(1, "시험"); cpGo = true; cpOld = gm; gm.Restart(); return true;
+                }
+                foreach (var g in GuardAI.All)
+                    if (g != null && (g.Suspicion >= 0.25f || g.State != GuardState.Patrol)) { cpLog += FormattableString.Invariant($"({spots[cpI].x},{spots[cpI].z}): {t:0.0}초에 {g.callSign}가 의심 {g.Suspicion:0.00}, 경비 자리 ({g.transform.position.x:0.0},{g.transform.position.z:0.0})\n"); cpGo = false; return true; }
+                if (t > 15f) { cpLog += FormattableString.Invariant($"({spots[cpI].x},{spots[cpI].z}): 15초 동안 아무도 의심하지 않음\n"); cpGo = false; }
+                return true;
+            },
+            report = () => cpLog,
+        };
+        /// <summary>걷는 동안 경비가 실제로 있던 자리와 의심을 0.25초마다 적는다(Captures/nights/track_밤.csv). 밤 배치 전후를 게임 안 값으로 견줄 때 쓴다(2026-12-23)</summary>
+        static readonly System.Text.StringBuilder walkTrack = new System.Text.StringBuilder(); static float walkTrackAt;
+        /// <summary>
+        /// 걷기 시험 동안만: 화면 동기화를 기다리지 않고, 뒤에서 같이 그려지던 장면 창(한 프레임 31ms 가운데 14ms)을 쉬게 한다.
+        /// 창 크기 · 최대화 · 초점은 건드리지 않는다: 게임 창 최대화로 장면 창을 가렸더니 장면을 다시 부를 때마다 최소화한 편집기가 화면 맨 앞으로 올라왔다(2026-12-24 사용자 지적). 멈출 때(stop.txt)도 되돌린다.
+        /// 2026-12-24: 사진 · 영상을 찍는 순간만 제대로 그리고 평소에는 그림자 · 물체 · 후처리를 그리지 않는다(잰 값: 둘째 밤 걷기 83초가 실제 87초 = 0.96배속).
+        /// 경비가 보는 것은 광선 검사와 빛 계산이라 그림을 꺼도 같다
+        /// </summary>
+        public static void WalkFast(bool on)
+        {
+            if (Application.isPlaying) QualitySettings.vSyncCount = on ? 0 : 1;
+            foreach (SceneView v in SceneView.sceneViews) v.autoRepaintOnSceneChange = !on;
+            UiShot.Prep = on ? Draw : null;
+            if (on && Camera.main != null) Draw(Camera.main, false);
+        }
+        static HDAdditionalCameraData drawCam; static bool drawCustom; static FrameSettings drawSet; static FrameSettingsOverrideMask drawMask;
+        static readonly FrameSettingsField[] Heavy =
+        {
+            FrameSettingsField.ShadowMaps, FrameSettingsField.OpaqueObjects, FrameSettingsField.TransparentObjects, FrameSettingsField.Decals, FrameSettingsField.Postprocess,
+            FrameSettingsField.AtmosphericScattering, FrameSettingsField.Volumetrics, FrameSettingsField.VolumetricClouds, FrameSettingsField.SSGI, FrameSettingsField.SSR, FrameSettingsField.SSAO,
+            FrameSettingsField.ContactShadows, FrameSettingsField.ScreenSpaceShadows, FrameSettingsField.Water,
+        };
+        static void Draw(Camera c, bool full)
+        {
+            var hd = c.GetComponent<HDAdditionalCameraData>(); if (hd == null) return;
+            if (hd != drawCam) { drawCam = hd; drawCustom = hd.customRenderingSettings; drawSet = hd.renderingPathCustomFrameSettings; drawMask = hd.renderingPathCustomFrameSettingsOverrideMask; }
+            hd.customRenderingSettings = !full || drawCustom; hd.renderingPathCustomFrameSettings = drawSet; hd.renderingPathCustomFrameSettingsOverrideMask = drawMask;
+            if (!full) foreach (var f in Heavy) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true; hd.renderingPathCustomFrameSettings.SetEnabled(f, false); }
+        }
+        static void SaveTrack(int night) => File.WriteAllText(Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "nights", $"track_{night}.csv"), walkTrack.ToString());
+        static void TrackWalk()
+        {
+            var pl = UnityEngine.Object.FindAnyObjectByType<PlayerController>();
+            if (pl == null || Time.time < walkTrackAt) return;
+            walkTrackAt = Time.time + 0.25f; var p = pl.transform.position;
+            foreach (var g in GuardAI.All)
+                if (g != null) walkTrack.AppendLine(FormattableString.Invariant($"{walkTry},{Time.time:0.00},{p.x:0.00},{p.z:0.00},{g.name},{g.transform.position.x:0.00},{g.transform.position.z:0.00},{g.transform.eulerAngles.y:0},{g.State},{g.Suspicion:0.00},{(g.CanSeePlayer ? 1 : 0)}"));
+        }
         static Case Probe(string name, Action start, Func<bool> running, Func<string> report) => new Case { name = name, start = start, running = running, report = report };
 
         static string ductResult = ""; static float ductMaxX;

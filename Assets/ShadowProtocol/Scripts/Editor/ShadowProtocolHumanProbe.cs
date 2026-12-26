@@ -109,6 +109,18 @@ namespace ShadowProtocol.EditorTools
             new Act { name = "걸어 나가기", seconds = 1.0f, move = new Vector2(0f, 1f) },
         };
 
+        /// <summary>달리기 영상(2026-12-23): 서 있다 → 걷기 → 곧게 달리기 → 급정지 → 돌아 달리기 → 원 그리며 달리기</summary>
+        public static List<Act> RunShow() => new List<Act>
+        {
+            new Act { name = "가만히", seconds = 0.5f },
+            new Act { name = "걷기", seconds = 1.0f, move = new Vector2(0f, 1f) },
+            new Act { name = "달리기", seconds = 2.4f, move = new Vector2(0f, 1f), run = true },
+            new Act { name = "급정지", seconds = 1.0f },
+            new Act { name = "돌아 달리기", seconds = 2.0f, move = new Vector2(0f, -1f), run = true },
+            new Act { name = "원 그리며 달리기", seconds = 2.0f, move = new Vector2(0f, 1f), run = true, turnRate = 120f },
+            new Act { name = "멈춤", seconds = 0.6f },
+        };
+
         /// <summary>경사로 시험(Ramp_W: z −2.5 바닥 → −9.3 캣워크 3.2m). 시작 RunAt(Ramp(), RampStart, 180f)</summary>
         public static readonly Vector3 RampStart = new Vector3(-13f, 0.1f, -1.2f);
         public static List<Act> Ramp()

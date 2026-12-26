@@ -56,6 +56,8 @@ namespace ShadowProtocol
         public GuardAI DragCandidate { get; private set; }
         public GuardAI Dragging { get; private set; }
         public string Prompt { get; private set; }
+        public const string FinisherPrompt = "<size=54><color=#FF7060>[E] 숨통 끊기</color></size>";
+        public const string TakedownPrompt = "<size=50>[E] 암살</size>", PouncePrompt = "<size=50>[E] 덮치기</size>";
         public int ThrowsMade { get; private set; }
 
         readonly List<ThrowKind> kinds = new List<ThrowKind>();
@@ -99,7 +101,13 @@ namespace ShadowProtocol
                 return;
             }
             // 전투 중: 좌·우클릭은 공격·막기(PlayerCombat), 조준·던지기·암살·끌기는 쉰다
-            if (combat.InCombat) { Aiming = false; ShowArc(false); UpdatePendingThrow(); return; }
+            if (combat.InCombat)
+            {
+                Aiming = false; ShowArc(false); UpdatePendingThrow();
+                // 2026-12-25 Fable 블라인드 평가 5번: 비틀거리는 경비가 있으면 「[E] 숨통 끊기」를 크게(머리 위 표시와 함께)
+                Prompt = combat.FinisherTarget != null ? FinisherPrompt : null;
+                return;
+            }
 
             if (ThrowingEnabled) UpdatePickups();
             UpdatePendingThrow();
@@ -143,8 +151,9 @@ namespace ShadowProtocol
 
             // 안내 문구(우선순위: 내려놓기 > 제압 > 끌기)
             if (Dragging != null) Prompt = "[F] 내려놓기";
-            else if (TakedownTarget != null) Prompt = "[E] 암살";
-            else if (AirTarget != null) Prompt = "[E] 공중 암살";
+            // 2026-12-25 Fable 2차 6 · 10번: 큰 글자(탐지 막대 아래), 높은 곳에서는 「[E] 덮치기」
+            else if (TakedownTarget != null) Prompt = TakedownPrompt;
+            else if (AirTarget != null) Prompt = PouncePrompt;
             else if (DragCandidate != null) Prompt = "[F] 쓰러진 경비 끌기";
             else
             {
@@ -320,6 +329,8 @@ namespace ShadowProtocol
         public float airMaxDrop = 7f;
         [Tooltip("경비까지 수평 거리(m)")]
         public float airMaxHorizontal = 4.5f;
+        public const float AirMaxHorizontalMin = 5.0f;
+        public const float AirRestScale = 0.5f; // 2026-12-25 Fable 2차 6번 「배 옆 계단 위에 [E] 덮치기」: 현문 꼭대기 발판(-61.9, 9.0)에서 부두 초소 경비까지 수평 4.65m(씬 값 4.5 밖)
         /// <summary>높은 곳에서 덮칠 수 있는 경비(캣워크·상자 위 → 아래)</summary>
         public GuardAI AirTarget { get; private set; }
 
@@ -406,7 +417,7 @@ namespace ShadowProtocol
                 if (drop < airMinDrop || drop > airMaxDrop) continue;
                 d.y = 0f;
                 float m = d.magnitude;
-                if (m > airMaxHorizontal || m >= bestAir) continue;
+                if (m > Mathf.Max(airMaxHorizontal, AirMaxHorizontalMin) || m >= bestAir) continue;
                 if (!AirPathClear(transform.position, g.transform.position)) continue;
                 bestAir = m;
                 AirTarget = g;
@@ -542,7 +553,7 @@ namespace ShadowProtocol
             player.UseVirtualInput = true; player.VirtualMoveIsWorld = true; player.VirtualRun = true; player.VirtualCrouch = false;
             player.VirtualSit = false; player.SilentMove = true;
             float t = 0f;
-            while (g != null && t < 0.7f)
+            while (g != null && t < 0.9f) // 2026-12-25: 판정 3.0m에서도 붙게 0.7 → 0.9초(달리기 가속 포함 1.55m에 약 0.56초)
             {
                 Vector3 d = g.transform.position - transform.position; d.y = 0f;
                 if (d.magnitude <= 1.45f) break;
@@ -591,7 +602,7 @@ namespace ShadowProtocol
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
-            ActionDirector.Instance.Impact(1f);
+            ActionDirector.Instance.Impact(CombatSettings.Current.shakeStab);
             ActionDirector.Instance.HitStop(CombatSettings.Current.stabHitStop, CombatSettings.Current.hitStopScale);
 
             yield return new WaitForSeconds(0.22f);
@@ -909,7 +920,7 @@ namespace ShadowProtocol
             var am = AudioManager.Instance;
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
-            ActionDirector.Instance.Impact(hop > 0f ? 1.3f : CS.shakeStab);
+            ActionDirector.Instance.Impact(hop > 0f ? 0.7f : CS.shakeStab); // 2026-12-25 3차 2번: 공중 1.3 → 0.7
             // 상처 자리: 칼끝(몸통 밖이면 몸통 표면으로 당김). 칼이 없으면 오른손
             Vector3 wound = Vector3.zero;
             bool haveWound = false;
@@ -995,6 +1006,9 @@ namespace ShadowProtocol
             }
 
             float rest = Mathf.Max(0.2f, exit - impact);
+            // 2026-12-25 Fable 2차 6번 「연출 2.5초 이내」: 덮치기(공중)는 찌른 뒤 일어나는 동작까지 게임 시간 2.62초(실제 시간은 멈춤 · 느린 화면 0.6초가 더해 약 3.1초)였다
+            // → 찌른 뒤 남은 몫을 AirRestScale만큼만 기다리고 조작을 돌려준다(실제 시간 약 2.4초). 지상 암살(hop 0)은 그대로
+            if (hop > 0f) rest = Mathf.Max(0.2f, rest * AirRestScale);
             if (backStab && woundBone != null)
             {
                 // 칼을 뺄 때(클립 30프레임쯤) 상처에서 한 번 더 조금 흐른다
@@ -1044,6 +1058,8 @@ namespace ShadowProtocol
         {
             if (Dragging != null)
             {
+                // 2026-12-25 Fable 2차 8번 「시체를 바다에 숨기면 확인 실패」: 놓는 자리(몸 · 몸 너머 0.6m) 아래 1m 안에 바닥이 없으면(부두 끝 너머) 바다에 빠뜨린다
+                if (OverWater(Dragging)) StartCoroutine(SinkBody(Dragging));
                 Dragging.BeingDragged = false;
                 if (dragPose != null) dragPose.dragHeld = false;
                 if (myPose != null) myPose.dragging = false;
@@ -1066,6 +1082,52 @@ namespace ShadowProtocol
             player.SpeedMultiplier = dragSpeedMultiplier;
             player.BlockRun = true;
             return true;
+        }
+
+        /// <summary>끌던 몸 · 주인공 가까이(1.6m 안)에 부두 끝(아래 4m 안에 아무 바닥도 없음 = 바다)이 있나. 있으면 그쪽 방향을 seaDir에.
+        /// 2026-12-25 시험: 끌면 몸이 주인공 뒤(육지 쪽)에 있어 「몸 · 몸 너머 0.6m」만 보면 부두 끝에서 놓아도 빠지지 않았다(빠짐 0) → 둘레를 본다. 컨테이너 위 끝은 아래에 땅이 있어 빠지지 않는다</summary>
+        bool OverWater(GuardAI body) => SeaNear(body, out seaDir);
+        Vector3 seaDir;
+        bool SeaNear(GuardAI body, out Vector3 dir)
+        {
+            dir = Vector3.zero;
+            if (body.transform.position.y > 1f || FindAnyObjectByType<UnityEngine.Rendering.HighDefinition.WaterSurface>() == null) return false;
+            foreach (Vector3 c in new[] { body.transform.position, transform.position })
+                for (int r = 1; r <= 4; r++)
+                    for (int a = 0; a < 16; a++)
+                    {
+                        Vector3 d = Quaternion.Euler(0f, a * 22.5f, 0f) * Vector3.forward, p = c + d * (0.4f * r);
+                        bool floor = false;
+                        foreach (var h in Physics.RaycastAll(p + Vector3.up * 1f, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore))
+                            if (!h.collider.isTrigger && !h.collider.transform.IsChildOf(transform) && !h.collider.transform.IsChildOf(body.transform)) { floor = true; break; }
+                        if (!floor) { dir = d; return true; }
+                    }
+            return false;
+        }
+
+        public static int Sunk; // 시험 기록용
+        /// <summary>몸을 부두 너머로 밀어 수면 아래로 1.2초에 걸쳐 가라앉힌다. 그 뒤 동료가 못 본다(GuardAI.Sunk → BodyHidden)</summary>
+        System.Collections.IEnumerator SinkBody(GuardAI body)
+        {
+            Sunk++;
+            body.Sunk = true;
+            Transform t = body.transform;
+            var water = FindAnyObjectByType<UnityEngine.Rendering.HighDefinition.WaterSurface>();
+            float waterY = water != null ? water.transform.position.y : t.position.y - 1.5f;
+            Vector3 away = seaDir.sqrMagnitude > 0.01f ? seaDir : t.position - transform.position; away.y = 0f; away = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+            // 바다 쪽 부두 끝 너머 1m까지 밀어낸 뒤 가라앉힌다
+            Vector3 edge = t.position;
+            for (int i = 1; i <= 10; i++) { Vector3 p = t.position + away * (0.3f * i); if (!Physics.Raycast(p + Vector3.up, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore)) { edge = p; break; } }
+            Vector3 from = t.position, to = edge + away * 1.0f; to.y = waterY - 1.1f;
+            VarcoSound.PlayAtDelayed("body_fall", from, 0.35f, 0.6f, 0.7f, 14f);
+            for (float k = 0f; k < 1f; k += Time.deltaTime / 1.2f)
+            {
+                Vector3 p = Vector3.Lerp(from, to, k); p.y = Mathf.Lerp(from.y, to.y, k * k);
+                t.position = p;
+                yield return null;
+            }
+            t.position = to;
+            Debug.Log($"[ShadowProtocol] 몸을 바다에 빠뜨림: {body.name} 수면 {waterY:0.00} → {to.y:0.00}");
         }
 
         void UpdateDrag()

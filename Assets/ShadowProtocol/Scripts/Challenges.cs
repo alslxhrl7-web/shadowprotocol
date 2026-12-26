@@ -62,7 +62,7 @@ namespace ShadowProtocol
             int notesTotal = UnityEngine.Object.FindObjectsByType<CodeNote>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
             int endings = PlayerPrefs.GetInt(KeyEndings, 0) | (gm.Ending > 0 ? 1 << gm.Ending : 0);
             // 그 밤의 이름(죽인 수): 비트 1 = 유령(0명), 비트 2 = 피의 밤(1명 이상). 결말을 고르고 끝낸 판만 센다
-            int tones = PlayerPrefs.GetInt(KeyTones, 0) | (gm.Ending > 0 ? (KillLedger.Kills == 0 ? 1 : 2) : 0);
+            int tones = PlayerPrefs.GetInt(KeyTones, 0) | (gm.Ending > 0 ? (Chapters.ChapterRunner.CampaignKillsIncludingNow == 0 ? 1 : 2) : 0); // 결말 이름과 같은 사흘 합계로(앞 밤에 죽이고 마지막 밤을 0명으로 끝내면 「피의 밤」을 보고도 유령으로 적혔다)
             bool[] done =
             {
                 gm.Detections == 0,

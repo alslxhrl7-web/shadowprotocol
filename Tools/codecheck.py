@@ -9,6 +9,7 @@
   두 묶음으로 dotnet build 한다. 참조 dll 은 Unity 가 만든 Assembly-CSharp*.csproj 의 HintPath 를 쓴다
   (파일 목록은 오래되어 쓰지 않는다).
 - 결과: 오류 0 이면 "컴파일 검사 통과", 아니면 "파일(행,열): 오류" 목록을 찍고 종료 코드 1.
+- 부모의 함수를 모르고 가린 것(CS0108 · CS0114)도 오류로 본다. 2026-12-24: 배전반의 OnEnable이 부모 것을 가려 E로 열 수 없게 될 뻔했는데 경고로만 지나갔다.
 - 사용: python -X utf8 Tools/codecheck.py   (약 20~60초, 편집기·잠금과 무관)
 """
 import os, re, sys, subprocess, shutil, xml.sax.saxutils as sx
@@ -64,6 +65,7 @@ def proj(name, srcs, refs, defs, extra_refs=()):
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <Nullable>disable</Nullable>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <WarningsAsErrors>0108;0114</WarningsAsErrors>
     <NoWarn>0169;0414;0649;0219;0168;0162;0618;0612;0067;1998;8321</NoWarn>
     <DefineConstants>{defs}</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -90,6 +92,23 @@ def build(path):
     return r.returncode, errs
 
 
+def player_refs(refs, defs):
+    """실행판 기준 참조와 정의(2026-12-23). 편집기 전용 속성(Light.lightmapBakeType)을 #if 없이 써서
+    편집기에서는 멀쩡한데 실행판 빌드만 실패한 일이 있었다."""
+    out = []
+    for n, p in refs:
+        if n.startswith("UnityEditor") or os.sep + "Editor" + os.sep + "Data" + os.sep + "Managed" + os.sep not in os.path.normpath(p):
+            if not n.startswith("UnityEditor"):
+                out.append((n, p))
+            continue
+        base = os.path.normpath(p).split(os.sep + "Managed" + os.sep)[0]
+        q = os.path.join(base, "PlaybackEngines", "WindowsStandaloneSupport", "Variations", "mono", "Managed", os.path.basename(p))
+        if os.path.exists(q):
+            out.append((n, q))
+    d = ";".join(x for x in defs.split(";") if not x.startswith("UNITY_EDITOR"))
+    return out, d
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     rt_refs, rt_defs = hints("Assembly-CSharp.csproj")
@@ -114,7 +133,16 @@ def main():
         for e in errs[:40]:
             print("  " + e)
         sys.exit(1)
-    print("컴파일 검사 통과 (게임 코드 %d개, 편집기 코드 %d개 파일)" % (len(sources(False)), len(sources(True))))
+    pl_refs, pl_defs = player_refs(rt_refs, rt_defs)
+    pl = os.path.join(WORK, "CheckPlayer.csproj")
+    open(pl, "w", encoding="utf-8").write(proj("PlayerCheck", sources(False), pl_refs, pl_defs))
+    code, errs = build(pl)
+    if code != 0 or errs:
+        print("컴파일 검사 실패 — 실행판 빌드 오류 %d개(편집기 전용 기능은 #if UNITY_EDITOR로 감쌀 것)" % len(errs))
+        for e in errs[:40]:
+            print("  " + e)
+        sys.exit(1)
+    print("컴파일 검사 통과 (실행판 기준 포함, 게임 코드 %d개, 편집기 코드 %d개 파일)" % (len(sources(False)), len(sources(True))))
 
 
 if __name__ == "__main__":

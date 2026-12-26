@@ -72,8 +72,18 @@ namespace ShadowProtocol
         public float SwingK { get; private set; }
         /// <summary>시험용: 이번 휘두르기에서 봉이 주인공 몸 원기둥에 가장 깊이 들어간 깊이(m, 손목 보정 뒤). 0이면 안 들어감</summary>
         public float MaxPenetration { get; private set; }
-        /// <summary>시험용: 손목 보정이 걸린 프레임 수</summary>
+        /// <summary>시험용: 봉이 몸에 들어가 손을 물린 프레임 수(2026-12-25 전에는 손목을 꺾던 프레임 수)</summary>
         public int WristFixes { get; private set; }
+        /// <summary>시험용: 이번 휘두르기에서 아래팔과 봉 사이 각도가 가장 많이 벗어난 값(도, 90 = 주먹을 쥔 그대로)</summary>
+        public float MaxWristDev { get; private set; }
+        /// <summary>
+        /// 2026-12-25 사용자 "내려칠때 손목이 이상하게 꺽여서 때리질 않나": 봉이 주인공 몸에 들어가면 손목을 7도씩 최대 70도 꺾어
+        /// 봉을 몸 앞에 세웠다 → 맞는 순간 손목이 꺾여 치지 않는 것처럼 보였다. 이제 ① 손목은 사람이 움직일 수 있는 범위
+        /// (아래팔과 봉 사이 WristMin~WristMax도: 새끼손가락 쪽으로 꺾음 35도, 엄지 쪽 25도)로만 돌리고
+        /// ② 봉이 몸에 들어가면 손 전체를 경비 쪽 · 조금 위로 물려 봉이 어깨 겉면에서 멈추게 한다(팔이 덜 뻗는다).
+        /// </summary>
+        public static float WristMin = 55f, WristMax = 115f, PullStep = 0.025f;
+        const int PullMax = 12;
         /// <summary>시험용: 치켜드는 동안 손이 얼굴(머리 앞 구)에 가장 가까웠던 거리(m)</summary>
         public float MinFaceDist { get; private set; } = 9f;
 
@@ -155,6 +165,25 @@ namespace ShadowProtocol
             best = Mathf.Min(best, SegDist(q, pb[4].position, pb[7].position) - 0.05f);         // 왼 아래팔
             best = Mathf.Min(best, SegDist(q, pb[6].position, pb[8].position) - 0.05f);         // 오른 아래팔
             return best;
+        }
+
+        /// <summary>
+        /// 손목 가동 범위: 주먹으로 쥔 봉은 아래팔과 거의 직각이다. 새끼손가락 쪽 · 엄지 쪽으로 꺾는 만큼만 그 각이 바뀐다
+        /// (봉 끝 ↔ 아래팔 방향 WristMin~WristMax도). 넘으면 넘친 만큼만 되돌린다. 손목을 앞뒤로 굽히는 움직임은 봉을 굴릴 뿐이라 각이 바뀌지 않는다.
+        /// </summary>
+        void ClampWrist()
+        {
+            Vector3 fore = hand.position - lower.position; if (fore.sqrMagnitude < 1e-6f) return;
+            fore.Normalize();
+            Vector3 tip = gear.baton.transform.TransformDirection(Vector3.back);
+            float ang = Vector3.Angle(fore, tip);
+            if (started) MaxWristDev = Mathf.Max(MaxWristDev, Mathf.Abs(Mathf.Clamp(ang, WristMin, WristMax) - 90f));
+            float clamped = Mathf.Clamp(ang, WristMin, WristMax);
+            if (Mathf.Abs(clamped - ang) < 0.05f) return;
+            Vector3 axis = Vector3.Cross(fore, tip);
+            if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(fore, Vector3.up);
+            if (axis.sqrMagnitude < 1e-6f) return;
+            hand.rotation = Quaternion.AngleAxis(clamped - ang, axis.normalized) * hand.rotation;
         }
 
         /// <summary>봉과 주인공 몸 표면 사이 가장 가까운 간격(m, 들어갔으면 음수)</summary>
@@ -289,7 +318,7 @@ namespace ShadowProtocol
             {
                 if (!started)
                 {   // 휘두르기 시작: 클립 자세의 손 · 봉 방향에서 출발(튀지 않게)
-                    started = true; PlanLunge(PlayerCombat.Instance != null ? PlayerCombat.Instance.transform : null); MaxPenetration = 0f; WristFixes = 0; MinFaceDist = 9f; MaxArmStretch = 0f; Lean = 0f;
+                    started = true; PlanLunge(PlayerCombat.Instance != null ? PlayerCombat.Instance.transform : null); MaxPenetration = 0f; WristFixes = 0; MaxWristDev = 0f; MinFaceDist = 9f; MaxArmStretch = 0f; Lean = 0f;
                     startHand = root.InverseTransformPoint(hand.position);
                     startTip = root.InverseTransformDirection(gear.baton.transform.TransformDirection(Vector3.back));
                 }
@@ -352,7 +381,9 @@ namespace ShadowProtocol
                 Vector3 back = Vector3.ProjectOnPlane(root.position - pl.position, Vector3.up).normalized;
                 offDir = (back * Mathf.Cos(HitAngle * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(HitAngle * Mathf.Deg2Rad) + root.right * 0.25f).normalized;
                 float batonLen = Mathf.Abs(tipLocalPt.z - gripLocalPt.z) * gear.baton.transform.lossyScale.z;
-                c = batonLen * HitAlong;
+                // 2026-12-25: 쥔 손 고침으로 봉 밑동이 새끼손가락 밖으로 나왔다 → 맞힐 점에서 손까지 = 밑동에서 맞힐 점까지 − 밑동에서 손까지(봉 축 위)
+                { var btr = gear.baton.transform; Vector3 bA = btr.TransformPoint(gripLocalPt), bB = btr.TransformPoint(tipLocalPt);
+                  c = Mathf.Max(0.1f, batonLen * HitAlong - Mathf.Max(0f, Vector3.Dot(hand.position - bA, (bB - bA).normalized))); }
                 // 멀면(검토 3차 시험: 1.2m에서 22cm 모자람) 팔을 펴는 대신 상체를 상대 쪽으로 숙인다(척추 · 가슴, 최대 MaxLean도)
                 float armL = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, hand.position);
                 float need = Vector3.Distance(upper.position, T + offDir * c) - armL * ArmLimit * 0.95f;
@@ -392,6 +423,7 @@ namespace ShadowProtocol
                 // 손목: 봉 끝 방향(봉 로컬 -Z)을 원하는 방향으로
                 Vector3 tipNow = gear.baton.transform.TransformDirection(Vector3.back);
                 hand.rotation = Quaternion.FromToRotation(tipNow, wantTip) * hand.rotation;
+                ClampWrist();
                 Quaternion u1 = upper.rotation, l1 = lower.rotation, h1 = hand.rotation;
                 upper.rotation = Quaternion.Slerp(u0, u1, w);
                 lower.rotation = Quaternion.Slerp(l0, l1, w);
@@ -426,13 +458,13 @@ namespace ShadowProtocol
             }
             else Solve(wantHand);
             if (pl != null && Stage != "-")
-            {   // 봉이 몸에 들어가면 손목을 아래 · 바깥으로 꺾어 몸 앞에서 멈춘 것처럼(최대 10번 × 7도)
+            {   // 봉이 몸에 들어가면 손목은 그대로 두고 손 전체를 경비 쪽 · 조금 위로 물린다(봉이 몸 겉면에서 멈춰 실제로 맞은 모습)
                 bool fixedNow = false;
-                for (int it = 0; it < 10 && Penetration(pl) > 0.005f; it++)
+                Vector3 away = (Vector3.ProjectOnPlane(root.position - pl.position, Vector3.up).normalized + Vector3.up * 0.35f).normalized;
+                for (int it = 0; it < PullMax && Penetration(pl) > 0.005f; it++)
                 {
-                    Vector3 tip = gear.baton.transform.TransformDirection(Vector3.back);
-                    Vector3 axis = Vector3.Cross(tip, Vector3.down); if (axis.sqrMagnitude < 1e-4f) break;
-                    hand.rotation = Quaternion.AngleAxis(7f, axis.normalized) * hand.rotation; fixedNow = true;
+                    wantHand = ClampArm(wantHand + away * PullStep);
+                    Solve(wantHand); fixedNow = true;
                 }
                 if (fixedNow) WristFixes++;
                 MaxPenetration = Mathf.Max(MaxPenetration, Penetration(pl));

@@ -79,8 +79,8 @@ namespace ShadowProtocol.Chapters
 
         /// <summary>마지막 밤이 아니면 이 밤의 목표 문구(탈출 전)</summary>
         public static string ObjectiveText => Active == ChapterId.Night1Yard
-            ? "목표: 야드 컨테이너에 걸린 크레인 7 정지 기록판을 찍어라"
-            : "목표: 경비실 사물함의 열쇠함에서 사무동 열쇠를 본떠라";
+            ? "목표: 크레인 7 정지 기록판을 찍어라" // 어디인지는 화면 표시 · 목표 칸 아래 줄(ObjectiveMarker)
+            : "목표: 사무동 열쇠를 본떠라";
 
         public static string GoalBanner => Active == ChapterId.Night1Yard
             ? "촬영 완료 — 부두의 오토바이로 돌아가라"
@@ -106,6 +106,16 @@ namespace ShadowProtocol.Chapters
         }
 
         // ---------------- 시작 ----------------
+
+        /// <summary>저장은 첫 씬보다 먼저 읽는다(2026-12-23). 제목 화면은 GameUI.Awake에서 만드는데 저장을 그 뒤(Boot)에 읽어,
+        /// 게임을 껐다 켜면 「이어 하기」가 안 나오고 깬 밤도 잠겨 보였다(「작전 시작」을 누르면 저장이 새로 만들어져 진행이 사라졌다).</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void LoadBeforeTitle()
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++) if (args[i] == "-chapter-save") savePathOverride = args[i + 1];
+            Load();
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -137,8 +147,8 @@ namespace ShadowProtocol.Chapters
             Active = ChapterId.Night1Yard;
             Campaign = true;
             FromMenu = true;
-            CheckpointData.Clear();
-            PuzzleState.NewRun();
+            CheckpointData.Clear(); PlayerBehaviorLog.Reset(); // 지휘가 배운 것은 그 밤 안에서만(재시도 때) 쓴다: 앞 밤의 기록이 남아 새 밤 첫 시도부터 경비 자리가 바뀌고, 껐다 켜면 또 달랐다(2026-12-24)
+            PuzzleState.NewRun(); Session.TutorialShown.Clear(); // 새로 잡은 사람에게 도움말을 처음부터
             Debug.Log("[Chapter] 새 작전(작전 개시 때 저장을 새로 만듦)");
         }
 
@@ -150,7 +160,7 @@ namespace ShadowProtocol.Chapters
             Active = (ChapterId)Mathf.Clamp(Data.next, 1, 3);
             Campaign = true;
             FromMenu = true;
-            CheckpointData.Clear();
+            CheckpointData.Clear(); PlayerBehaviorLog.Reset();
             // 결과 화면에서 「다음 밤」 대신 타이틀로 나갔다가 이어 하면 분식집 장면을 건너뛰던 문제(2026-12-16 점검 13)
             int last = (int)Active - 1;
             if (last >= 1 && Data.interludeSeen < last) interludeAfter = last;
@@ -159,11 +169,12 @@ namespace ShadowProtocol.Chapters
         /// <summary>밤 고르기: 다음 밤을 고르면 이어지는 작전, 이미 깬 밤이면 연습 판(저장을 바꾸지 않음)</summary>
         public static void PlayNight(ChapterId id)
         {
+            if ((int)id == Data.next) { ContinueCampaign(); return; } // 이어 하기와 같다(못 본 밤 사이 장면까지)
             pendingNew = false;
             Active = id;
-            Campaign = (int)id == Data.next;
+            Campaign = false;
             FromMenu = true;
-            CheckpointData.Clear();
+            CheckpointData.Clear(); PlayerBehaviorLog.Reset();
         }
 
         public static bool Unlocked(ChapterId id) => (int)id <= Mathf.Max(1, Data.next);
@@ -174,10 +185,11 @@ namespace ShadowProtocol.Chapters
         public static void GoToNextNight()
         {
             if (!CanGoNext) return;
-            interludeAfter = Campaign ? (int)Active : 0; // 연습 판에는 밤 사이 장면 없음
             Active = (ChapterId)((int)Active + 1);
             Campaign = Campaign || (int)Active == Data.next;
-            CheckpointData.Clear();
+            interludeAfter = Campaign && Data.interludeSeen < (int)Active - 1 ? (int)Active - 1 : 0; // 연습 판에는 밤 사이 장면 없음
+            // 2026-12-25 Fable 블라인드 평가 4번: 깬 밤에 배운 것은 다음 밤에 쓴다(예전엔 여기서 지웠다). 같은 밤 재시도에는 쌓이지 않는다(GuardDirector)
+            CheckpointData.Clear(); PlayerBehaviorLog.CarryToNextNight((int)Active - 1);
             PuzzleState.NewRun();
             briefingOnLoad = true;
             FromMenu = true;
@@ -205,11 +217,12 @@ namespace ShadowProtocol.Chapters
             if (!fromCp) TitleCard.Show(Title(Active), Subtitle(Active));
         }
 
-        /// <summary>GuardDirector(적응형 지휘)가 같은 PlayBegan에서 순찰을 바꾼 뒤에 밤 배치를 덮는다(구독 차례가 씬마다 달라짐)</summary>
+        /// <summary>GuardDirector(적응형 지휘)가 같은 PlayBegan에서 순찰을 바꾼 뒤에 밤 배치를 건다(구독 차례가 씬마다 달라짐). 지휘가 옮긴 경비는 그대로 두고, 순찰 강화는 정해진 순찰에 건다</summary>
         System.Collections.IEnumerator ApplyLayoutNextFrame(bool fromCheckpoint)
         {
             yield return null;
             NightLayout.Apply(Active, fromCheckpoint);
+            if (GuardDirector.Instance != null) GuardDirector.Instance.ApplyHeatWeights();
         }
 
         void OnFlowChanged(GameManager.FlowState f)

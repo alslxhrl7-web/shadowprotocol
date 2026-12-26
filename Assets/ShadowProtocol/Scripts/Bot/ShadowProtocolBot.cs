@@ -205,9 +205,11 @@ namespace ShadowProtocol.EditorTools
         /// <summary>숨을 곳(방 안 · 그늘 모퉁이). 경로가 정한다. 위험할 때 가까운 순서로 "가는 길과 도착해서 4초"가 안전한 곳을 고른다</summary>
         public static readonly List<(string name, Vector3 p)> HidePoints = new List<(string, Vector3)>();
 
+        static float hideAgain; // 숨을 곳이 없을 때 다시 찾아볼 때(매번 다 찾으면 편집기가 1프레임에 1초씩 걸렸다)
         static bool FindHide(Vector3 p, out Vector3 best, out string name)
         {
             best = p; name = null;
+            if (Now < hideAgain && hideAgain - Now < 1f) return false;
             var cands = new List<(string name, Vector3 p, float d)>();
             foreach (var h in HidePoints)
             {
@@ -229,6 +231,7 @@ namespace ShadowProtocol.EditorTools
                 if (len > 20f) continue;
                 if (PathSafe(path, true, spd, 4f, out _)) { best = c.p; name = c.name; return true; }
             }
+            hideAgain = Now + 0.9f;
             return false;
         }
 
@@ -446,6 +449,14 @@ namespace ShadowProtocol.EditorTools
             if (NavMesh.SamplePosition(a, out NavMeshHit ha, 1.5f, NavMesh.AllAreas) && NavMesh.SamplePosition(b, out NavMeshHit hb, 1.5f, NavMesh.AllAreas) &&
                 NavMesh.CalculatePath(ha.position, hb.position, NavMesh.AllAreas, scratch) && scratch.status != NavMeshPathStatus.PathInvalid)
                 list.AddRange(scratch.corners);
+            // 울타리 문(부두 ↔ 야드)은 길찾기 판이 끊겨 있다(2026-12-23 잼: x -41.0 ~ -39.3). 사람은 걸어서 지나가므로 문 양쪽 점으로 이어 붙인다
+            if (list.Count > 0 && scratch.status == NavMeshPathStatus.PathPartial && (a.x < -40.4f) != (b.x < -40.4f))
+            {
+                Vector3 yard = new Vector3(-39.2f, 0f, -4.4f), pier = new Vector3(-41.3f, 0f, -4.4f);
+                // 이미 문틈에 서 있으면 가까운 쪽 점은 거치지 않는다(2026-12-24: 물러나다 문틈에서 두 점 사이를 오가며 14초 서 있다가 들켰다)
+                bool inGate = a.x > -41.7f && a.x < -38.8f && Mathf.Abs(a.z + 4.4f) < 1f;
+                list = inGate ? new List<Vector3> { a } : NavPath(a, a.x > b.x ? yard : pier); list.AddRange(NavPath(a.x > b.x ? pier : yard, b));
+            }
             if (list.Count == 0) { list.Add(a); list.Add(b); }
             return list;
         }
@@ -654,6 +665,16 @@ namespace ShadowProtocol.EditorTools
             player.VirtualMove = d.sqrMagnitude > 0.0001f ? new Vector2(d.x, d.z).normalized * mag : Vector2.zero;
         }
 
+        /// <summary>숨을 자리 · 물러날 자리까지 길찾기를 따라 웅크려 간다(곧장 밀면 벽에 걸려 선 채로 들켰다)</summary>
+        static void Sneak(Vector3 to)
+        {
+            Vector3 p = player.transform.position;
+            var path = NavPath(p, to);
+            int i = 1;
+            while (i < path.Count - 1 && new Vector2(path[i].x - p.x, path[i].z - p.z).sqrMagnitude < 0.09f) i++;
+            Drive(i < path.Count - 1 ? path[i] : to, true, false);
+        }
+
         internal static void HoldStill(bool crouch) => Hold(crouch);
 
         static void Hold(bool crouch)
@@ -694,10 +715,10 @@ namespace ShadowProtocol.EditorTools
                     }
                     if (!committed)
                     {
-                        if (Now - lastCheck < 0.1f)
+                        if (Now - lastCheck < (Human ? 0.25f : 0.1f))
                         {
                             // 후퇴 중에는 검사 사이에도 계속 이동(플레이어 관성 때문에 한 프레임씩 입력하면 출발하지 못한다)
-                            if (retreating && Vector3.Distance(p, retreatTo) > 0.3f) { Drive(retreatTo, true, false); return false; }
+                            if (retreating && Vector3.Distance(p, retreatTo) > 0.3f) { Sneak(retreatTo); return false; }
                             Hold(crouch); waitAccum += Time.deltaTime; return false;
                         }
                         lastCheck = Now;
@@ -738,7 +759,7 @@ namespace ShadowProtocol.EditorTools
                             }
                             if (retreating)
                             {
-                                if (Vector3.Distance(p, retreatTo) > 0.3f) { Drive(retreatTo, true, false); return false; }
+                                if (Vector3.Distance(p, retreatTo) > 0.3f) { Sneak(retreatTo); return false; }
                                 retreating = false;
                             }
                             Hold(crouch);
@@ -770,12 +791,12 @@ namespace ShadowProtocol.EditorTools
                             if (FindHide(p, out Vector3 hide2, out string hn2))
                             {
                                 Log.AppendLine($"    t={Now:0.0} 걷다 숨기({wr}) → {hn2} {hide2.x:0.0},{hide2.z:0.0}");
-                                committed = false; path = null; retreating = true; retreatTo = hide2; Drive(hide2, true, false); return false;
+                                committed = false; path = null; retreating = true; retreatTo = hide2; Sneak(hide2); return false;
                             }
                             if (Vector3.Distance(p, back) > 0.5f && PathSafe(new List<Vector3> { p, back }, true, speed, 6f, out _))
                             {
                                 Log.AppendLine($"    t={Now:0.0} 걷다 물러남({wr}) → {back.x:0.0},{back.z:0.0}");
-                                committed = false; path = null; retreating = true; retreatTo = back; Drive(back, true, false); return false;
+                                committed = false; path = null; retreating = true; retreatTo = back; Sneak(back); return false;
                             }
                             if (PathSafe(new List<Vector3> { p, p }, true, speed, 6f, out _))
                             {
@@ -806,6 +827,36 @@ namespace ShadowProtocol.EditorTools
             name = name,
             tick = () => { Hold(crouch); if (cond()) return true; waitAccum += Time.deltaTime; return false; }
         };
+
+        /// <summary>일부러 들킨다(2026-12-24 "확인 못한 것도 확인"): 서 있다가 누가 쫓아오면 flee를 따라 뛰어 달아나 웅크리고, 모두 순찰로 돌아가 6초 지날 때까지 숨어 있는다. flee가 없으면 달아나지 않는다</summary>
+        public static Step GetSeen(params Vector3[] flee)
+        {
+            int i = 0; bool ran = false; float calm = 0f, at = 0f;
+            return new Step
+            {
+                name = "일부러 들킴",
+                enter = () => { i = 0; ran = false; calm = 0f; },
+                tick = () =>
+                {
+                    bool alert = false, busy = false; string where = "";
+                    foreach (var g in GuardAI.All)
+                        if (g != null && !g.IsKnockedOut) { alert |= g.State == GuardState.Alert; busy |= g.State != GuardState.Patrol; where += $" {g.name}({g.transform.position.x:0.0},{g.transform.position.z:0.0})"; }
+                    if (!ran) { if (!alert) { Hold(false); return false; } ran = true; at = Now; Shot("seen"); }
+                    Vector3 p = player.transform.position;
+                    if (i < flee.Length)
+                    {
+                        if (new Vector2(flee[i].x - p.x, flee[i].z - p.z).sqrMagnitude < 0.2f) { Shot("flee" + i++); return false; }
+                        var path = NavPath(p, flee[i]); int k = 1;
+                        while (k < path.Count - 1 && new Vector2(path[k].x - p.x, path[k].z - p.z).sqrMagnitude < 0.12f) k++;
+                        Drive(path[k], false, true); return false;
+                    }
+                    Hold(true); calm = busy ? 0f : calm + Time.deltaTime;
+                    if (calm < 6f) return false;
+                    Shot("calm"); Log.AppendLine($"    t={Now:0.0} 들킨 뒤 {Now - at:0}초 만에 모두 순찰로 돌아감, 경비 자리{where}");
+                    return true;
+                }
+            };
+        }
 
         public static Step WaitSeconds(float s, bool crouch = true)
         {

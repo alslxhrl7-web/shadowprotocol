@@ -24,7 +24,11 @@ namespace ShadowProtocol
         public override bool Available => !Solved;
         public override string PromptText => "[E] 배전반";
 
-        void Start()
+        protected override void OnEnable() { base.OnEnable(); GameManager.PlayBegan += Scramble; } // 씨앗은 타이틀에서 밤을 고를 때 새로 만들어진다(LaserGrid와 같음)
+        protected override void OnDisable() { base.OnDisable(); GameManager.PlayBegan -= Scramble; }
+        void Start() => UpdateLamp();
+
+        void Scramble()
         {
             // 다 켜진 상태에서 무작위 4~5번 눌러 섞는다 → 그 누름들이 곧 정답(같은 칸을 두 번 누르면 상쇄)
             var rng = new System.Random(PuzzleState.Seed ^ 0x5A17);
@@ -37,6 +41,7 @@ namespace ShadowProtocol
                 solution[c] = !solution[c];
             }
             if (AllOn()) { Toggle(4); solution[4] = !solution[4]; }
+            if (CheckpointData.Opened.Contains(name)) Cut();
             UpdateLamp();
         }
 
@@ -90,12 +95,18 @@ namespace ShadowProtocol
             return s[0];
         }
 
-        void Solve()
+        /// <summary>차단된 상태로 만든다(푼 순간 · 체크포인트에서 다시 시작할 때)</summary>
+        void Cut()
         {
             Solved = true;
             if (fan != null) fan.Stop();
             if (lightsOff != null) foreach (var l in lightsOff) if (l != null) l.enabled = false;
             if (zonesDarken != null) foreach (var z in zonesDarken) if (z != null) z.brightness = Mathf.Min(z.brightness, darkBrightness);
+        }
+
+        void Solve()
+        {
+            Cut();
             UpdateLamp();
             var am = AudioManager.Instance;
             if (!VarcoSound.PlayAt("breaker_off", transform.position, 1f, 1.5f, 16f, 0f) && am != null) am.PlayAt(am.checkpoint, transform.position, 0.8f, 1f, 10f, 0.8f);

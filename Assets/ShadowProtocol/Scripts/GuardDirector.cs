@@ -46,7 +46,8 @@ namespace ShadowProtocol
         public int useThreshold = 2;
         [Tooltip("동시에 바뀌어 있는 경비 수 상한(경로 5개 중 최소 3개는 항상 열려 있다)")]
         public int maxAdapted = 2;
-        public float koCheckDelay = 25f;
+        public float koCheckDelay = 60f;
+        public const float KoCheckMin = 60f;
         public float alarmRadius = 30f;
         public float alarmDuration = 18f;
         public float heatWaitScale = 2f;
@@ -68,6 +69,7 @@ namespace ShadowProtocol
         void Awake()
         {
             Instance = this;
+            koCheckDelay = Mathf.Max(koCheckDelay, KoCheckMin); // 2026-12-25 Fable 2차 8번 「첫 암살 뒤 숨길 시간: 무전 확인 60초 이상」(씬 저장값 25초를 덮는다)
             GuardAI.KnockedOutEvent += OnKnockedOut;
             GuardAI.BodyFound += OnBodyFound;
             GuardAI.StateChanged += OnStateChanged;
@@ -129,8 +131,17 @@ namespace ShadowProtocol
 
         // ---------------- 시도 시작(재시도·체크포인트 포함) ----------------
 
+        /// <summary>동시에 바꿀 수 있는 경비 수: 설정값과 「넘어온 배운 것」 상한(첫째 밤에서 넘어오면 1) 중 작은 것</summary>
+        int MaxAdapted => Mathf.Min(maxAdapted, PlayerBehaviorLog.LearnCap);
+
         void OnPlayBegan()
         {
+            // 2026-12-25 Fable 블라인드 평가 4번: 다시 할 때 실패한 판에서 배운 것을 쌓지 않는다(밤 첫 시도 때 기록으로 되돌림). 메뉴에서 고른 판(실제 게임)만
+            if (Chapters.ChapterRunner.FromMenu)
+            {
+                if (!PlayerBehaviorLog.NightSnapshot) PlayerBehaviorLog.TakeNightSnapshot();
+                else { PlayerBehaviorLog.RestoreNightSnapshot(); Debug.Log($"[Director] 다시 시작: 배운 것을 밤 시작 때로 되돌림(감시 {PlayerBehaviorLog.Applied.Count}곳)"); }
+            }
             usedThisAttempt.Clear();
             inRunAdapted = false;
             adaptedGuards.Clear();
@@ -139,6 +150,7 @@ namespace ShadowProtocol
                 foreach (var r in routes)
                     if (r != null && r.Contains(player.transform.position + Vector3.up * 0.5f)) usedThisAttempt.Add(r.routeId);
 
+            PlayerBehaviorLog.Applied.RemoveAll(id => { var a = Find(id); return a != null && Chapters.NightLayout.Keeps(a.guard); }); // 밤 배치가 자리를 정한 경비는 「감시 중」이라고 알리지 않는다
             // 1) 새 적응 후보: 기준 이상 쓴 경로 중 가장 많이 쓴 곳(한 번에 1명만 바꾼다)
             string best = null;
             int bestUses = 0;
@@ -146,11 +158,11 @@ namespace ShadowProtocol
             {
                 if (PlayerBehaviorLog.Applied.Contains(kv.Key)) continue;
                 var a = Find(kv.Key);
-                if (a == null || a.guard == null) continue;
+                if (a == null || a.guard == null || Held(a) || PlayerBehaviorLog.Applied.Exists(id => Find(id)?.guard == a.guard)) continue; // 이미 다른 길을 맡은 경비를 고르면 아무도 못 옮긴다
                 if (kv.Value < (a.threshold > 0 ? a.threshold : useThreshold)) continue;
                 if (kv.Value > bestUses) { best = kv.Key; bestUses = kv.Value; }
             }
-            if (best != null && PlayerBehaviorLog.Applied.Count >= maxAdapted)
+            if (best != null && PlayerBehaviorLog.Applied.Count >= MaxAdapted)
             {
                 // 상한: 이미 2명이 바뀌어 있으면 덜 쓰는 경로의 감시를 풀고 옮긴다
                 string least = null;
@@ -172,14 +184,14 @@ namespace ShadowProtocol
             foreach (var id in PlayerBehaviorLog.Applied)
             {
                 var a = Find(id);
-                if (a != null) Apply(a, true);
+                if (!Held(a)) Apply(a, true);
             }
 
             // 3) 새 적응 적용
             if (best != null)
             {
                 var a = Find(best);
-                if (PlayerBehaviorLog.Applied.Count < maxAdapted && !adaptedGuards.ContainsKey(a.guard))
+                if (PlayerBehaviorLog.Applied.Count < MaxAdapted && !adaptedGuards.ContainsKey(a.guard))
                 {
                     PlayerBehaviorLog.Applied.Add(best);
                     Apply(a, true);
@@ -191,40 +203,58 @@ namespace ShadowProtocol
             else if (PlayerBehaviorLog.Applied.Count > 0)
             {
                 var labels = new List<string>();
-                foreach (var id in PlayerBehaviorLog.Applied) labels.Add(LabelOf(id));
-                Say("경비 배치 유지: " + string.Join(", ", labels) + " 감시 중", 4f);
+                foreach (var id in PlayerBehaviorLog.Applied) if (!Held(Find(id))) labels.Add(LabelOf(id));
+                if (labels.Count > 0) Say("경비 배치 유지: " + string.Join(", ", labels) + " 감시 중", 4f);
             }
 
             // 4) 히트맵: 자주 머물러 곳 근처 순찰 지점에서 더 오래 머문다(바뀌지 않은 경비만)
-            ApplyHeatWeights();
+            if (!Chapters.ChapterRunner.FromMenu) ApplyHeatWeights(); // 밤을 고른 판은 순찰이 정해진 뒤에(ChapterRunner)
         }
+
+        public bool IsAdapted(GuardAI g) => adaptedGuards.ContainsKey(g);
+
+        /// <summary>이번 시도에는 맡기지 않는 자리: 밤 배치가 정한 경비, 그리고 다시 시작하는 자리 코앞(체크포인트를 저장할 때와 같은 6m). 2026-12-24: 덕트 초소가 서버실 체크포인트 바로 앞이라 다시 시작할 때마다 1초 만에 들켰다</summary>
+        static bool Held(Adaptation a) => a != null && (Chapters.NightLayout.Keeps(a.guard) || (CheckpointData.Has && Vector3.Distance(a.route[0].position, CheckpointData.Position) < 6f));
 
         void Apply(Adaptation a, bool warp)
         {
             if (a == null || a.guard == null || a.route == null || a.route.Length == 0) return;
             if (adaptedGuards.ContainsKey(a.guard)) return;
             adaptedGuards[a.guard] = a.routeId;
-            a.guard.SetPatrolRoute(a.route, a.post, a.scanAngle);
+            var route = a.route;
+            if (warp && !a.post) // 다시 시작하는 자리를 가장 늦게 보는 점부터(밤 배치와 같은 규칙)
+            {
+                int first = Chapters.NightLayout.SafestStart(a.guard, Array.ConvertAll(a.route, p => p.position));
+                route = new Transform[a.route.Length];
+                for (int i = 0; i < route.Length; i++) route[i] = a.route[(first + i) % route.Length];
+            }
+            a.guard.SetPatrolRoute(route, a.post, a.scanAngle);
             // 목적지가 잠긴 보안문 안쪽(서버실)이면 경비는 출입증으로 문을 지나간다
             if (a.route[0].position.x > 5.5f && a.route[0].position.z > 11.5f)
                 foreach (var d in FindObjectsByType<SecurityDoor>()) d.guardOverride = true;
             if (warp)
             {
                 var agent = a.guard.GetComponent<NavMeshAgent>();
-                if (agent != null && agent.isOnNavMesh) agent.Warp(a.route[0].position);
-                else a.guard.transform.position = a.route[0].position;
-                a.guard.transform.rotation = Quaternion.Euler(0f, a.route[0].eulerAngles.y, 0f);
+                if (agent != null && agent.isOnNavMesh) agent.Warp(route[0].position);
+                else a.guard.transform.position = route[0].position;
+                a.guard.transform.rotation = Quaternion.Euler(0f, route[0].eulerAngles.y, 0f);
             }
             var drv = a.guard.GetComponentInChildren<CharacterAnimDriver>();
             if (drv != null) drv.Talk(2.5f);
         }
 
-        void ApplyHeatWeights()
+        public void ApplyHeatWeights()
         {
             if (PlayerBehaviorLog.Heat.Count == 0) return;
-            foreach (var g in GuardAI.All)
+            // 2026-12-25 Fable 4번: 상한(LearnCap)이 있으면 경로 감시와 합쳐 그 수까지만, 머문 시간이 긴 경비부터
+            int room = PlayerBehaviorLog.LearnCap == int.MaxValue ? int.MaxValue : Mathf.Max(0, PlayerBehaviorLog.LearnCap - adaptedGuards.Count);
+            var order = new List<GuardAI>();
+            foreach (var g in GuardAI.All) if (g != null && g.patrolPoints != null) order.Add(g);
+            if (room != int.MaxValue) order.Sort((x, y) => MaxHeat(y).CompareTo(MaxHeat(x)));
+            foreach (var g in order)
             {
                 if (g == null || g.stationary || adaptedGuards.ContainsKey(g) || g.patrolPoints == null || g.patrolPoints.Length < 2) continue;
+                if (room <= 0) break;
                 int bestI = -1;
                 float bestHeat = 0f;
                 for (int i = 0; i < g.patrolPoints.Length; i++)
@@ -238,8 +268,16 @@ namespace ShadowProtocol
                 for (int i = 0; i < scale.Length; i++) scale[i] = g.designWaitScale != null && i < g.designWaitScale.Length ? g.designWaitScale[i] : 1f;
                 scale[bestI] = Mathf.Max(scale[bestI], heatWaitScale);
                 g.pointWaitScale = scale;
+                if (room != int.MaxValue) room--;
                 Log($"순찰 강화: {g.callSign} → {ZoneName(g.patrolPoints[bestI].position)} 지점 대기 {heatWaitScale:0.#}배 (침입자가 머문 시간 {bestHeat:0}초)");
             }
+        }
+
+        static float MaxHeat(GuardAI g)
+        {
+            float m = 0f;
+            if (g.patrolPoints != null) foreach (var p in g.patrolPoints) if (p != null) m = Mathf.Max(m, HeatNear(p.position, 6f));
+            return m;
         }
 
         static float HeatNear(Vector3 p, float radius)
@@ -262,7 +300,7 @@ namespace ShadowProtocol
             float dt = Time.deltaTime;
             Vector3 pos = player.transform.position;
 
-            if (routes != null)
+            if (routes != null && !Chapters.NightLayout.Closed) // 첫째 밤: 닫힌 셔터 앞에 선 것은 길을 쓴 것이 아니다
             {
                 Vector3 probe = pos + Vector3.up * 0.5f;
                 foreach (var r in routes)
@@ -359,8 +397,8 @@ namespace ShadowProtocol
             }
             if (nearest == null) return;
             var a = Find(nearest.routeId);
-            if (a == null || a.guard == null || a.guard.IsKnockedOut || adaptedGuards.ContainsKey(a.guard)) return;
-            if (PlayerBehaviorLog.Applied.Count >= maxAdapted) return;
+            if (a == null || a.guard == null || a.guard.IsKnockedOut || adaptedGuards.ContainsKey(a.guard) || Chapters.NightLayout.Keeps(a.guard)) return; // 밤 배치가 막고 있는 길이면 그대로(먼 길로 옮기면 무전이 거짓말이 된다)
+            if (PlayerBehaviorLog.Applied.Count >= MaxAdapted) return;
             inRunAdapted = true;
             PlayerBehaviorLog.Applied.Add(a.routeId);
             Apply(a, false);
@@ -401,24 +439,43 @@ namespace ShadowProtocol
             var drv = best.GetComponentInChildren<CharacterAnimDriver>();
             if (drv != null) drv.Talk(3f);
             Say($"[무전] {best.callSign}: {ko.callSign}, 응답하라… 응답이 없다. 확인하러 간다.", 4f);
+            if (ko.BodyHidden) StartCoroutine(CheckFails(best, ko)); // 2026-12-25 2차 8번: 숨긴 몸이면 가 봐도 못 찾는다
             Log($"무전 확인: {ko.callSign} 응답 없음 → {Josa.I(best.callSign)} {ZoneName(ko.KnockedOutPosition)} 확인");
         }
+
+        /// <summary>숨긴 몸을 확인하러 간 경비: 그 자리에 닿거나 20초가 지나도 못 찾으면 「이상 없음」(확인 실패)</summary>
+        System.Collections.IEnumerator CheckFails(GuardAI checker, GuardAI body)
+        {
+            float t0 = Time.time;
+            while (Time.time - t0 < 20f && checker != null && !checker.IsKnockedOut && !body.BodyDiscovered && Vector3.Distance(checker.transform.position, body.KnockedOutPosition) > 2.5f) yield return new WaitForSeconds(0.5f);
+            if (checker == null || checker.IsKnockedOut || body.BodyDiscovered || !body.BodyHidden) yield break;
+            yield return new WaitForSeconds(2f);
+            if (body.BodyDiscovered) yield break;
+            CheckFailed++;
+            Say($"[무전] {checker.callSign}: {body.callSign} 자리엔 아무도 없다. 자리 비운 모양이다. 이상 없음.", 4f);
+            Log($"무전 확인 실패: {Josa.I(checker.callSign)} 숨긴 {Josa.Eul(body.callSign)} 못 찾음");
+        }
+        public static int CheckFailed; // 시험 기록용
 
         void OnBodyFound(GuardAI finder, GuardAI body)
         {
             AlarmUntil = Time.time + alarmDuration;
             int n = 0;
+            // 2026-12-25 Fable 3차 3번 「마지막 위치 주변을 둘씩 뒤지기」: 경보 반경 안 경비는 모두 40초 이상 수색, 반경 안에 아무도 없으면 가장 가까운 경비(40m 안) 한 명이 짝으로 온다
+            GuardAI partner = null; float best = 40f * 40f;
             foreach (var g in GuardAI.All)
             {
                 if (g == finder || g == body || g.IsKnockedOut) continue;
-                if (Vector3.Distance(g.transform.position, body.transform.position) > alarmRadius) continue;
-                g.ReceiveAlarm(body.transform.position);
+                float d2 = (g.transform.position - body.transform.position).sqrMagnitude;
+                if (d2 > alarmRadius * alarmRadius) { if (d2 < best && g.State != GuardState.Alert) { best = d2; partner = g; } continue; }
+                g.ReceiveAlarm(body.transform.position, GuardAI.BodySearchSeconds);
                 n++;
             }
+            if (n == 0 && partner != null) { partner.ReceiveAlarm(body.transform.position, GuardAI.BodySearchSeconds); n++; }
             var drv = finder.GetComponentInChildren<CharacterAnimDriver>();
             if (drv != null) drv.Talk(3f);
-            Say($"[무전] {finder.callSign}: {Josa.I(body.callSign)} 쓰러져 있다! 경보 발령, 전원 수색!", 4.5f);
-            Log($"기절한 경비 발견: {Josa.I(finder.callSign)} {body.callSign} 발견 → 경보, {n}명 수색 합류");
+            Say($"[무전] {finder.callSign}: {Josa.I(body.callSign)} {(body.IsDead ? "죽어 있다" : "쓰러져 있다")}! 경보 발령, 전원 수색!", 4.5f);
+            Log($"{(body.IsDead ? "시체 발견" : "기절한 경비 발견")}: {Josa.I(finder.callSign)} {body.callSign} 발견 → 경보, {n}명 수색 합류");
             var am = AudioManager.Instance;
             if (am != null) am.PlayAt(am.guardAlert, finder.transform.position + Vector3.up * 2f, 1f, 2f, 40f);
         }

@@ -11,6 +11,8 @@ namespace ShadowProtocol
     public class PlayerCombat : MonoBehaviour
     {
         public static PlayerCombat Instance { get; private set; }
+        const int StainsPerGuard = 2; // 2026-12-25 Fable 3차 7번
+        static readonly System.Collections.Generic.Dictionary<GuardCombat, int> stainCount = new System.Collections.Generic.Dictionary<GuardCombat, int>();
 
         public float Health { get; private set; }
         public float Health01 => Health / Mathf.Max(1f, S.playerHealth);
@@ -51,6 +53,9 @@ namespace ShadowProtocol
         public int Whiffs { get; private set; }
         /// <summary>마지막 타의 손목 ↔ 겨냥점 거리(m, 확인하지 못했으면 −1). 시험 기록용</summary>
         public float LastPunchGap { get; private set; } = -1f;
+        // 2026-12-25 Fable 2차 「베기 9번 · 변화 없음」 확인용(시험 기록): 누름 / 베기 시작 / 버려진 누름 / 닿을 경비 없음 / 맞음, 마지막 「대상 없음」 때 가장 가까운 경비 거리 · 각
+        public int Presses, Started, Ignored, NoTarget, Landed;
+        public string LastMissInfo = "";
 
         static CombatSettings S => CombatSettings.Current;
 
@@ -85,6 +90,7 @@ namespace ShadowProtocol
             props = GetComponentInChildren<StabProps>();
             pose = GetComponentInChildren<CharacterProceduralPose>();
             cam = Camera.main;
+            SlashFx.Attach(this, props); // 2026-12-25 Fable 2차 1번: 칼 궤적
         }
 
         void OnDestroy() { if (Instance == this) Instance = null; }
@@ -94,6 +100,9 @@ namespace ShadowProtocol
             if (!GameManager.GameplayActive || Health <= 0f) { if (Health <= 0f) StrikeWeight = 0f; return; }
             float dt = Time.deltaTime;
             foreach (var g in GuardCombat.All) if (g.Engaged) { lastEngaged = Time.time; break; }
+            // 2026-12-25 Fable 평가 「5초 달리기로 전투 이탈 + 체력 금방 참」: 전투 중에는 나를 쫓으며 방금(4초 안) 본 경비가 가까이(25m) 있으면 전투가 이어진다 — 시야를 끊어야 빠진다
+            bool hunted = Hunted();
+            if (InCombat && hunted) lastEngaged = Time.time;
             bool fighting = Time.time - lastEngaged < (InCombat ? S.combatExitDelay : 0.01f);
             if (fighting != InCombat) SetCombat(fighting);
 
@@ -101,7 +110,7 @@ namespace ShadowProtocol
             {
                 FinisherTarget = null;
                 StrikeWeight = 0f;
-                if (Time.time - lastHurt > S.regenDelay) Health = Mathf.Min(S.playerHealth, Health + S.regenPerSecond * dt);
+                if (Time.time - lastHurt > S.regenDelay && !hunted && !AnyAlert()) Health = Mathf.Min(S.playerHealth, Health + S.regenPerSecond * dt); // 경보 중(누가 쫓는 동안)에는 안 찬다
                 return;
             }
             if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; return; } // 남이 몸을 움직이는 중
@@ -119,15 +128,40 @@ namespace ShadowProtocol
 
             comboTimer -= dt;
             dodgeCooldown -= dt;
+            // 2026-12-25 Fable 2차 3번 쳐내기: 우클릭을 누르는 순간 경비 머리 위가 번쩍인 뒤 parryWindow초 안이면 쳐낸다(막기는 누르고 있는 동안)
+            if (BlockBroken) block = false; // 막기가 깨진 동안
+            if (!block) blockedHits = 0; // 손을 떼면 다시 센다
+            bool blockDown = block && !blockHeld; blockHeld = block;
+            if (blockDown && !Dodging) TryParry();
             SetBlocking(block && !Attacking && !Dodging);
-            if (dodge && !Dodging && dodgeCooldown <= 0f) StartDodge();
+            if (dodge && !Dodging && dodgeCooldown <= 0f) { bufferUntil = 0f; StartDodge(); }
             else if (atk && !Dodging && !Blocking) PressAttack();
+            // 미뤄 둔 좌클릭: 공격할 수 있게 되는 순간 낸다(3타 뒤에는 1타부터 다시)
+            if (bufferUntil > 0f && Time.time > bufferUntil) { bufferUntil = 0f; Ignored++; }
+            if (bufferUntil > 0f && !Attacking && !Dodging && !Blocking && Time.time >= attackLockUntil) { bufferUntil = 0f; StartAttack(comboTimer > 0f && ComboIndex < LastIndex ? ComboIndex + 1 : 0); }
             UpdateAttack(dt);
             UpdateDodge(dt);
             UpdateStrike(dt);
         }
 
         /// <summary>찌를 수 있는 경비: 비틀거리거나 체력이 낮고, 앞쪽 finisherAngle 안·finisherRange 안·벽 너머가 아닌 가장 가까운 경비</summary>
+        /// <summary>경보 상태로 나를 최근(combatHuntSeen초 안)에 본 경비가 combatHuntRadius 안에 있는가</summary>
+        bool Hunted()
+        {
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.IsKnockedOut || g.State != GuardState.Alert || g.TimeSinceSeen > S.combatHuntSeen) continue;
+                if ((g.transform.position - transform.position).sqrMagnitude <= S.combatHuntRadius * S.combatHuntRadius) return true;
+            }
+            return false;
+        }
+
+        static bool AnyAlert()
+        {
+            foreach (var g in GuardAI.All) if (g != null && !g.IsKnockedOut && g.State == GuardState.Alert) return true;
+            return false;
+        }
+
         GuardCombat FindFinisher()
         {
             if (tools == null) return null;
@@ -197,24 +231,36 @@ namespace ShadowProtocol
 
         int LastIndex => S.comboDamage.Length - 1;
 
+        float bufferUntil; bool blockHeld;
+        public int Buffered;
+
         void PressAttack()
         {
-            if (Attacking) { if (ComboIndex < LastIndex) queued = true; return; }
-            if (Time.time < attackLockUntil) return; // 3타 뒤 회복
+            Presses++;
+            if (Attacking && ComboIndex < LastIndex && !hitDone) { queued = true; return; } // 닿기 전: 이 타가 끝나면 다음 타
+            if (Attacking || Time.time < attackLockUntil) { bufferUntil = Time.time + S.attackBuffer; Buffered++; return; } // 미뤄 둔다(예전: 버림)
             StartAttack(comboTimer > 0f && ComboIndex < LastIndex ? ComboIndex + 1 : 0);
         }
 
         void StartAttack(int index)
         {
-            ComboIndex = index;
+            ComboIndex = index; Started++;
             attackTimer = S.comboDuration[index];
             hitDone = queued = hitPending = false;
             hitTarget = null;
             LockMotion();
             VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.2f, index >= LastIndex ? 0.95f : 0.8f, index >= LastIndex ? 0.9f : 1.05f, 9f, 0.1f); // 칼날이 바람을 가르는 소리
             strikeHead = S.punchTarget == null || S.punchTarget.Length == 0 || S.punchTarget[Mathf.Clamp(index, 0, S.punchTarget.Length - 1)] == 0;
-            var t = attackTarget = Target(S.lockOnRange);
-            if (t != null) Face(t.transform.position - transform.position);
+            // 2026-12-25 Fable 블라인드 평가 6번 「베기가 상대를 따라감」: 3m 안 가장 가까운 경비 쪽으로 돌아 1.5~2m 내딛는다(붙을 거리 attackStopDistance까지만)
+            var t = attackTarget = Nearest(LungeSeek) ?? Target(S.lockOnRange);
+            lungeDist = S.comboLunge[index];
+            if (t != null)
+            {
+                Face(t.transform.position - transform.position);
+                Vector3 td = t.transform.position - transform.position; td.y = 0f;
+                if (td.magnitude <= LungeSeek) lungeDist = Mathf.Clamp(td.magnitude - S.attackStopDistance, lungeDist, LungeMax);
+            }
+            LastLunge = lungeDist;
             anim.SetFloat(CombatAnim.AttackSpeed, S.comboImpactFrame[index] / 30f / Mathf.Max(0.05f, S.comboHitTime[index])); // 칼이 닿는 프레임을 판정 시각에 맞춘다
             anim.SetInt(CombatAnim.AttackIndex, index);
             anim.Fire(CombatAnim.Attack);
@@ -226,7 +272,7 @@ namespace ShadowProtocol
             attackTimer -= dt;
             int i = ComboIndex;
             float t = S.comboDuration[i] - attackTimer, hitTime = S.comboHitTime[i];
-            if (t < hitTime && !hitPending) { Move(transform.forward * (S.comboLunge[i] / hitTime * dt)); KeepApart(S.punchContactDistance); }
+            if (t < hitTime && !hitPending) { Move(transform.forward * (lungeDist / hitTime * dt)); KeepApart(S.punchContactDistance); }
             if (hitPending)
             {
                 // 지난 프레임에 팔을 다 뻗게 했다 → 손목이 겨냥점에 왔으면 맞힌다
@@ -238,7 +284,7 @@ namespace ShadowProtocol
             else if (!hitDone && (t >= hitTime || attackTimer <= 0f)) // 프레임 시간과 상관없이 한 번은 친다
             {
                 hitTarget = FindHitTarget();
-                if (hitTarget == null) hitDone = true; // 닿을 거리·각도에 아무도 없다
+                if (hitTarget == null) { hitDone = true; NoTarget++; LastMissInfo = MissInfo(); } // 닿을 거리·각도에 아무도 없다
                 else if (S.punchHitTolerance <= 0f || pose == null) { hitDone = true; DealHit(hitTarget); KeepApart(S.punchStopDistance); hitTarget = null; } // 확인 없이(예전 방식)
                 else
                 {
@@ -252,7 +298,7 @@ namespace ShadowProtocol
             ReleaseMotion();
             comboTimer = S.comboWindow;
             if (ComboIndex >= LastIndex) attackLockUntil = Time.time + S.comboEndRecover; // 연타 끝
-            else if (queued) StartAttack(ComboIndex + 1);
+            else if (queued || bufferUntil > 0f) { bufferUntil = 0f; StartAttack(ComboIndex + 1); }
         }
 
         /// <summary>내딛기는 클립만큼 늘 다 간다(덜 가면 발이 미끄러진다). 대신 상대가 min보다 가까우면 그만큼 밀어낸다.</summary>
@@ -304,12 +350,23 @@ namespace ShadowProtocol
             return best;
         }
 
+        string MissInfo()
+        {
+            GuardCombat n = null; float bd = 99f;
+            foreach (var g in GuardCombat.All) { if (g.Guard.IsKnockedOut) continue; float m = Vector3.Distance(g.transform.position, transform.position); if (m < bd) { bd = m; n = g; } }
+            if (n == null) return "경비 없음";
+            Vector3 d = n.transform.position - transform.position; float dy = d.y; d.y = 0f;
+            return $"가장 가까운 {n.name} {d.magnitude:0.00}m 각 {Vector3.Angle(transform.forward, d):0}° 높이차 {dy:0.00}";
+        }
+
         void DealHit(GuardCombat best)
         {
             if (best == null) return;
+            Landed++;
             // 2026-12-14 타격감: 실제로 닿은 자리에서 피·소리, 맞은 방향으로 젖혀짐, 시간 멈춤
             // 2026-12-16 칼: 칼날이 그은 자리(목·가슴 표면)에서 베인 피가 칼이 지나간 방향으로 길게 뿜어진다
             bool heavy = ComboIndex >= LastIndex;
+            if (stainCount.Count > 32) stainCount.Clear();
             Vector3 wristPoint = best.AimSurface(strikeHead, transform.position + Vector3.up * 1.4f); // 손목이 멈추는 자리
             Vector3 hitPoint = Vector3.Lerp(wristPoint, best.AimCenter(strikeHead), 0.45f); // 칼날이 지난 살갗(피·소리)
             if (props != null && props.Shown && props.KnifeTip(out Vector3 tip, out _)) hitPoint = Vector3.Lerp(hitPoint, tip, 0.5f);
@@ -320,7 +377,9 @@ namespace ShadowProtocol
             {
                 var ga = best.GetComponentInChildren<Animator>();
                 Transform bone = ga != null && ga.isHuman ? ga.GetBoneTransform(strikeHead ? HumanBodyBones.Neck : HumanBodyBones.Chest) : null;
-                if (bone != null) BloodFx.Stain(bone, hitPoint, transform.forward, heavy ? 0.2f : 0.14f);
+                // 2026-12-25 Fable 3차 7번 「경비 상체 전체가 빨간 덩어리로 덮임 → 크기 · 개수 줄이고 몸 덮임 없애기」: 0.22/0.3 → 0.12/0.16m, 한 경비에 StainsPerGuard개까지
+                stainCount.TryGetValue(best, out int sc);
+                if (bone != null && sc < StainsPerGuard) { BloodFx.Stain(bone, hitPoint, transform.forward, heavy ? 0.16f : 0.12f); stainCount[best] = sc + 1; }
             }
             bool down = best.TakeHit(S.comboDamage[ComboIndex], hitPoint, strikeHead, heavy ? S.guardKickHeavy : S.guardKickLight);
             StrikePoint = wristPoint;
@@ -333,7 +392,41 @@ namespace ShadowProtocol
             if (!VarcoSound.PlayAt("hit_impact", hitPoint, down ? 0.9f : 0.6f, 1.5f, 14f, 0.08f) && am != null) am.PlayAt(am.knockout, best.transform.position + Vector3.up, down ? 1f : 0.6f, 1.5f, 14f, down ? 1f : 1.25f);
             if (down) VarcoSound.PlayAtDelayed("body_fall", best.transform.position, 0.55f, 0.8f, 1f, 12f);
             ActionDirector.Instance.Impact(down ? S.shakeKill : S.shakeHit);
+            SlashFx.Sparks(hitPoint, (-swing.normalized + Vector3.up * 0.3f).normalized, heavy || down); // 2026-12-25 Fable 2차 1번: 맞는 순간 불꽃
             fx.PunchShot(hitPoint, heavy, down); // 가까운 강조 화면(처음 타 · 마지막 타 · 쓰러뜨리는 타만, 간격 제한은 카메라가 한다)
+        }
+
+        /// <summary>쳐내기: 앞쪽(blockAngle 안) · 닿는 거리(guardAttackRange × 1.4 안)에서 신호가 켜진 경비가 있으면 쳐낸다. 성공하면 true</summary>
+        float earlyLockUntil, blockBrokenUntil; int blockedHits;
+        public int EarlyParries, BlockBreaks; // 시험 기록용
+        public string LastHitKind = "";
+        public bool BlockBroken => Time.time < blockBrokenUntil;
+
+        bool TryParry()
+        {
+            GuardCombat best = null; float bd = S.guardAttackRange * 1.4f; bool early = false;
+            foreach (var g in GuardCombat.All)
+            {
+                if (g == null || !g.Engaged || g.Guard.IsKnockedOut) continue;
+                Vector3 d = g.transform.position - transform.position; d.y = 0f;
+                if (d.magnitude > bd) continue;
+                if (!g.ParryOpen) { if (g.WindingUp) early = true; continue; }
+                best = g; bd = d.magnitude;
+            }
+            if (Time.time < earlyLockUntil) return false; // 일찍 누른 벌: 0.4초 동안 쳐내기 안 됨
+            if (best == null) { if (early) { earlyLockUntil = Time.time + S.parryEarlyLock; EarlyParries++; } return false; }
+            CancelAttack();
+            Face(best.transform.position - transform.position);
+            best.Parried();
+            Parries++;
+            Vector3 at = best.AimCenter(false) + (transform.position - best.transform.position).normalized * 0.25f;
+            VarcoSound.PlayAt("block_clang", at, 1f, 1.25f, 18f, 0.05f);
+            SlashFx.Sparks(at, (transform.position - best.transform.position).normalized + Vector3.up * 0.4f, true);
+            ActionDirector.Instance.Impact(S.shakeParry);
+            ActionDirector.Instance.HitStop(S.hitStopParry, S.hitStopScale);
+            ActionDirector.Instance.SlowMo(S.parrySlowScale, S.hitStopParry + S.parrySlowSeconds); // 멈춘 뒤 0.5배속 0.15초
+            if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<color=#FFE070>쳐냈다!</color>  <color=#FF7060>[E] 숨통 끊기</color>", 1.2f);
+            return true;
         }
 
         // ---------------- 회피 ----------------
@@ -409,20 +502,21 @@ namespace ShadowProtocol
             if (Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
             {
                 VarcoSound.PlayAt("block_clang", transform.position + Vector3.up * 1.2f, 0.9f, 1.5f, 16f, 0.06f);
-                if (parryEligible && Time.time - blockStart <= S.parryWindow)
-                {
-                    from.Stagger(S.parryStagger);
-                    Parries++;
-                    parryLockUntil = 0f; // 성공하면 벌칙 없음
-                    ActionDirector.Instance.Impact(S.shakeParry);
-                    ActionDirector.Instance.HitStop(S.hitStopParry, S.hitStopScale);
-                    if (GameManager.Instance != null) GameManager.Instance.ShowBanner("반격!", 1f);
-                    return;
-                }
+                // 2026-12-25 Fable 2차 3번: 예전 「막기를 누른 직후 맞으면 반격」은 쳐내기(타격 직전 판정 창 안 우클릭, TryParry)로 바뀌었다. 여기서는 피해만 줄인다
                 damage *= S.blockDamageScale;
+                LastHitKind = $"막음({from.name})";
+                if (++blockedHits >= S.blockBreakHits)
+                {   // 확정 수치: 막기를 누르고만 있으면 3대에 자세가 깨져 1.0초 무방비
+                    blockedHits = 0; BlockBreaks++;
+                    blockBrokenUntil = Time.time + S.blockBreakSeconds;
+                    attackLockUntil = Mathf.Max(attackLockUntil, blockBrokenUntil);
+                    SetBlocking(false); anim.Fire(CombatAnim.Hit);
+                    if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<color=#FF7060>막기가 깨졌다!</color>", 1f);
+                }
             }
             else
             {
+                LastHitKind = $"못 막음({from.name}, 막기 {Blocking}, 각 {Vector3.Angle(transform.forward, d):0})";
                 CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun); // 맞으면 공격이 끊기고 잠깐 경직
                 // 막지 못한 타격만 피가 튄다(막기·반격 성공 때는 안 튐). 때린 경비 반대쪽 + 위로
                 Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
@@ -450,7 +544,7 @@ namespace ShadowProtocol
             if (Health <= 0f || Invulnerable || HurtSafe) return false;
             if (tools != null && tools.InTakedown) return false;
             hurtSafeUntil = Time.time + S.hurtInvulnerable;
-            HitsTaken++;
+            HitsTaken++; LastHitKind = $"총({from.name})";
             Vector3 d = fromPos - transform.position; d.y = 0f;
             Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
             CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun);
@@ -467,6 +561,28 @@ namespace ShadowProtocol
         }
 
         // ---------------- 도움 ----------------
+
+        const float LungeSeek = 3f, LungeMax = 2f;
+        float lungeDist;
+        /// <summary>마지막 베기에서 내딛은 거리(m, 시험 기록용)</summary>
+        public float LastLunge { get; private set; }
+
+        /// <summary>range 안에서 가장 가까운(벽 너머 제외) 깨어 있는 경비</summary>
+        GuardCombat Nearest(float range)
+        {
+            GuardCombat best = null;
+            float bd = range * range;
+            foreach (var g in GuardCombat.All)
+            {
+                if (g.Guard.IsKnockedOut) continue;
+                Vector3 d = g.transform.position - transform.position;
+                if (Mathf.Abs(d.y) > S.heightTolerance) continue;
+                d.y = 0f;
+                if (d.sqrMagnitude > bd || !CombatAnim.Clear(transform, g.transform)) continue;
+                bd = d.sqrMagnitude; best = g;
+            }
+            return best;
+        }
 
         /// <summary>자동 조준 대상: 전투 중인 경비 우선, 그다음 가까운 경비(벽 너머 제외)</summary>
         GuardCombat Target(float range)

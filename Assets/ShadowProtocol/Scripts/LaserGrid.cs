@@ -34,7 +34,16 @@ namespace ShadowProtocol
         void Start()
         {
             if (player == null) player = FindAnyObjectByType<PlayerController>();
-            // 판마다 꺼지는 순서를 섞는다
+            Apply();
+        }
+
+        // 타이틀에서 밤을 고르면 씨앗이 새로 만들어지므로, 씬이 열릴 때가 아니라 플레이가 시작될 때 섞는다(외운 순서가 첫 다시 시작 때 바뀌었다)
+        void OnEnable() => GameManager.PlayBegan += Shuffle;
+        void OnDisable() => GameManager.PlayBegan -= Shuffle;
+
+        /// <summary>판마다 꺼지는 순서를 섞는다</summary>
+        void Shuffle()
+        {
             var rng = new System.Random(PuzzleState.Seed ^ 0x1A5E);
             for (int i = order.Length - 1; i > 0; i--) { int j = rng.Next(0, i + 1); int t = order[i]; order[i] = order[j]; order[j] = t; }
             Apply();

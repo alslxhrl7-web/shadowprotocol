@@ -37,6 +37,7 @@ namespace ShadowProtocol.EditorTools
             dir = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Captures", folder);
             if (Directory.Exists(dir)) foreach (var f in Directory.GetFiles(dir, "f_*.jpg")) File.Delete(f);
             Directory.CreateDirectory(dir);
+            File.Delete(Path.Combine(dir, "times.txt"));
             var go = new GameObject("CrouchVideoCam");
             cam = go.AddComponent<Camera>();
             cam.fieldOfView = 38f; cam.nearClipPlane = 0.05f;
@@ -53,6 +54,7 @@ namespace ShadowProtocol.EditorTools
             var player = Object.FindAnyObjectByType<PlayerController>();
             if (player == null) return;
             Transform t = player.transform;
+            File.AppendAllText(Path.Combine(dir, "times.txt"), $"{frames} {Time.time:0.0000} {Time.deltaTime:0.0000} {player.PlanarVelocity.magnitude:0.00}\n");
             if (playerCam && Camera.main != null)
             {
                 var tpc = Object.FindAnyObjectByType<ThirdPersonCamera>();

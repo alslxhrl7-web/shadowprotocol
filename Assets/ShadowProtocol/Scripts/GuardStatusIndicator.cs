@@ -79,14 +79,21 @@ namespace ShadowProtocol
                 // 전투 예고 동작: 빠르게 깜박이는 !! (막기·구르기 신호)
                 bool windup = fight && guard.Combat.WindingUp;
                 var cs = CombatSettings.Current;
-                if (windup) { text = "!!"; c = Color.Lerp(c, Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); }
+                // 2026-12-25 Fable 2차 3번: 예고 처음엔 「!」, 내려치기 0.4초 전부터 크고 노랗게 번쩍이는 「!!」(이때 우클릭 = 쳐내기)
+                bool signal = windup && guard.Combat.ParrySignal;
+                if (windup) { text = signal ? "!!" : "!"; c = signal ? Color.Lerp(new Color(1f, 0.93f, 0.35f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)) : new Color(1f, 0.5f, 0.3f); }
                 // 2026-12-13 사용자 지시: 등 뒤에 들어서면 바로 머리 위에 암살 키를 띄운다(화면 아래 안내와 함께)
                 if (tools == null) tools = FindAnyObjectByType<PlayerTools>();
                 bool mark = !fight && tools != null && (tools.TakedownTarget == guard || (tools.TakedownTarget == null && tools.AirTarget == guard));
-                if (mark) { text = "[E]"; c = new Color(1f, 0.92f, 0.5f); }
+                // 2026-12-25 Fable 블라인드 평가 1번: 머리 위에 무엇을 하는 키인지까지 「[E] 암살」. 5번: 자세가 무너진 경비 머리 위에 「[E] 숨통 끊기」
+                // 2026-12-25 Fable 3차 버그 「[E] 암살 · [E] 숨통 끊기가 두 벌로 나옴(하나만)」: 글은 화면 위 큰 안내(PlayerTools.Prompt) 하나만 — 머리 위는 노란 ▼ 표시만
+                if (mark) { text = "▼"; c = new Color(1f, 0.92f, 0.5f); }
+                bool finish = fight && PlayerCombat.Instance != null && PlayerCombat.Instance.FinisherTarget == guard.Combat;
+                if (finish) { text = "▼"; c = new Color(1f, 0.42f, 0.36f); mark = true; }
+                SetLabelFont(text);
                 label.text = text;
                 label.color = c;
-                float pulse = mark ? 1.15f + 0.1f * Mathf.Sin(Time.time * 9f) : windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
+                float pulse = mark ? 1.15f + 0.1f * Mathf.Sin(Time.time * 9f) : signal ? 1.7f : windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
                 float grow = fight || mark ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
                 label.transform.localScale = labelBaseScale * grow * pulse;
                 if (cam != null) label.transform.rotation = cam.transform.rotation;
@@ -103,22 +110,92 @@ namespace ShadowProtocol
             if (orbMat != null)
             {
                 SPRender.SetColor(orbMat, c);
-                SPRender.SetEmission(orbMat, c * 1.5f);
+                SPRender.SetEmission(orbMat, c * 0.6f); // 2026-12-25 Fable 3차 8번 「번짐 절반 이하」: 1.5 → 0.6
             }
 
+            UpdatePostureBar(fight);
             if (bar != null)
             {
-                float w = Mathf.Max(0.001f, (fight ? guard.Combat.Health01 : guard.Suspicion) * barWidth);
-                Vector3 sc = bar.localScale;
-                bar.localScale = new Vector3(w, sc.y, sc.z);
+                // 2026-12-25 Fable 2차 2번 「체력 막대를 눈에 띄게」: 전투 중에는 1.4배 길고 1.8배 두껍게, 검은 바탕 위 빨강(남은 대 수만큼)
+                if (barBaseScale.x <= 0f) barBaseScale = bar.localScale;
+                float wide = fight ? 1.4f : 1f;
+                float w = Mathf.Max(0.001f, (fight ? guard.Combat.Health01 : guard.Suspicion) * barWidth * wide);
+                Vector3 sc = barBaseScale;
+                bar.localScale = new Vector3(w, sc.y * (fight ? 1.8f : 1f), sc.z);
+                UpdateBarBack(fight, sc);
+                if (fight) c = Color.Lerp(new Color(1f, 0.2f, 0.15f), new Color(0.35f, 1f, 0.4f), guard.Combat.Health01);
                 if (cam != null) bar.rotation = cam.transform.rotation;
                 bar.gameObject.SetActive(fight || (guard.Suspicion > 0.01f && s != GuardState.Alert));
                 if (barMat != null)
                 {
                     SPRender.SetColor(barMat, c);
-                    SPRender.SetEmission(barMat, c);
+                    SPRender.SetEmission(barMat, c * 0.35f); // 2026-12-25 Fable 3차 8번: 체력 막대 발광 1 → 0.35(번짐 절반 이하, 색은 바탕색으로 그대로 보인다)
                 }
             }
+        }
+
+        // 한글 안내(「[E] 암살」 등)는 원래 글꼴(LegacyRuntime, 한글 없음)로 안 보일 수 있다 → 한글이 든 글일 때만 OS 한글 글꼴로
+        static Font koFont; Font baseFont; Material baseMat; bool koOn;
+        void SetLabelFont(string text)
+        {
+            bool ko = false;
+            foreach (char ch in text) if ((ch >= 0xAC00 && ch <= 0xD7A3) || ch == 0x25BC) { ko = true; break; } // ▼(3차)도 OS 글꼴로
+            if (ko == koOn) return;
+            var mr = label.GetComponent<MeshRenderer>();
+            if (baseFont == null) { baseFont = label.font; baseMat = mr != null ? mr.sharedMaterial : null; }
+            if (ko && koFont == null)
+            {
+                try { koFont = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "NanumGothic" }, 96); } catch { koFont = null; }
+                if (koFont == null) return;
+            }
+            koOn = ko;
+            label.font = ko ? koFont : baseFont;
+            if (mr != null) mr.sharedMaterial = ko ? koFont.material : baseMat;
+        }
+
+        Vector3 barBaseScale; Transform barBack;
+        /// <summary>전투 중 체력 막대 뒤 검은 바탕(전체 길이)</summary>
+        void UpdateBarBack(bool fight, Vector3 sc)
+        {
+            if (barBack == null)
+            {
+                barBack = Instantiate(bar.gameObject, bar.parent).transform;
+                barBack.name = "HealthBack";
+                var r = barBack.GetComponent<Renderer>();
+                if (r != null) { var m = r.material; SPRender.SetColor(m, new Color(0.03f, 0.03f, 0.03f)); SPRender.SetEmission(m, Color.black); }
+            }
+            barBack.gameObject.SetActive(fight);
+            if (!fight) return;
+            barBack.localScale = new Vector3(barWidth * 1.4f + 0.06f, sc.y * 1.8f + 0.04f, sc.z);
+            barBack.localPosition = bar.localPosition;
+            if (cam != null) { barBack.rotation = cam.transform.rotation; barBack.position = bar.position + cam.transform.forward * 0.01f; }
+        }
+
+        // 2026-12-25 Fable 5번 「경비 머리 위 체력/자세 게이지」: 전투 중 체력 막대 아래에 자세 막대(베인 수 / 무너질 때까지, 무너지면 꽉 차서 깜박임)
+        Transform postureBar; Material postureMat;
+        void UpdatePostureBar(bool fight)
+        {
+            if (bar == null) return;
+            if (postureBar == null)
+            {
+                postureBar = Instantiate(bar.gameObject, bar.parent).transform;
+                postureBar.name = "PostureBar";
+                postureBar.localPosition = bar.localPosition + Vector3.down * 0.12f;
+                var pr = postureBar.GetComponent<Renderer>();
+                if (pr != null) postureMat = pr.material;
+            }
+            var gc = guard.Combat;
+            bool on = fight && gc != null;
+            postureBar.gameObject.SetActive(on);
+            if (!on) return;
+            float k = gc.Posture01;
+            Vector3 sc = barBaseScale.x > 0f ? barBaseScale : bar.localScale;
+            postureBar.gameObject.SetActive(k > 0.001f); // 2026-12-25 2차: 쳐낸 뒤 비틀거리는 동안만(남은 시간)
+            postureBar.localScale = new Vector3(Mathf.Max(0.001f, k * barWidth * 1.4f), sc.y * 1.2f, sc.z);
+            postureBar.localPosition = bar.localPosition + Vector3.down * 0.16f;
+            if (cam != null) postureBar.rotation = cam.transform.rotation;
+            Color pc = gc.Broken ? Color.Lerp(new Color(1f, 0.42f, 0.36f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 14f)) : new Color(1f, 0.78f, 0.25f);
+            if (postureMat != null) { SPRender.SetColor(postureMat, pc); SPRender.SetEmission(postureMat, pc * 0.35f); } // 3차 8번
         }
 
         /// <summary>몸이 바닥에 누워 「멈춘」 뒤 그 몸 아래에 웅덩이를 한 번 만든다.

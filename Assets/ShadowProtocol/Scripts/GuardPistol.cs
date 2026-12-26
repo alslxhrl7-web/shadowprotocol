@@ -37,7 +37,7 @@ namespace ShadowProtocol
         public float Support { get; private set; }
         GameObject gun; Transform muzzle;
         Light flash; LineRenderer tracer;
-        float aim, nextShot, flashT, blend, kick;
+        float aim, nextShot, flashT, blend, kick, closeInUntil;
 
         /// <summary>시험용: 지금까지 쏜 수 · 맞힌 수</summary>
         public static int Shots, Hits;
@@ -154,7 +154,11 @@ namespace ShadowProtocol
             if (guard.AlertTime < 0.15f) return false; // 경보 직후 바로 서서 뽑는다(기다리면 뛰어와 근접전이 된다)
             target = pc.transform.position + Vector3.up * 1.2f;
             float d = Vector3.Distance(transform.position, pc.transform.position);
-            return d >= (aim > 0f ? MinRange - 1.5f : MinRange) && d <= MaxRange; // 겨누는 중이면 조금 가까워져도 유지
+            // 2026-12-25 Fable 평가 「경보 100%인데 4m 앞 경비가 20초 안 다가옴」: 겨누는 중 유지 거리 3.5m 때문에 4m 앞에서 서서 겨누기만 했다
+            // → 유지는 4.5m까지, 그리고 6초 넘게 겨눴는데 8m 안이면 총을 넣고 3초 동안 다가온다(근접전으로)
+            if (Time.time < closeInUntil) return false;
+            if (aim > 6f && d < 8f) { closeInUntil = Time.time + 3f; return false; }
+            return d >= (aim > 0f ? MinRange - 0.5f : MinRange) && d <= MaxRange; // 겨누는 중이면 조금 가까워져도 유지
         }
 
         void Update()

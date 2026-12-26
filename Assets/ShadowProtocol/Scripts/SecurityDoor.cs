@@ -37,6 +37,7 @@ namespace ShadowProtocol
                 obstacle.size = panel.localScale;
                 obstacle.carving = true;
             }
+            if (CheckpointData.Opened.Contains(name)) { locked = false; open = 1f; } // 열린 채로 시작(닫힌 데서 열리면 문턱에 선 주인공을 민다)
             UpdateLamp();
         }
 

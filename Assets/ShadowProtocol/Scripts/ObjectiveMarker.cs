@@ -1,0 +1,125 @@
+using UnityEngine;
+
+namespace ShadowProtocol
+{
+    /// <summary>
+    /// 지금 목표까지의 안내(2026-12-25 사용자 "처음에 어디로 가는건지 도 구체적으로 미션이 안보여지니까").
+    /// 어디를 가리킬지(벽 너머면 거쳐 갈 문부터) · 이름 · 방위 · 거리를 정한다. 그리기는 GameUI.
+    /// 방위는 지도 기준(지도 위쪽 = +Z = 북).
+    /// </summary>
+    public static class ObjectiveMarker
+    {
+        public struct Info
+        {
+            public Vector3 point;      // 지금 가리키는 자리(문 또는 목표)
+            public string tag;         // 화면 표시에 붙는 짧은 이름
+            public string where;       // 지금 가리키는 곳의 이름
+            public string goalPlace;   // 최종 목표의 이름
+            public bool viaDoor;
+            public float distance;
+
+            public string Line(Vector3 from) => $"{Bearing(from, point)}쪽 {where} · {distance:0}m";
+        }
+
+        enum Area { Pier, Yard, Hall, Corridor, SecurityRoom, Office, Storage, Vault }
+
+        struct Door
+        {
+            public Area a, b; public Vector3 pos; public string name;
+            public Door(Area a, Area b, float x, float z, string name) { this.a = a; this.b = b; pos = new Vector3(x, 0f, z); this.name = name; }
+        }
+
+        // 장면 생성 코드(ShadowProtocolLevelLayout · ScenePier)의 문 자리
+        const int LoadingDoor = 1, WestDoor = 2;
+        static readonly Door[] doors =
+        {
+            new Door(Area.Pier, Area.Yard, -40.4f, -4.4f, "울타리 출입문"),
+            new Door(Area.Yard, Area.Hall, -15.5f, -1f, "하역문"),
+            new Door(Area.Yard, Area.Corridor, -15.5f, 12.9f, "사무동 서쪽 문"),
+            new Door(Area.Hall, Area.Corridor, -5.3f, 11.5f, "사무동 문"),
+            new Door(Area.Hall, Area.Vault, 10f, 11.5f, "서버실 정문"),
+            new Door(Area.Corridor, Area.Vault, 5.5f, 12.9f, "서버실 옆문"),
+            new Door(Area.Corridor, Area.SecurityRoom, -11.3f, 14.25f, "경비실 문"),
+            new Door(Area.Corridor, Area.Office, -3.3f, 14.25f, "사무실 문"),
+            new Door(Area.Corridor, Area.Storage, 2.7f, 14.25f, "창고 문"),
+        };
+
+        static Area AreaOf(Vector3 p)
+        {
+            if (p.x < -40.4f) return Area.Pier;
+            if (p.x < -15.5f) return Area.Yard;
+            if (p.z < 11.5f) return Area.Hall;
+            if (p.x > 5.5f) return Area.Vault;
+            if (p.z < 14.25f) return Area.Corridor;
+            return p.x < -7f ? Area.SecurityRoom : p.x < 0.5f ? Area.Office : Area.Storage;
+        }
+
+        /// <summary>밤 배치(NightLayout)가 셔터로 막은 문</summary>
+        static bool Shut(int door)
+        {
+            if (!Chapters.ChapterRunner.FromMenu || Chapters.ChapterRunner.IsFinal) return false;
+            return door == WestDoor || (door == LoadingDoor && Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard);
+        }
+
+        static float Flat(Vector3 a, Vector3 b) { a.y = b.y = 0f; return Vector3.Distance(a, b); }
+
+        /// <summary>문을 거치는 가장 짧은 길의 길이. first · second = 먼저 지날 문 두 개(-1 = 없음)</summary>
+        static float Shortest(Area at, Vector3 from, Area to, Vector3 goal, int seen, out int first, out int second)
+        {
+            first = second = -1;
+            if (at == to) return Flat(from, goal);
+            float best = float.MaxValue;
+            seen |= 1 << (int)at;
+            for (int i = 0; i < doors.Length; i++)
+            {
+                var d = doors[i];
+                if ((d.a != at && d.b != at) || Shut(i)) continue;
+                Area next = d.a == at ? d.b : d.a;
+                if ((seen & (1 << (int)next)) != 0) continue;
+                float len = Flat(from, d.pos) + Shortest(next, d.pos, to, goal, seen, out int after, out _);
+                if (len < best) { best = len; first = i; second = after; }
+            }
+            return best;
+        }
+
+        static bool ReturnsToShutter => Chapters.ChapterRunner.Active == Chapters.ChapterId.Night2Hall && Chapters.NightLayout.ExtractOverride.HasValue;
+
+        /// <summary>목표를 끝낸 뒤 할 일(작전 카드 셋째 줄)</summary>
+        public static string BackText => ReturnsToShutter ? "홀 하역문 밖 시작 지점으로 돌아가기"
+            : Chapters.ChapterRunner.IsFinal ? "서쪽 부두 오토바이로 탈출" : "서쪽 부두 오토바이로 돌아가기";
+
+        /// <summary>지금 단계의 목표(탈출 전 = 밤 목표 · 금고, 뒤 = 돌아갈 자리)까지의 안내</summary>
+        public static Info Resolve(GameManager gm, Vector3 from, Vector3 vaultPos, Vector3 extractPos)
+        {
+            var info = new Info();
+            Vector3 goal;
+            var night = Chapters.ChapterRunner.Active;
+            if (gm.HasData)
+            {
+                goal = Chapters.NightLayout.ExtractOverride ?? extractPos;
+                info.tag = ReturnsToShutter ? "복귀 지점" : "오토바이";
+                info.goalPlace = ReturnsToShutter ? "하역문 밖 시작 지점" : "부두 오토바이";
+            }
+            else if (night == Chapters.ChapterId.Night1Yard) { goal = Chapters.ChapterRunner.ObjectivePos; info.tag = "기록판"; info.goalPlace = "야드 컨테이너"; }
+            else if (night == Chapters.ChapterId.Night2Hall) { goal = Chapters.ChapterRunner.ObjectivePos; info.tag = "열쇠함"; info.goalPlace = "경비실 열쇠함"; }
+            else { goal = vaultPos; info.tag = "금고"; info.goalPlace = "서버실 금고"; }
+
+            Shortest(AreaOf(from), from, AreaOf(goal), goal, 0, out int door, out int then);
+            if (door >= 0 && Flat(from, doors[door].pos) < 1.2f) door = then; // 문턱에 서면 그다음 곳을 가리킨다
+            info.viaDoor = door >= 0;
+            info.point = info.viaDoor ? doors[door].pos : goal;
+            info.where = info.viaDoor ? doors[door].name : info.goalPlace;
+            if (info.viaDoor) info.tag = doors[door].name;
+            info.distance = Flat(from, info.point);
+            return info;
+        }
+
+        static readonly string[] bearings = { "북", "북동", "동", "남동", "남", "남서", "서", "북서" };
+
+        static string Bearing(Vector3 from, Vector3 to)
+        {
+            int i = Mathf.RoundToInt(Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg / 45f);
+            return bearings[(i + 8) % 8];
+        }
+    }
+}

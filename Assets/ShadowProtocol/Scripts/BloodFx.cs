@@ -78,6 +78,9 @@ namespace ShadowProtocol
         readonly float[] decalBorn = new float[MaxDecals];
         readonly float[] decalOpacity = new float[MaxDecals];
         readonly float[] decalApplied = new float[MaxDecals];
+        readonly float[] decalSize = new float[MaxDecals];
+        const float DecalStartRatio = 0.3f, DecalGrow = 1.4f; // 2026-12-25 2차: 바닥 자국이 처음 30% 크기에서 1.4초에 걸쳐 번진다
+        public static int FloorStains, ClothStains; // 시험 기록용
         int nextDecal;
         Material decalMat;
         bool decalsShown = true;
@@ -129,7 +132,7 @@ namespace ShadowProtocol
         public static void Stain(Transform bone, Vector3 pos, Vector3 into, float size)
         {
             var b = Get();
-            if (b != null && bone != null) b.PlaceStain(bone, pos, into, size);
+            if (b != null && bone != null) { b.PlaceStain(bone, pos, into, size); ClothStains++; }
         }
 
         /// <summary>전투 타격(막기 실패) 때 맞은 쪽의 작은 피 튀김. pos = 맞은 자리, dir = 튀는 방향(때린 쪽 반대 + 위).</summary>
@@ -546,13 +549,16 @@ namespace ShadowProtocol
         void EmitHit(Vector3 pos, Vector3 dir)
         {
             Aim(pos, dir);
-            Spurt(pos, dir, 0.08f, 2, 1.8f, 3.4f, 14f, 0.007f, 0.012f); // 짧은 물줄기(조각 10개 안팎)
-            mist.Emit(Random.Range(8, 13));
-            if (Random.value < 0.6f)
+            // 2026-12-25 Fable 2차 10번 「납작한 붉은 조각 대신 바닥에 번지는 얼룩과 옷에 스미는 무늬」: 조각 줄기는 짧고 가늘게(2 → 1가닥, 길이 0.08 → 0.05초),
+            // 대신 잔 방울(안개)을 조금 늘리고, 바닥 자국은 매번(예전 60%) 두 개가 번진다. 옷 얼룩은 부른 쪽(PlayerCombat.DealHit · BloodFx.Stain)이 키운다
+            Spurt(pos, dir, 0.05f, 1, 1.6f, 3.0f, 14f, 0.005f, 0.009f);
+            mist.Emit(Random.Range(12, 18));
             {
                 Vector3 flat = new Vector3(dir.x, 0f, dir.z);
                 flat = flat.sqrMagnitude > 0.0001f ? flat.normalized : emitter.forward;
-                QueueDecal(pos + flat * Random.Range(0.3f, 0.8f) + Jitter(0.2f), Random.Range(0.2f, 0.3f), 0.45f);
+                // 2026-12-25 Fable 3차 7번 「다각형 크기 · 개수 줄이기」: 바닥 자국 0.28~0.4 + 0.15~0.24m → 0.16~0.24 + 0.08~0.14m
+                QueueDecal(pos + flat * Random.Range(0.2f, 0.5f) + Jitter(0.15f), Random.Range(0.16f, 0.24f), 0.35f);
+                QueueDecal(pos + flat * Random.Range(0.6f, 1.0f) + Jitter(0.2f), Random.Range(0.08f, 0.14f), 0.55f);
             }
         }
 
@@ -1070,8 +1076,9 @@ namespace ShadowProtocol
                 dp.uvScale = new Vector2(0.5f, 0.5f);
                 decals[i] = dp;
             }
-            SetOnFloor(dp.transform, p.pos, p.normal);
-            dp.size = new Vector3(p.size, p.size, DecalUp + DecalDown);
+            SetOnFloor(dp.transform, p.pos, p.normal); FloorStains++;
+            dp.size = new Vector3(p.size * DecalStartRatio, p.size * DecalStartRatio, DecalUp + DecalDown); // 2026-12-25 Fable 2차 10번 「바닥에 번지는 얼룩」: 작게 시작해 DecalGrow초에 번진다
+            decalSize[i] = p.size;
             int v = Random.Range(0, 4);
             dp.uvBias = new Vector2((v & 1) * 0.5f, (v >> 1) * 0.5f);
             decalOpacity[i] = Random.Range(0.85f, 1f);
@@ -1110,6 +1117,7 @@ namespace ShadowProtocol
                 if (dp == null || !dp.gameObject.activeSelf) continue;
                 if (toggle) dp.enabled = show;
                 float age = now - decalBorn[i];
+                if (age < DecalGrow + 0.05f) { float g = Mathf.Clamp01(age / DecalGrow); float s = decalSize[i] * Mathf.Lerp(DecalStartRatio, 1f, 1f - (1f - g) * (1f - g)); dp.size = new Vector3(s, s, dp.size.z); }
                 if (age < DecalHold) continue;
                 float k = 1f - (age - DecalHold) / DecalFade;
                 if (k <= 0f) { dp.gameObject.SetActive(false); continue; }

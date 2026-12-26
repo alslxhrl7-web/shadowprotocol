@@ -859,20 +859,11 @@ namespace ShadowProtocol
         [Header("서 있는 자세 보정(AC2·AC3 걷기·달리기 참고)")]
         [Tooltip("걷기(약 2.4 m/s)에서 상체 숙임 추가(도). 클립 측정 9°")]
         public float walkExtraLean = 4f;
-        [Tooltip("달리기(5 m/s)에서 상체 숙임 추가(도). 클립 측정 18° → 약 25°")]
-        public float runExtraLean = 7f;
-        [Tooltip("주인공 달리기 추가 숙임(도). 2026-12-16 사용자 \"뛸 때 멋이 없어\": 곧게 선 조깅 → 앞으로 쏠린 암살자 달리기. 경비는 runExtraLean")]
-        public float playerRunLean = 13f;
         [Tooltip("걷기에서 고개를 들어 앞을 봄(도). 클립은 목이 28° 숙어 바닥을 봄")]
         public float walkHeadUp = 10f;
-        public float runHeadUp = 12f;
-        [Tooltip("주인공 달리기 고개 들기(도): 숙인 만큼 시선은 앞")]
-        public float playerRunHeadUp = 17f;
         [Tooltip("달리기: 손을 느슨한 주먹으로 쥐는 정도(0~1). 클립은 손을 활짝 편 조깅 손")]
         // 이름을 runFist에서 바꿨다: 열린 장면에 처음 기본값 0.8이 남아 코드 기본값을 바꿔도 안 먹혔고, 0.8 주먹은 오른손 검지 뿌리가 손바닥을 1.0~1.1cm 눌렀다(판정 시험 F398·F454·F617)
         public float runFistAmount = 0.4f;
-        [Tooltip("달리기: 어깨를 앞으로 말아 웅크리는 각(도)")]
-        public float runHunch = 4f;
         float standSpeed;
         /// <summary>지금 달리기 정도(0~1, 서 있는 자세 보정이 든 만큼). 손 쥐기(ApplyPlayerFists)가 쓴다</summary>
         [System.NonSerialized] public float runStyleW;
@@ -883,13 +874,11 @@ namespace ShadowProtocol
             standSpeed = Mathf.Lerp(standSpeed, player.PlanarVelocity.magnitude, 1f - Mathf.Exp(-6f * Time.deltaTime));
             float walkT = Mathf.Clamp01(standSpeed / Mathf.Max(0.1f, player.walkSpeed));
             float runT = Mathf.InverseLerp(player.walkSpeed, player.runSpeed, standSpeed);
-            // 장면에 runExtraLean·runHeadUp이 7·12로 저장돼 있어(경비와 같은 값) 주인공은 따로 둔다
-            float rLean = player != null ? playerRunLean : runExtraLean, rHead = player != null ? playerRunHeadUp : runHeadUp;
-            float lean = (walkExtraLean * walkT + (rLean - walkExtraLean) * runT) * w;
-            float headUp = (walkHeadUp * walkT + (rHead - walkHeadUp) * runT) * w;
+            // 달리기는 사람 촬영 동작을 그대로 쓴다(2026-12-23): 숙임·고개 들기는 걷기에만
+            float lean = walkExtraLean * walkT * (1f - runT) * w, headUp = walkHeadUp * walkT * (1f - runT) * w;
             runStyleW = runT * w;
             if (spine != null) Rotate(spine, right, lean * 0.6f);
-            if (chest != null) Rotate(chest, right, lean * 0.4f + (player != null ? runHunch * runStyleW : 0f)); // 어깨 말기는 주인공만
+            if (chest != null) Rotate(chest, right, lean * 0.4f);
             if (neck != null) Rotate(neck, right, -headUp * 0.5f);
             if (head != null) Rotate(head, right, -headUp * 0.5f);
             // 걷기 팔: 걷는 빠르기에서 가장 크고 달리기(클립이 팔을 굽혀 흔듦)·경계 자세(따로 팔꿈치 30° 굽힘)로 갈수록 뺀다
@@ -1341,6 +1330,8 @@ namespace ShadowProtocol
             }
             feetMoverPos = mover.position; feetMoverRot = mover.rotation; hasFeetMoverPos = true;
             float fallback = mover.position.y;
+            // 달릴 때 발을 붙잡으면 뗀 다리가 뒤로 15cm 끌리고 골반이 4cm 내려앉는다 → 빨라질수록 빨리 놓고, 전속력에서는 새로 붙잡지 않는다(이미 디딘 발은 뗄 때까지 둔다. 2026-12-23)
+            float runK = Mathf.InverseLerp(player.runSpeed * 0.7f, player.runSpeed * 0.95f, player.PlanarVelocity.magnitude);
             // 경사 발 맞춤(2026-12-03): 발 아래 바닥이 몸 중심 아래 바닥보다 낮으면(경사로 내리막 쪽 발) 그만큼 골반을 내려
             // 발이 닿게 한다. 난간 끝처럼 바닥이 멀면(광선이 못 찾으면) 중심 바닥으로 대신하므로 내려가지 않는다.
             if (hips != null)
@@ -1424,7 +1415,7 @@ namespace ShadowProtocol
                 // 2026-12-13 Fable 검수 뒤: 제자리 돌기 중에도 고정은 켜 둔다. 끄면 돌기 시작에 고정된 두 발이 한꺼번에 풀려 둘 다 들어 옮겨졌다
                 // (조작 F496~501 두 발 6cm·초속 2m). 돌기 클립은 몸 회전을 캐릭터로 옮겨 디딘 클립 발이 제자리에 있으므로, 클립이 발을 들 때만 놓고
                 // 몸 방향 40° 규칙(아래 yawErr)은 쓰지 않는다 → 한 발씩 옮겨 딛는다
-                bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping;
+                bool allow = lockAllowed && footLock && !player.MotionLocked && !blockFeetStepping && (runK < 1f || f.locked);
                 // 디딤: 클립상 발이 바닥 근처에서 월드 기준으로 거의 멈춰 있음 / 휘두름: 들림 또는 분명히 빠른 이동
                 float vClip = 0f;
                 if (f.hasPrev) { Vector3 dv = clipPos - f.prevClip; dv.y = 0f; vClip = dv.magnitude / dt; }
@@ -1563,7 +1554,7 @@ namespace ShadowProtocol
                     Vector3 sep = f.lockPos - clipPos; sep.y = 0f;
                     relMotion *= Mathf.Clamp(0.2f / Mathf.Max(0.001f, sep.magnitude), 0.35f, 1f);
                 }
-                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? (clipTakedown ? lockReleaseClip : relMotion) : dragging || (f.settle && vBody < 0.3f) ? 0.3f : 0.2f));
+                f.w = Mathf.MoveTowards(f.w, f.locked ? 1f : 0f, dt / (f.locked ? 0.05f : blockFeetStepping ? 0.06f : player.MotionLocked ? (clipTakedown ? lockReleaseClip : relMotion) : dragging || (f.settle && vBody < 0.3f) ? 0.3f : Mathf.Lerp(0.2f, 0.04f, runK)));
                 // 섞기 곡선은 SmoothStep(놓기 시작·끝에서 속도 0): 직선 w는 놓는 첫 프레임에 발 속도가 (클립−고정점)/0.2초만큼 한 번에 생겼다
                 // 끌기 27차: 암살 클립(clipTakedown)은 lockReleaseClip초 — 웅크린 다리(클립과 약 80° 차이)를 0.12초에 놓으면 사건 다음 프레임부터
                 // 허벅지·발이 초당 600~900°로 돌기 시작해 제압 시작 F32에 12~18°/프레임 튀었다

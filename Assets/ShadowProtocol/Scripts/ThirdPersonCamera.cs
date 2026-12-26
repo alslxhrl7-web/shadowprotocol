@@ -139,6 +139,18 @@ namespace ShadowProtocol
                     if (r.enabled && !(r is LineRenderer)) playerRenderers.Add(r);
                 playerFade = player.GetComponentInChildren<CameraFadeable>();
             }
+            // 2026-12-25 Fable 블라인드 평가 8번 「벽 · 컨테이너 · 배를 등지면 위에서 내려다보지 말고 어깨 뒤로 당겨 붙임. 캐릭터를 화면 가운데에서 왼쪽으로 조금(어깨 너머)」
+            // 씬에 저장된 값(어깨 0.45 · 웅크림 0.6 · 좁은 곳 0.18 · 들기 1.2m)을 여기서 바꾼다: 주인공이 화면 가운데에서 왼쪽으로 약 15%(4m에서 0.62m 옆),
+            // 뒤가 막히면 0.35m까지만 들고 나머지는 어깨 뒤로 당긴다(예전엔 1.2m 들어 올려 머리 위에서 내려다봤다)
+            shoulderOffset = new Vector3(OverShoulder, shoulderOffset.y, shoulderOffset.z);
+            crouchShoulderOffset = new Vector3(Mathf.Max(crouchShoulderOffset.x, 0.7f), crouchShoulderOffset.y, crouchShoulderOffset.z);
+            tightShoulder = Mathf.Max(tightShoulder, 0.3f);
+            maxRaise = Mathf.Min(maxRaise, BackedRaise);
+            if (topDown != null)
+            {   // 9번 「Tab 작전 보기에 내 위치」: 위에서 보기 초점 범위가 x -34 ~ 10이라 첫째 밤 부두(x -52)에서는 주인공이 화면 밖이었다 → 부두 · 배까지
+                topDown.focusMin = Vector2.Min(topDown.focusMin, new Vector2(-62f, -22f));
+                topDown.focusMax = Vector2.Max(topDown.focusMax, new Vector2(12f, 22f));
+            }
             targetDist = currentDist = distance;
             pivotHeight = standPivotHeight;
             smoothPivot = Pivot();
@@ -178,13 +190,22 @@ namespace ShadowProtocol
             raise = 0f;
             sideShift = 0f;
             losCenter = 0f;
+            targetDist = Mathf.Max(targetDist, distance); // 2026-12-25 Fable 3차 9번 「체크포인트 재시작 직후 뒤통수가 화면 절반」: 줄여 둔 거리를 시작 거리(distance)로
             currentDist = targetDist;
             LateUpdate();
         }
 
+        public const float OverShoulder = 0.62f, BackedRaise = 0.35f, WallShoulder = 0.3f, WallMaxLookDown = 35f;
+        float wallHug;
+        public float WallHug => wallHug;
+        TopDownArrow topArrow;
+
         public void SetTopDown(bool on)
         {
             IsTopDown = on;
+            // 2026-12-25 Fable 9번: 위에서 보기에서 내 위치 · 방향을 큰 화살표로
+            if (topArrow == null && player != null && on) topArrow = TopDownArrow.For(player.transform);
+            if (topArrow != null) topArrow.gameObject.SetActive(on);
             if (topDown != null)
             {
                 topDown.enabled = on;
@@ -278,6 +299,9 @@ namespace ShadowProtocol
                 sideLocal.x = Mathf.Lerp(sideLocal.x, Mathf.Min(sideLocal.x, tightShoulder), tightBlend);
                 float lim = shoulderPerDistance * Mathf.Max(0.3f, currentDist);
                 if (Mathf.Abs(sideLocal.x) > lim) sideLocal.x = Mathf.Sign(sideLocal.x) * lim;
+                // 2026-12-25 Fable 8번 「벽 · 컨테이너 · 배를 등지면 어깨 뒤로 당겨 붙임」: 뒤가 막힌 동안은 거리 제한을 풀고 어깨 옆(WallShoulder)에 붙는다.
+                // 시험(고침 8 카메라): 컨테이너를 등지면 0.19m까지 당겨지며 어깨가 0.06m로 줄어 머리 속에서 53° 내려다봤다
+                if (wallHug > 0.001f) sideLocal.x = Mathf.Lerp(sideLocal.x, WallShoulder, wallHug);
             }
             Vector3 side = rot * sideLocal;
             side *= 1f - losCenter; // 피벗 → 카메라 시야가 막히면 어깨 오프셋을 줄여 가운데로(아래 4) 참고)
@@ -333,6 +357,8 @@ namespace ShadowProtocol
                         {
                             Vector3 o = ClipOffset(smoothPivot, right * s);
                             float a2 = CastDistance(o, back, want);
+                            // 2026-12-25 Fable 8번: 비켜 선 자리도 뒤 공간이 있어야 한다(평평한 벽을 등지면 옆으로 1.1m 밀려 주인공이 화면 밖이었다 — 시험 고침 8 카메라)
+                            if (a2 < minCameraDistance) continue;
                             Vector3 c2 = o + back * a2;
                             Vector3 toC = c2 - smoothPivot;
                             float sc = toC.magnitude;
@@ -351,6 +377,7 @@ namespace ShadowProtocol
             // 화면이 헬멧에 붙거나 주인공이 사라졌다(잠입 시험 22~32회 · 플레이 시험 18~25회, 모두 모퉁이 · 문틀에서 잠깐).
             // 뒤 허용이 최소 거리보다 짧은 동안은 빠져나갈 자리로 빨리 옮긴다.
             bool blocked = allowed < minCameraDistance && want > minCameraDistance;
+            wallHug = Mathf.MoveTowards(wallHug, !aiming && blocked ? 1f : 0f, dt * (blocked ? 5f : 1.5f));
             sideShift = Mathf.Lerp(sideShift, wantShift, 1f - Mathf.Exp(-(blocked ? 22f : 8f) * dt));
             if (Mathf.Abs(sideShift) > 0.01f) shoulder = ClipOffset(smoothPivot, side + right * sideShift);
 
@@ -410,7 +437,8 @@ namespace ShadowProtocol
             transform.SetPositionAndRotation(pos, finalRot);
 
             float fov =GameSettings.Fov + (player.IsRunning ? runFovBoost : 0f) - (aiming ? 6f : 0f);
-            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, fov, 1f - Mathf.Exp(-6f * dt));
+            cam.fieldOfView = shotFov > 0f ? shotFov : shotFovCut ? fov : Mathf.Lerp(cam.fieldOfView, fov, 1f - Mathf.Exp(-6f * dt));
+            shotFovCut = false;
 
             UpdateFades(smoothPivot, pos);
             HideNearProps(pos);
@@ -514,6 +542,9 @@ namespace ShadowProtocol
         }
         /// <summary>방금 잡은 샷을 섞는 시간 없이 첫 프레임부터 보이게 한다(시작 얼굴 비추기: 첫 화면에 등 뒤 시점이 비치지 않게, 2026-12-22)</summary>
         public void SnapCinematicShot() { shotWeight = 1f; }
+        float shotFov; bool shotFovCut;
+        /// <summary>연출 화각(도, 2026-12-24). 0이면 평소 화각으로 돌아간다 — cut이면 끊어 넘기는 화면에 맞춰 다음 카메라 계산에서 바로, 아니면 부드럽게</summary>
+        public void SetShotFov(float v, bool cut) { shotFov = v; shotFovCut = cut; }
         /// <summary>샷을 지금 끝내고 returnSeconds에 걸쳐 평소 화면으로(시작 얼굴 비추기를 건너뛸 때, 2026-12-22)</summary>
         public void EndCinematicShot(float returnSeconds)
         {
@@ -572,6 +603,8 @@ namespace ShadowProtocol
         //   옮길 때는 각 · 거리를 부드럽게 돌린다. 쓸 자리가 없으면 평소 화면으로 돌아간다.
         // - 시간은 모두 실제 시간(udt): 히트스톱으로 게임 시간이 멈춰도 밀고 들어간다.
         static ThirdPersonCamera active;
+        /// <summary>2026-12-25 Fable 2차 버그 「Tab 위에서 보기 중 게임이 멈추지 않음」: 지금 위에서 보기 중인가(ActionDirector가 시간을 멈춘다)</summary>
+        public static bool TopDownNow => active != null && active.isActiveAndEnabled && active.IsTopDown;
         void OnEnable() { active = this; }
         void OnDisable() { if (active == this) active = null; }
 
@@ -584,6 +617,7 @@ namespace ShadowProtocol
             forward = Vector3.forward; right = Vector3.right;
             var c = active;
             if (c == null || !c.isActiveAndEnabled || c.IsTopDown || c.combatW <= 0.001f) return false;
+            if (CombatSettings.Current.combatCamAngle >= 120f) return false; // 2026-12-25 2차: 어깨 너머 화면은 주인공 뒤에서 본다 → 이동 기준은 실제 화면 방향(W = 화면 앞 = 경비 쪽)
             Quaternion q = Quaternion.Euler(0f, c.yaw, 0f);
             forward = q * Vector3.forward; right = q * Vector3.right;
             return true;
@@ -605,8 +639,9 @@ namespace ShadowProtocol
         Vector3 punchPoint;
         // 자리 후보: 쪽(+ 오른쪽 / − 왼쪽), 기본 각에 더하는 각(도), 거리 배율
         static readonly float[] candSign = { 1f, -1f, 1f, -1f, 1f, -1f };
-        static readonly float[] candAdd = { 0f, 0f, 30f, 30f, 65f, 65f };
-        static readonly float[] candScale = { 1f, 1f, 1.12f, 1.12f, 1.25f, 1.25f };
+        // 2026-12-25 Fable 2차 4번: 기본 자리가 어깨 뒤(155°)가 되어, 막히면 반대 어깨 → 옆으로 좁혀 가며(−25 · −50°) 찾는다(예전 +30 · +65는 등 뒤 한가운데로 가 주인공이 상대를 가렸다)
+        static readonly float[] candAdd = { 0f, 0f, -25f, -25f, -50f, -50f };
+        static readonly float[] candScale = { 1f, 1f, 1f, 1f, 0.85f, 0.85f };
 
         /// <summary>
         /// 주먹이 맞은 순간(PlayerCombat.DealHit → ActionDirector.PunchShot). 처음 타 · 연타 마지막 타 · 쓰러뜨리는 타만,
@@ -942,18 +977,20 @@ namespace ShadowProtocol
             if (!aiming && cam != null)
             {
                 Vector3 feet = smoothPivot - Vector3.up * pivotHeight;
-                Vector3 body = feet + Vector3.up * (pivotHeight * 0.62f);
+                // 2026-12-25 Fable 8번: 벽에 바짝 붙은 동안은 몸 전체 대신 머리 · 어깨를 화면에 넣는다(어깨 너머 구도)
+                Vector3 body = feet + Vector3.up * Mathf.Lerp(pivotHeight * 0.62f, pivotHeight + 0.15f, wallHug);
                 Vector3 lc = Quaternion.Inverse(rot) * (body - pos);
                 if (lc.z > 0.25f)
                 {
                     float tanV = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), tanH = tanV * Mathf.Max(0.5f, cam.aspect);
                     float nx = lc.x / (lc.z * tanH), ny = lc.y / (lc.z * tanV);
                     float cx = Mathf.Clamp(nx, -frameHalfWidth, frameHalfWidth), cy = Mathf.Clamp(ny, frameBottom, frameTop);
+                    // 2026-12-25 Fable 8번: 카메라가 몸에 바짝 붙은(벽을 등진) 동안은 몸 전체를 화면에 넣으려고 고개를 꺾지 않는다(53° 내려다봄 → 어깨 너머 그대로)
                     y += (Mathf.Atan(nx * tanH) - Mathf.Atan(cx * tanH)) * Mathf.Rad2Deg;
                     p -= (Mathf.Atan(ny * tanV) - Mathf.Atan(cy * tanV)) * Mathf.Rad2Deg;
                 }
             }
-            p = Mathf.Min(p, maxLookDown);
+            p = Mathf.Min(p, Mathf.Lerp(maxLookDown, WallMaxLookDown, wallHug));
             return Quaternion.Euler(p, y, 0f);
         }
 

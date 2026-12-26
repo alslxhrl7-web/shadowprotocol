@@ -14,10 +14,12 @@ namespace ShadowProtocol
     public static class UiShot
     {
         const int TempLayer = 31;
+        /// <summary>시험이 평소 화면을 가볍게 그리는 동안에도 사진은 제대로 그리게 한다(찍기 직전 true, 찍은 뒤 false)</summary>
+        public static System.Action<Camera, bool> Prep;
 
         public static Texture2D Capture(Camera cam, int w, int h, int renders = 2)
         {
-            var scene = Render(cam, w, h, renders);
+            Prep?.Invoke(cam, true); var scene = Render(cam, w, h, renders); Prep?.Invoke(cam, false);
             var canvases = new List<Canvas>();
             foreach (var c in Object.FindObjectsByType<Canvas>())
                 if (c.isRootCanvas && c.renderMode == RenderMode.ScreenSpaceOverlay && c.isActiveAndEnabled) canvases.Add(c);

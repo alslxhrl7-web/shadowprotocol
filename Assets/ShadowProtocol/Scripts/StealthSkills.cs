@@ -26,6 +26,16 @@ namespace ShadowProtocol
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
+            Ensure();
+            // 다시 시작 · 다음 밤으로 씬을 다시 불러와도 생기게(2026-12-24: 첫 판 뒤로 사라져 휘파람 · 고스트 비전이 듣지 않았다)
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        static void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) => Ensure();
+
+        static void Ensure()
+        {
             if (Instance != null || FindAnyObjectByType<GameManager>() == null) return;
             new GameObject("StealthSkills").AddComponent<StealthSkills>();
         }
@@ -110,6 +120,9 @@ namespace ShadowProtocol
 
         }
 
+        /// <summary>마지막 휘파람을 들은 경비 수(시험 기록용)</summary>
+        public static int LastWhistleHeard;
+
         // ---------------- 휘파람 ----------------
         public bool Whistle()
         {
@@ -117,10 +130,16 @@ namespace ShadowProtocol
             nextWhistle = Time.time + whistleCooldown;
             NoiseSystem.Emit(player.transform.position, whistleRadius, player.gameObject);
             // 도전 과제 「휘파람 연주자」: 소리가 닿는 거리에 깨어 있는 경비가 있으면 불러낸 것으로 센다
+            int heard = 0;
             foreach (var g in GuardAI.All)
-                if (g != null && !g.IsKnockedOut && Vector3.Distance(g.transform.position, player.transform.position) <= whistleRadius) { Challenges.WhistleLures++; break; }
+                if (g != null && !g.IsKnockedOut && Vector3.Distance(g.transform.position, player.transform.position) <= whistleRadius) heard++;
+            if (heard > 0) Challenges.WhistleLures++;
             if (src != null && whistleClip != null) src.PlayOneShot(whistleClip);
             GuardDirector.Say(StoryDirector.Self + "♪ 휘이익—", 1.6f);
+            // 2026-12-25 Fable 평가 「휘파람 들리는 범위 표시(20m 경비가 안 옴)」: 바닥에 들리는 범위(반지름 whistleRadius)를 1.6초 그리고, 몇 명이 들었는지 알린다
+            WhistleRing.Show(player.transform.position, whistleRadius, 1.6f);
+            LastWhistleHeard = heard;
+            if (GameManager.Instance != null) GameManager.Instance.ShowBanner(heard > 0 ? $"휘파람: {whistleRadius:0}m 안 경비 {heard}명이 들었다" : $"휘파람: {whistleRadius:0}m 안에 들은 경비 없음 (벽 너머는 더 짧다)", 2f);
             StoryDirector.Evidence(5, "휘파람으로 경비를 유인 — 순찰 패턴 숙지", "whistle");
             return true;
         }

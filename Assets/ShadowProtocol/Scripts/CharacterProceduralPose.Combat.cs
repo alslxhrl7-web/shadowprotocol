@@ -1052,7 +1052,7 @@ namespace ShadowProtocol
         //   ③ 눕고 나서: 아래 다리 · 위 다리(조금 앞으로)를 바닥에 놓고, 두 팔은 몸 앞 바닥에 놓는다. 머리도 바닥 쪽으로 떨군다. 다 누우면 애니메이터를 멈춰 숨 쉬는 대기 동작이 보이지 않게 한다.
         //   모두 「지금 시각」만으로 정해지는 자세라(쌓지 않음) 화면 밖에 있다가 들어와도 같은 자세다.
         //   끌기 시작(BeingDragged)하면 그 프레임 자세를 기억해 두고 누운 클립 자세(HitFall 끝)로 0.35초에 걸쳐 넘긴다 — 끌기 자세는 누운 클립 기준으로 맞춰져 있다.
-        const float CrumpleKneel = 0.55f, CrumpleTipStart = 0.28f, CrumpleTip = 0.62f, CrumpleAnkle = 0.09f;
+        const float CrumpleKneel = 0.55f, CrumpleTipStart = 0.42f, /* 2026-12-25 Fable 2차 7번 「무릎부터 무너짐」: 0.28 → 0.42(무릎이 다 꺾인 뒤에 넘어진다) */ CrumpleTip = 0.62f, CrumpleAnkle = 0.09f;
         static readonly int HHitFall = Animator.StringToHash("HitFall");
         int crumpleSide; float crumpleFloor, crumpleTip01, crumpleT;
         Transform[] snapBones; Quaternion[] snapRot; Vector3 snapHipsPos; float snapT = -1f;

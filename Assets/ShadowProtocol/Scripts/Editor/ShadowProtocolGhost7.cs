@@ -44,7 +44,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>(원본 파일, 게임 클립 이름, 반복)</summary>
         public static readonly (string src, string name, bool loop)[] Clips =
         {
-            ("ghost7@Run.fbx", "Run", true),
+            // Run은 여기서 만들지 않는다: 유니티 Starter Assets의 촬영 동작(Run_N)을 AnimDir에 바로 둔다(2026-12-23)
             ("ghost7@CrouchWalk.fbx", "CrouchWalk", true),
             ("ghost7@Roll.fbx", "Roll", false),
             ("ghost7@JumpStab.fbx", "JumpStab", false),
@@ -192,12 +192,6 @@ namespace ShadowProtocol.EditorTools
                 d.keepOriginalPositionY = false;
                 d.heightFromFeet = true;
                 d.lockRootPositionXZ = false;       // 앞으로 가는 이동은 루트 모션 → applyRootMotion 꺼서 버림(제자리)
-                if (c.name == "Run")
-                {
-                    // 2026-12-03 사람처럼 조작 시험: "발 기준"이면 디딜 때마다 발이 바닥을 평균 11.5cm·최대 19.7cm 파고든다
-                    // (VARCO 달리기의 깊은 무릎 굽힘). "원래 높이"면 디딤 −2cm, 공중 +18cm로 실제 달리기처럼 된다. 다른 클립은 발 기준이 맞다.
-                    d.keepOriginalPositionY = true; d.heightFromFeet = false;
-                }
                 if (c.name == "StandStab")
                 {
                     // 서서 찌르기: 한 걸음 들어가는 골반 이동·몸 비틂이 그대로 보여야 손이 경비에 닿는다 → 원래 위치·방향으로 포즈에 굽는다
@@ -221,12 +215,10 @@ namespace ShadowProtocol.EditorTools
         public static (float first, float last) Trim(string name)
         {
             // 2026-12-03 측정(AnimationMode 샘플, 뼈 회전 평균 차 + 골반 높이 차가 가장 작은 쌍):
-            // Run 50프레임 = 두 걸음 주기 20프레임 → 16~35(0.63s, 차 4.7°, 골반 0.57/0.58)
             // CrouchWalk 191프레임: 0~20 깊이 웅크린 출발, 40~100 숙인 잠입 걸음(골반 0.43~0.50 = 서 있을 때의 70~80%), 150~ 거의 서서 걸음
             //   → 52~93(1.37s, 차 6.3°, 골반 0.47/0.51 — Loop Pose로 이음)
             switch (name)
             {
-                case "Run": return (16f, 35f);
                 case "CrouchWalk": return (52f, 93f);
                 // Blender 최종본은 첫 키가 2프레임(FBX 시간은 원본과 같음) → 원본처럼 0부터 잡아 ShadowProtocolAssassinTiming 프레임 번호를 그대로 쓴다
                 case "JumpStab": return (0f, 152f);

@@ -24,8 +24,8 @@ namespace ShadowProtocol
         [Header("플레이어 체력")]
         public float playerHealth = 100f;
         [Tooltip("전투가 끝나고 마지막으로 맞은 뒤 이 시간(초)이 지나면 체력이 차오른다")]
-        public float regenDelay = 6f;
-        public float regenPerSecond = 15f;
+        public float regenDelay = 8f; // 2026-12-25 Fable 평가 「5초 달리기로 전투 이탈 + 체력 금방 참」: 6초 · 초당 15 → 8초 · 초당 5(가득 차기까지 20초). 쫓는 경비가 있으면 안 찬다(PlayerCombat)
+        public float regenPerSecond = 5f;
 
         [Header("플레이어 공격(칼 연속 3타)")]
         [Tooltip("1·2·3타 피해. 경비 체력 200이면 3연타(100)를 두 번 넣어야 쓰러진다")]
@@ -34,17 +34,19 @@ namespace ShadowProtocol
         [Tooltip("앞쪽 부채꼴 각도(도)")]
         public float attackArc = 110f;
         [Tooltip("타별: 누른 뒤 타격 판정까지(초). 3타는 무겁게")]
-        public float[] comboHitTime = { 0.27f, 0.33f, 0.40f };
+        public float[] comboHitTime = { 0.27f, 0.30f, 0.30f }; // 2026-12-25 Fable 2차 1번 「베기 동작 0.35~0.45초」: 3타 0.40 → 0.30, 2타 0.33 → 0.30
         [Tooltip("타별: 공격 클립(가져올 때 자른 구간 기준)에서 칼끝이 가장 빠른 프레임(30fps). 재생 배율 = 프레임/30 / comboHitTime")]
         public float[] comboImpactFrame = { 12f, 13f, 15f };
         [Tooltip("타별: 한 타 전체 시간(초) ≈ 클립 길이/재생 배율(20·16·33프레임). 1·2타 클립 끝은 다음 타의 시작 자세라 바로 이어진다")]
-        public float[] comboDuration = { 0.42f, 0.37f, 0.85f }; // 1타 19/30÷1.48=0.43, 2타 15/30÷1.31=0.38 바로 앞에서 다음 타(끝 자세 = 다음 시작 자세)
+        public float[] comboDuration = { 0.42f, 0.37f, 0.45f }; // 2026-12-25 Fable 2차 1번: 3타 0.85 → 0.45초(그동안 누른 좌클릭이 버려졌다) // 1타 19/30÷1.48=0.43, 2타 15/30÷1.31=0.38 바로 앞에서 다음 타(끝 자세 = 다음 시작 자세)
         [Tooltip("막지 못하고 맞은 뒤 공격할 수 없는 시간(초): 피격 동작이 보이게")]
         public float hitStun = 0.3f; // 2026-12-15 쉬움 조정: 0.4 → 0.3
         [Tooltip("한 타가 끝난 뒤 다음 타를 이어 갈 수 있는 시간(초)")]
         public float comboWindow = 0.4f;
         [Tooltip("3타(마지막 타) 뒤 다시 공격할 수 없는 시간(초): 경비가 반격할 틈")]
-        public float comboEndRecover = 0.8f;
+        public float comboEndRecover = 0.15f; // 2026-12-25 Fable 2차 「베기 9번에 변화 없음」 실측: 0.8초 동안 누른 좌클릭이 버려져 9번 중 3~5번만 나갔다 → 0.15초, 그동안 누른 것은 미뤄 둔다(PlayerCombat attackBuffer)
+        [Tooltip("공격할 수 없을 때(3타 끝 · 회복 중) 누른 좌클릭을 이 시간(초) 기억했다가 되는 순간 낸다")]
+        public float attackBuffer = 0.4f;
         [Tooltip("타별: 타격 전까지 앞으로 내딛는 거리(m). 클립의 골반 전진과 같게(루트 동작을 안 쓰므로 다르면 발이 미끄러진다)")]
         public float[] comboLunge = { 0.63f, 0.22f, 0.77f };
         [Tooltip("칼이 닿는 순간 상대를 이 거리까지 밀어낸다(m). 다음 타를 내딛을 간격")]
@@ -73,10 +75,21 @@ namespace ShadowProtocol
         [Tooltip("막을 수 있는 앞쪽 각도(도, 한쪽)")]
         public float blockAngle = 100f; // 2026-12-15: 75 → 100(옆에서 오는 주먹도 막힌다)
         [Tooltip("막기를 누른 직후 이 시간(초) 안에 맞으면 반격: 피해 없음, 경비가 크게 비틀거린다")]
-        public float parryWindow = 0.3f; // 2026-12-15: 0.2 → 0.3
+        public float parryWindow = 0.35f; // 2026-12-25 Fable 2차 3번 확정 수치: 곤봉 경비 쳐내기 판정 = 타격 직전 0.35초 안에 우클릭(누르는 순간)
+        [Tooltip("곤봉 경비가 내려치기 이 시간(초) 전에 머리 위가 번쩍이고 소리가 난다(쳐내기 신호)")]
+        public float parrySignalLead = 0.6f;
+        [Tooltip("곤봉이 없는 경비: 신호(초 전) / 판정 창(초)")]
+        public float parrySignalLeadOther = 0.4f, parryWindowOther = 0.25f;
+        [Tooltip("판정 창보다 일찍 우클릭하면 이 시간(초) 동안 쳐내기가 안 된다(연타 방지)")]
+        public float parryEarlyLock = 0.4f;
+        [Tooltip("쳐내기 성공: 그 뒤 느린 화면 배율 / 길이(초, 실제 시간). 멈춤은 hitStopParry")]
+        public float parrySlowScale = 0.5f, parrySlowSeconds = 0.15f;
+        [Tooltip("막기를 누른 채 이만큼 맞으면 막기가 깨져 blockBreakSeconds초 무방비(막기 · 공격 불가)")]
+        public int blockBreakHits = 3;
+        public float blockBreakSeconds = 1.0f;
         [Tooltip("반격이 빗나간 막기 뒤 이 시간(초) 동안은 다시 눌러도 반격이 안 된다(우클릭 연타 방지)")]
         public float parryWhiffPenalty = 0.35f; // 2026-12-15: 0.5 → 0.35
-        public float parryStagger = 1.5f;
+        public float parryStagger = 2.0f; // 2026-12-25 Fable 2차 3번 확정 수치: 쳐내면(또는 베기 3대) 2.0초 비틀 + 「[E] 숨통 끊기」
         public float blockMoveScale = 0.45f;
 
         // ---------------- 2026-12-15 사용자 지시 "맨손 전투가 너무 어렵다"(경비 1명에게 5초 만에 쓰러짐, 자동 시험 체력 100 → 4) ----------------
@@ -90,9 +103,9 @@ namespace ShadowProtocol
         // ---------------- 2026-12-14 사용자 지시 "주먹을 쥐고 때리는 느낌 / 칼로 찌르는 느낌" ----------------
         [Header("타격감: 맞는 순간 시간 멈춤(초, 실제 시간)")]
         [Tooltip("주먹이 닿는 순간 화면을 멈추는 시간: 1·2타 / 3타(무거운 타) / 기절시킨 마지막 타")]
-        public float hitStopLight = 0.08f, hitStopHeavy = 0.12f, hitStopKnockout = 0.16f; // 2026-12-16 칼 베기: 0.06/0.09/0.14 → 살을 가르는 멈칫을 조금 길게
+        public float hitStopLight = 0.07f, hitStopHeavy = 0.08f, hitStopKnockout = 0.08f; // 2026-12-25 Fable 2차 1번 「맞는 순간 0.06~0.08초 멈춤」: 0.08/0.1/0.1 → 0.07/0.08/0.08 // 2026-12-25 Fable 5번 「맞을 때 0.06~0.1초 멈춤」: 3타 0.12 → 0.1, 쓰러뜨리는 타 0.16 → 0.1(그 뒤 느린 화면은 그대로) // 2026-12-16 칼 베기: 0.06/0.09/0.14 → 살을 가르는 멈칫을 조금 길게
         [Tooltip("주인공이 맞았을 때 / 반격(막기 직후) 성공 때 멈추는 시간")]
-        public float hitStopHurt = 0.05f, hitStopParry = 0.08f;
+        public float hitStopHurt = 0.07f, hitStopParry = 0.12f; // 2026-12-25 2차 확정 수치: 쳐내기 성공 멈춤 0.08 → 0.12 // 2026-12-25 Fable 5번 「맞을 때 0.06~0.1초 멈춤」: 주인공이 맞을 때 0.05 → 0.07
         [Tooltip("멈춘 동안의 시간 배율(0에 가까울수록 완전히 멈춤)")]
         public float hitStopScale = 0.03f;
         [Tooltip("기절시킨 마지막 타 뒤 느린 화면: 배율 / 길이(초, 실제 시간)")]
@@ -132,7 +145,7 @@ namespace ShadowProtocol
         public float punchReachShiftMax = 0.2f;
         // 2026-12-14 사진 검수 2차: 팔이 처진 채 맞은 것으로 처리된 타(F1017) → 타격 시각에 팔을 다 뻗게 한 뒤 다음 프레임에 손목이 겨냥점에 왔는지 보고 맞힌다
         [Tooltip("손목이 겨냥점에서 이 거리(m) 안에 와야 맞은 것으로 친다. 0이면 확인하지 않는다(예전처럼 시각만으로 판정)")]
-        public float punchHitTolerance = 0.18f;
+        public float punchHitTolerance = 0f; // 2026-12-25 Fable 2차 실측: 칼 베기에서 손목이 겨냥점 0.28~0.31m(칼날 길이 안)인데 헛친 것으로 처리됐다 → 끔(시각 · 거리 · 각도로 판정)
 
         [Header("타격감: 맞은 쪽 반응")]
         [Tooltip("경비가 맞아 머리·상체가 젖혀지는 각(도): 1·2타 / 3타 / 기절시킨 타")]
@@ -160,15 +173,15 @@ namespace ShadowProtocol
         [Tooltip("경비 체력이 이 비율 이하이거나 비틀거리는 중이면 E로 찌를 수 있다")]
         public float finisherHealth01 = 0.4f;
         [Tooltip("찌를 수 있는 거리(m)와 앞쪽 각도(도, 한쪽)")]
-        public float finisherRange = 2.2f, finisherAngle = 75f;
+        public float finisherRange = 2.0f, finisherAngle = 75f; // 2026-12-25 2차 확정 수치: E 처형 거리 2.2 → 2.0m
         [Tooltip("칼끝이 몸통 표면에서 안으로 들어가는 깊이(m)")]
         public float stabDepth = 0.07f;
         [Tooltip("찌르는 순간 칼끝을 몸에 맞추려고 주인공을 옮길 수 있는 최대 거리(m)")]
         public float stabAlignMax = 0.3f;
         [Tooltip("찌르는 순간: 멈추는 시간(초) / 그 뒤 느린 화면 배율·길이(초, 실제 시간)")]
-        public float stabHitStop = 0.16f, stabSlowScale = 0.22f, stabSlowSeconds = 0.55f;
+        public float stabHitStop = 0.10f, /* 2026-12-25 Fable 3차 2번 「찌르는 순간 0.08~0.12초 멈춤」: 0.16 → 0.10 */ stabSlowScale = 0.22f, stabSlowSeconds = 0.55f;
         [Tooltip("찌르는 순간 화면 흔들림")]
-        public float shakeStab = 1.1f;
+        public float shakeStab = 0.6f; // 2026-12-25 Fable 3차 2번 「작은 화면 흔들림」: 1.1(약 2.7°) → 0.6(약 0.8°)
         [Tooltip("찔린 경비가 상처를 움켜쥐는 시간(초)")]
         public float woundClutchSeconds = 0.9f;
 
@@ -181,9 +194,9 @@ namespace ShadowProtocol
         /// <summary>앞손이 잡는 자리: 경비 왼 어깨 관절에서 목 쪽으로 간 비율 / 관절 위로(m) / 경비 앞쪽으로(m, 손목 기준 — 손가락이 어깨 앞을 덮는다)</summary>
         [System.NonSerialized] public float backStabGrabToNeck = 0.14f, backStabGrabUp = 0.105f, backStabGrabForward = -0.01f; // 2차 사진: 0.185는 손이 헬멧 귀 높이까지 올라갔다(경비 자세가 들어간 뒤의 뼈 기준) → 어깨 장갑 위
         /// <summary>앞손이 당길 때 경비 상체가 뒤로 젖혀지는 각(도) / 칼이 들어간 순간 더 젖혀지는 각(도)</summary>
-        [System.NonSerialized] public float backStabPullArch = 7f, backStabWoundArch = 20f;
+        [System.NonSerialized] public float backStabPullArch = 7f, backStabWoundArch = 20f; // 2026-12-25 2차 7번: 26 · 34로 올려도 시험에서 가슴 젖힘이 최대 6~8°로 같아 원래 값으로 둔다
         /// <summary>찔린 반응(실제 시간): 굳어 등이 휜 채 버티는 시간(초) / 그 뒤 앞으로 꺾이는 각(도, 무너짐의 접힘에 더해진다) / 굳는 순간 골반이 앞으로 밀리는 거리(m)</summary>
-        [System.NonSerialized] public float backStabArchHold = 0.22f, backStabFoldAfter = 20f, backStabArchHips = 0.11f; // 4차 사진(163934): 반장이 고개만 젖혀 하늘을 봤다 → 골반 · 가슴이 더 밀리고 더 빨리 · 크게 앞으로 꺾인다(0.28/9/0.05)
+        [System.NonSerialized] public float backStabArchHold = 0.40f, /* 2026-12-25 Fable 2차 7번 「입 막힘 → 뒤로 젖힘 → 무릎부터 무너짐」: 0.22 → 0.40(젖힘이 보이게) */ backStabFoldAfter = 20f, backStabArchHips = 0.11f; // 4차 사진(163934): 반장이 고개만 젖혀 하늘을 봤다 → 골반 · 가슴이 더 밀리고 더 빨리 · 크게 앞으로 꺾인다(0.28/9/0.05)
         /// <summary>찔린 경비 손가락: 갈퀴처럼 굽은 손을 편 손 쪽으로 섞는 비율(0 = 그대로, 1 = 완전히 편 손)</summary>
         [System.NonSerialized] public float backStabRelaxFingers = 0.6f;
         /// <summary>칼이 들어간 순간 움찔: 실제 시간 이 초 안에 무릎이 꺾이기 시작(무너짐 진행의 이 비율까지)</summary>
@@ -330,27 +343,27 @@ namespace ShadowProtocol
         [Tooltip("공중 암살: 주인공이 내려앉을 자리보다 이 높이(m) 아래로 내려온 뒤에 앞쪽 옆 화면으로 바꾼다(뛰는 동안은 발판이 사이를 막는다)")]
         public float stabFaceAirSwitchHeight = 1.3f;
         [Tooltip("찌르는 순간 자리를 고쳐 잡을 때 옮겨 가는 시간(초, 실제 시간) / 끝난 뒤 원래 화면으로 돌아가는 시간(초, 실제 시간)")]
-        public float stabFaceCamMoveTime = 0.12f, stabFaceCamReturnTime = 0.6f;
+        public float stabFaceCamMoveTime = 0.12f, stabFaceCamReturnTime = 0.45f; // 2026-12-25 Fable 3차 9번 「연출 전 각도로 0.5초 안에 복귀」: 0.6 → 0.45
 
         // ---------------- 2026-12-14 사용자 지시 "싸울 때는 디테일 살린 거 보이게 주인공 클로즈업해서 보여줘" ----------------
         [Header("전투 가까운 화면(주인공 상반신 + 상대 경비)")]
         [Tooltip("끄면 전투 중에도 평소 3인칭 화면 그대로")]
         public bool combatCam = true;
         [Tooltip("카메라 ↔ 주인공 거리(m). 1.6~2.2")]
-        public float combatCamDistance = 1.9f;
+        public float combatCamDistance = 3.75f; // 2026-12-25 Fable 2차 4번 「옆 근접 시점 대신 주인공 뒤 어깨 너머 3.5~4m」: 1.9 → 3.75
         [Tooltip("벽에 막혀 당겨질 때 이 거리(m)보다 가까워지는 자리는 쓰지 않는다(다른 쪽 어깨·먼 자리로)")]
-        public float combatCamMinDistance = 1.25f;
+        public float combatCamMinDistance = 2.2f; // 2026-12-25 2차: 1.25 → 2.2(어깨 너머 자리가 벽에 막혀 얼굴 앞까지 당겨지면 다른 자리로)
         [Tooltip("카메라가 서는 방향: 주인공 → 경비 방향에서 오른쪽으로 돈 각(도). 0 = 경비 등 뒤(주인공 정면), 55 = 비스듬한 앞(탈이 3/4), 90 = 옆, 120 = 주인공 어깨 뒤")]
-        public float combatCamAngle = 55f;
+        public float combatCamAngle = 155f; // 2026-12-25 Fable 2차 4번: 55(비스듬한 앞) → 155(주인공 오른 어깨 뒤에서 경비 쪽을 본다)
         [Tooltip("상대가 멀 때 더하는 각(도): 거리 combatCamFarStart → combatCamFarEnd(m) 사이에서 0 → 이 값. 멀리서 다가오는 상대가 화면 밖으로 나가지 않게 주인공 옆 · 어깨 뒤쪽으로 돈다")]
-        public float combatCamFarAngle = 50f;
+        public float combatCamFarAngle = 0f; // 2026-12-25 2차: 어깨 뒤에서 이미 둘 다 보인다 → 50 → 0
         public float combatCamFarStart = 1.2f, combatCamFarEnd = 2.6f;
         [Tooltip("화면이 보는 높이: 주인공 발밑에서(m, 가슴~목)")]
-        public float combatCamLookHeight = 1.38f;
+        public float combatCamLookHeight = 1.3f; // 2026-12-25 2차: 1.38 → 1.3
         [Tooltip("카메라 높이: 보는 높이에서 위로(m)")]
-        public float combatCamHeight = 0.14f;
+        public float combatCamHeight = 0.9f; // 2026-12-25 2차: 어깨 너머 3.75m에서 조금 내려다본다(0.14 → 0.9, 약 14°)
         [Tooltip("보는 곳을 주인공에서 경비 쪽으로 옮기는 비율(0 = 주인공만, 0.5 = 둘 가운데). 옆 거리 조절: 클수록 주인공이 화면 가장자리로 간다")]
-        [Range(0f, 0.6f)] public float combatCamLookToFoe = 0.4f;
+        [Range(0f, 0.6f)] public float combatCamLookToFoe = 0.3f; // 2026-12-25 2차 「주인공이 화면 가운데」: 0.4 → 0.3
         [Tooltip("다가가는 시간 / 원래 3인칭으로 돌아가는 시간(초, 실제 시간)")]
         public float combatCamBlendIn = 0.4f, combatCamBlendOut = 0.55f;
         [Tooltip("전투 중인 경비가 이 거리(m) 안에 오면 가까운 화면으로 / 이보다 멀어지면 평소 화면으로")]
@@ -380,7 +393,15 @@ namespace ShadowProtocol
 
         [Header("경비")]
         public float guardHealth = 200f; // 150이면 선공 연타 한 번 반에 끝나 반격을 한 번밖에 안 받았다(2026-12-07 검수)
-        public float guardDamage = 18f; // 2026-12-15: 32 → 18(네 대에 쓰러짐 → 여섯 대)
+        public float guardDamage = 20f; // 2026-12-15: 32 → 18(네 대에 쓰러짐 → 여섯 대). 2026-12-25 Fable 5번 「주인공은 약 5번 버팀」: 18 → 20(체력 100 / 20 = 다섯 대)
+        [Tooltip("2026-12-25 Fable 5번: 이만큼 베이면 크게 비틀거리며 「[E] 숨통 끊기」가 뜬다 — 일반 경비 / 방호복(heavyguard) 경비")]
+        public int breakHitsNormal = 3, breakHitsArmored = 5;
+        [Tooltip("2026-12-25 Fable 2차 2번 · 확정 수치 「베기만으로도 곤봉 경비 3대에 비틀 → E」: 이만큼 베이면 parryStagger초 비틀거리며 [E] 숨통 끊기, 그동안 한 대 더 베면 기절 — 일반 / 방호복")]
+        public int hitsToKnockoutNormal = 3, hitsToKnockoutArmored = 4;
+        [Tooltip("2026-12-25 Fable 2차 1번: 한 대 맞을 때마다 비틀거리는 시간(초, 예고 중이어도 끊김) / 밀려나는 거리(m, 한 걸음)")]
+        public float hitStagger = 0.4f, guardHitPush = 0.5f;
+        [Tooltip("그때 비틀거리는(숨통을 끊을 수 있는) 시간(초)")]
+        public float breakStagger = 2.5f;
         public float guardAttackRange = 1.6f;
         [Tooltip("추격 중 이 거리 안에 들면 근접전에 들어간다(m). 멈출 거리를 남겨 둔다")]
         public float guardEngageDistance = 2.6f;
@@ -395,10 +416,14 @@ namespace ShadowProtocol
         [Tooltip("경비 공격 클립에서 주먹이 닿는 프레임(30fps). 클립 재생 배율을 이 프레임이 guardWindup에 오게 맞춘다")]
         public float guardImpactFrame = 14f;
         public float guardRecover = 0.6f;
+        [Tooltip("2026-12-25 Fable 3차 6번: 전투에 들어간 뒤 무기를 뽑는 틈(초) — 이 시간 전에는 공격 예고에 들어가지 않는다")]
+        public float guardDrawTime = 1.0f;
+        [Tooltip("2026-12-25 Fable 3차: 휘두르지 못한 채 이만큼 맞으면 끊기지 않는 반격을 휘두른다(연타로 반격 없이 끝나지 않게)")]
+        public int guardCounterAfterHits = 2;
         [Tooltip("전투 시작 뒤 첫 공격까지(초)")]
         public float guardFirstAttackDelay = 0.9f; // 2026-12-15: 0.3 → 0.9(붙자마자 맞지 않게. 첫 타격까지 0.9 + guardWindup)
         [Tooltip("같은 경비가 다시 공격하기까지 최소 간격(초)")]
-        public float guardAttackInterval = 1.3f; // 2026-12-15: 0.9 → 1.3
+        public float guardAttackInterval = 1.5f; // 2026-12-25 Fable 2차 5번 「경비 공격 간격 1.5초 이상」: 1.3 → 1.5
         [Tooltip("비틀거림이 끝난 뒤 다시 공격하기까지(초, 짧게)")]
         public float guardAttackIntervalAfterStagger = 0.6f; // 2026-12-15: 0.25 → 0.6
         [Tooltip("동시에 예고 동작에 들어가는 경비 수(2명 이상이면 위험)")]
@@ -407,8 +432,8 @@ namespace ShadowProtocol
         public float attackerHandoffDelay = 0.9f; // 2026-12-15: 0.3 → 0.9(두 명이어도 타격 사이 최소 0.9 + guardWindup)
         [Tooltip("전투 중인 경비가 이 수 이상이면 「떼」: 동시에 예고하는 수와 교대 간격이 아래 값으로 바뀐다(3명 이상이면 도망치는 게 맞게)")]
         public int crowdFrom = 3;
-        public int crowdSimultaneousAttackers = 2;
-        public float crowdHandoffDelay = 0.3f;
+        public int crowdSimultaneousAttackers = 1; // 2026-12-25 Fable 2차 5번 「공격 간격 1.5초 이상」: 3명 이상도 한 명씩(2 → 1), 교대 0.3 → 0.9초(타격 사이 0.9 + 예고 0.65)
+        public float crowdHandoffDelay = 0.9f;
         [Tooltip("버티는 힘: 쌓인 피해가 이만큼 넘어야 비틀거린다(예고 중에는 안 비틀거림). 60이면 3연타의 3타에서 비틀거린다. 공격을 시작하면 0으로")]
         public float guardPoise = 60f;
         [Tooltip("비틀거릴 만큼은 아닌 한 대에 움찔하는 동안 공격하지 않는 시간(초)")]
@@ -422,7 +447,9 @@ namespace ShadowProtocol
         [Tooltip("이 거리(m)보다 멀어지면 전투에서 빠져 일반 추격으로 돌아간다")]
         public float disengageDistance = 6f;
         [Tooltip("전투 중인 경비가 없어진 뒤 이 시간(초)이 지나야 전투 상태가 꺼진다(배너 깜박임 방지)")]
-        public float combatExitDelay = 1.5f;
+        public float combatExitDelay = 3f; // 2026-12-25 Fable 평가 「5초 달리기로 전투 이탈」: 1.5 → 3초, 그리고 나를 쫓으며 본(4초 안) 경비가 25m 안에 있으면 전투가 안 끝난다(PlayerCombat)
+        [Tooltip("이 반경(m) 안에서 경보 상태로 나를 4초 안에 본 경비가 있으면 전투 상태가 이어진다")]
+        public float combatHuntRadius = 25f, combatHuntSeen = 4f;
 
         [Header("애니메이션(빌더·표시)")]
         [Tooltip("새 클립 상태에서 이동 동작으로 돌아가는 정규화 시각")]

@@ -80,6 +80,10 @@ namespace ShadowProtocol
         /// <summary>앉음 = IsCrouching(예전 X 앉기와 합침)</summary>
         public bool IsSitting => IsCrouching;
         public bool IsRunning { get; private set; }
+        /// <summary>2026-12-25 Fable 2차 버그 「Shift를 눌러도 걷기로 표시」: 달리기 키 + 이동 입력(가속 중 · 막혀 못 달려도 참)</summary>
+        public bool RunHeld { get; private set; }
+        PlayerTools toolsRef;
+        bool InTakedownNow { get { if (toolsRef == null) toolsRef = GetComponent<PlayerTools>(); return toolsRef != null && toolsRef.InTakedown; } }
         public bool IsMoving { get; private set; }
         /// <summary>이번 프레임 이동 입력이 있는지(2026-12-13: 출발·멈춤 동작 거리 맞추기 — CharacterAnimDriver)</summary>
         public bool HasMoveInput { get; private set; }
@@ -131,7 +135,14 @@ namespace ShadowProtocol
         void Start()
         {
             cam = Camera.main;
+            // 2026-12-25 Fable 블라인드 평가 2번 「앉아 걷기 ≥ 1.2m/s」: 설정 1.2에서 실측 1.15m/s(가속 포함)였다 → 1.3(실측 1.2 넘게). 씬 저장값을 여기서 덮는다
+            crouchSpeed = Mathf.Max(crouchSpeed, CrouchSpeedMin);
+            // 2026-12-25 Fable 2차 7번 「주인공 키를 경비의 90% 이상(실측 후)」: 실측 머리뼈 높이 주인공 1.50m · 경비 1.70m = 88% → 모델만 3.5% 키운다(1.55m = 91%). 충돌체 · 카메라 높이는 그대로
+            var heroAnim = GetComponentInChildren<Animator>();
+            if (heroAnim != null && heroAnim.transform != transform && heroAnim.transform != visual) heroAnim.transform.localScale *= HeroScale;
         }
+        public const float HeroScale = 1.035f;
+        public const float CrouchSpeedMin = 1.35f; // 2026-12-25 Fable 2차 9번: 1.3 → 1.35(순찰 상한 GuardAI.PatrolSpeedMax 1.48의 91%)
 
         void Update()
         {
@@ -185,6 +196,9 @@ namespace ShadowProtocol
                 // 파쿠르가 몸을 움직이는 중: 관성은 실제 이동으로 맞춰 두었다가 끝나면 이어받는다
                 if (dt > 0f) { Vector3 v = (transform.position - lastPos) / dt; v.y = 0f; if (v.sqrMagnitude < 100f) planarVel = v; }
                 IsMoving = planarVel.sqrMagnitude > 0.04f;
+                // 2026-12-25 Fable 2차 버그 「암살 연출 중 상태가 달리기 · 소음 10m」: 몸을 남이 움직이는 동안 달리기가 그 전 값으로 남아 있었다 → 실제로 빠를 때만, 암살 중에는 끔
+                IsRunning = IsRunning && planarVel.magnitude > walkSpeed * 0.9f && !InTakedownNow;
+                RunHeld = RunHeld && IsRunning;
                 lastPos = transform.position;
                 UpdateNoise(dt);
                 UpdateVisual(dt);
@@ -214,6 +228,7 @@ namespace ShadowProtocol
 
             IsMoving = planarVel.sqrMagnitude > 0.04f || hasInput;
             IsRunning = runIntent && planarVel.magnitude > walkSpeed * 0.9f;
+            RunHeld = wantRun && hasInput;
 
             // 몸 방향: 조준 중이면 그쪽, 아니면 실제 진행 방향(관성 때문에 호를 그리며 돈다)
             Vector3 face = FaceDirection.HasValue ? FaceDirection.Value : (planarVel.sqrMagnitude > 0.04f ? planarVel : dir);
@@ -247,7 +262,7 @@ namespace ShadowProtocol
 
         void UpdateNoise(float dt)
         {
-            if (!IsMoving || SilentMove) CurrentNoiseRadius = 0f;
+            if (!IsMoving || SilentMove || InTakedownNow) CurrentNoiseRadius = 0f; // 암살 소리는 PlayerTools가 따로 낸다(takedownNoise)
             else if (IsCrouching) CurrentNoiseRadius = crouchNoiseRadius;
             else if (IsRunning) CurrentNoiseRadius = runNoiseRadius;
             else CurrentNoiseRadius = walkNoiseRadius;
@@ -266,9 +281,10 @@ namespace ShadowProtocol
         {
             float from = cc.height;
             if (to <= from) return true;
-            Vector3 origin = transform.position + Vector3.up * (from - 0.05f);
-            float dist = to - from + 0.1f;
-            return !Physics.SphereCast(origin, cc.radius * 0.9f, Vector3.up, out _, dist, ~0, QueryTriggerInteraction.Ignore);
+            float r = cc.radius * 0.9f;
+            // 공의 윗면을 지금 머리 높이에 맞추고 위로 훑는다. 2026-12-24: 공이 머리보다 30cm 위에서 시작해 덕트 천장(1.35m)과 처음부터 겹쳤고, SphereCast는 겹친 것을 세지 않아 통로 안에서 일어서 버렸다
+            Vector3 origin = transform.position + Vector3.up * (from - r);
+            return !Physics.SphereCast(origin, r, Vector3.up, out _, to - from + 0.05f, ~0, QueryTriggerInteraction.Ignore);
         }
 
         void ApplyHeight(float h)

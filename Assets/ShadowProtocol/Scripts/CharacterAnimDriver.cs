@@ -487,7 +487,7 @@ namespace ShadowProtocol
                 // 2026-12-22 「경비 가까이서 고정을 풀고 일어설 때만 0.16초」: 경비 탓이 아니라 그 시험 단계만 남쪽 → 북쪽으로 뒤돌며 일어서기 때문이었다.
                 // 속도가 0을 지나는 0.1초 동안 멈춤으로 보고 무릎 꿇은 대기를 섞어 골반이 0.71 → 0.62m로 꺼졌다가 0.12초 만에 0.83m로 솟았다
                 // → 이동 키를 누르고 있으면 잠깐 느려져도 걷기 동작을 이어 간다(벽에 막혀 오래 서 있으면 예전대로 멈춤)
-                slowT = vNow < 0.6f ? slowT + dt : 0f;
+                slowT = vNow >= 0.6f ? 0f : player.MotionLocked ? 1f : slowT + dt; // 슬라이딩이 벽에 막혀 끝난 것은 뒤돌기가 아니다
                 bool turning = crouch > 0.02f && player.HasMoveInput && slowT < 0.35f && (moving || vNow >= 0.6f);
                 moving = turning || vNow >= 0.6f;
                 if (crouch > 0.5f)
@@ -497,8 +497,11 @@ namespace ShadowProtocol
                     if (pose != null) pose.standStrideTarget = 1f; // 앉아 걷기는 따로(CrouchStrideNow)
                     if (v > crouchWalkNatural * 0.35f || turning) { animSpeed = crouchWalkNatural; scale = Mathf.Clamp(v / (crouchWalkNatural * stride), 0.55f, maxMoveScale); }
                 }
-                else if (player.IsRunning)
-                { animSpeed = runNatural; scale = Mathf.Clamp(v / (runNatural * StandStride(v, runNatural)), 0.55f, maxMoveScale); }
+                else if (player.IsRunning && (moving || !player.MotionLocked)) // 슬라이딩이 벽에 막혀 멈춘 동안에는 제자리 달리기를 하지 않는다
+                {
+                    if (pose != null) pose.standStrideTarget = 1f; // 촬영 동작의 보폭 그대로
+                    animSpeed = runNatural; scale = Mathf.Clamp(v / runNatural, 0.55f, maxMoveScale);
+                }
                 else if (walkNatural > 0f && (v > walkNatural * 0.35f || turning))
                 { animSpeed = walkNatural; scale = Mathf.Clamp(v / (walkNatural * StandStride(v, walkNatural)), 0.55f, maxMoveScale); }
                 else if (pose != null) pose.standStrideTarget = 1f;

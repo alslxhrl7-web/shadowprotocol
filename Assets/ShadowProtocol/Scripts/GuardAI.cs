@@ -113,6 +113,8 @@ namespace ShadowProtocol
 
         [Header("Hearing")]
         public float hearingMultiplier = 1f;
+        public const float HearBodyRadius = 0.35f;
+        public static int HeardSteps; // 시험 기록용
         [Range(0f, 1f)] public float wallMuffle = 0.55f;
 
         public bool IsKnockedOut { get; private set; }
@@ -139,8 +141,37 @@ namespace ShadowProtocol
         /// <summary>다른 경비가 이 기절체를 발견했다</summary>
         public bool BodyDiscovered { get; set; }
         public bool BeingDragged { get; set; }
+        // ---------------- 2026-12-25 Fable 2차 8번 「시체를 컨테이너 그늘이나 바다에 숨기면 확인 실패」 ----------------
+        /// <summary>바다에 빠뜨렸다(PlayerTools.ToggleDrag가 부두 끝에서 놓으면)</summary>
+        public bool Sunk { get; set; }
+        /// <summary>숨긴 몸: 바다에 빠졌거나, 밝지 않은 곳(밝기 HideBrightness 미만)에서 컨테이너 1.5m 안 — 동료가 보지 못한다(0.5초마다 다시 잰다)</summary>
+        public bool BodyHidden
+        {
+            get
+            {
+                if (Sunk) return true;
+                if (Time.time < hiddenCheckAt) return hiddenCache;
+                hiddenCheckAt = Time.time + 0.5f;
+                Vector3 p = transform.position + Vector3.up * 0.3f;
+                hiddenCache = false;
+                if (LightZone.BrightnessAt(p) < HideBrightness)
+                    foreach (var c in Physics.OverlapSphere(p, 1.5f, ~0, QueryTriggerInteraction.Ignore))
+                    {
+                        for (Transform t = c.transform; t != null; t = t.parent) if (t.name.Contains("Container")) { hiddenCache = true; break; }
+                        if (hiddenCache) break;
+                    }
+                return hiddenCache;
+            }
+        }
+        public const float HideBrightness = 0.9f;
+        float hiddenCheckAt; bool hiddenCache;
         public GuardState State { get; private set; } = GuardState.Patrol;
         public float Suspicion { get; private set; }
+        /// <summary>2026-12-25 Fable 3번: 이 거리(m) 밖에서는 의심도가 0 → 1까지 최소 MinFillSeconds초 걸린다</summary>
+        public const float NearSightDistance = 3f, MinFillSeconds = 1.6f; // 1.5초 지시에 프레임 오차 여유(시험 5m 1.49초)
+        float lastSightDist, fillStartDist;
+        /// <summary>주인공을 마지막으로 본 뒤 지난 시간(초). 전투 이탈 판정(PlayerCombat)이 본다</summary>
+        public float TimeSinceSeen => timeSinceSeen;
         public bool CanSeePlayer { get; private set; }
         /// <summary>사람 플레이 대역(PlayTour) 전용: 켜면 주인공을 보지도 듣지도 않는다</summary>
         public static bool IgnorePlayer;
@@ -214,8 +245,12 @@ namespace ShadowProtocol
             NoiseSystem.OnNoise -= HandleNoise;
         }
 
+        /// <summary>2026-12-25 Fable 2차 9번 「앉아 걷기 속도를 순찰 걷기의 90% 이상」: 순찰 속도 상한(m/s). 앉아 걷기 PlayerController.CrouchSpeedMin 1.35 ÷ 1.48 = 91%</summary>
+        public const float PatrolSpeedMax = 1.48f;
+
         void Start()
         {
+            patrolSpeed = Mathf.Min(patrolSpeed, PatrolSpeedMax); // 씬 저장값(야드 경비 1.9 · 나머지 1.5)을 덮는다. 밤 배치(NightLayout)는 순찰점만 바꾼다
             if (player == null) player = FindAnyObjectByType<PlayerController>();
             // 에이전트는 꺼진 채 저장된다(NavBootstrap 설명 참고). 모든 OnEnable 이후인 여기서 NavMesh를 확인하고 켠다.
             if (!NavBootstrap.EnableAgent(agent)) Debug.LogWarning($"[ShadowProtocol] {name}: NavMesh에 올리지 못함");
@@ -260,7 +295,12 @@ namespace ShadowProtocol
                 LastKnownPosition = player.transform.position;
                 timeSinceSeen = 0f;
                 float mult = State == GuardState.Search ? 1.75f : (State == GuardState.Suspicious ? 1.25f : 1f);
-                Suspicion += suspicionRiseRate * sight * mult * dt;
+                float rise = suspicionRiseRate * sight * mult;
+                // 2026-12-25 Fable 블라인드 평가 3번 「발각 전 경고」: 3m 밖에서는 0 → 100%가 최소 1.5초(초당 1/1.5 넘게 오르지 않는다). 예전엔 가까운 정면에서 0.4초 만에 찼다
+                // 기준은 「보기 시작한 거리」: 3.5m에서 보고 의심하며 다가와 3m 안이 되어도 상한은 그대로(시험: 3.5m에서 1.17초였다)
+                if (Suspicion < 0.02f) fillStartDist = lastSightDist;
+                if (Mathf.Max(lastSightDist, fillStartDist) > NearSightDistance) rise = Mathf.Min(rise, 1f / MinFillSeconds);
+                Suspicion += rise * dt;
             }
             else
             {
@@ -480,21 +520,30 @@ namespace ShadowProtocol
         // ---------------- Perception ----------------
 
         /// <summary>0이면 안 보임. 0보다 크면 의심 게이지 상승 배율.</summary>
+        /// <summary>2026-12-25 Fable 3차 5번 「체크포인트 재시작 뒤 5초 동안 못 보게」: 이 시각(Time.time) 전에는 경비가 주인공을 보지 못한다</summary>
+        public static float BlindUntil;
+        public const float CheckpointBlindSeconds = 5f;
+        /// <summary>2026-12-25 Fable 3차 4번: 밝은 곳(밝기 BrightFrontLight 이상) 정면(±BrightFrontAngle°) BrightFrontRange m 안은 앉아 있어도 보이고 의심이 2초 안에 찬다</summary>
+        public const float BrightFrontRange = 10f, BrightFrontAngle = 30f, BrightFrontLight = 0.9f /* 화면 「밝음」 기준(GameUI)과 같다 */, BrightFrontSight = 0.6f;
         float EvaluateSight()
         {
             if (player == null) return 0f;
+            if (Time.time < BlindUntil) return 0f;
 
             Vector3 eye = EyePosition;
             Vector3 toPlayer = player.CenterPoint - eye;
             Vector3 flat = new Vector3(toPlayer.x, 0f, toPlayer.z);
             float dist = flat.magnitude;
+            lastSightDist = dist;
 
             float light = Mathf.Lerp(darkRangeFactor, brightRangeFactor, Mathf.Clamp01(player.Brightness));
             float range = EffectiveViewDistance * player.VisibilityRangeFactor * light;
+            float angle = dist > 0.001f ? Vector3.Angle(transform.forward, flat) : 0f;
+            bool brightFront = player.Brightness >= BrightFrontLight && angle <= BrightFrontAngle && dist <= BrightFrontRange && Mathf.Abs(toPlayer.y) < 1.5f;
+            if (brightFront) range = Mathf.Max(range, BrightFrontRange + 0.5f);
             if (dist > range) return 0f;
 
             float halfAngle = viewAngle * 0.5f;
-            float angle = dist > 0.001f ? Vector3.Angle(transform.forward, flat) : 0f;
             bool inCone = angle <= halfAngle;
             // 2026-12-12: 위아래 시야 제한이 없어 캣워크(높은 길) 바로 아래 경비가 3.2m 머리 위를 정면처럼 봤다.
             // 사람은 걸으며 거의 올려다보지 않는다: 눈보다 1.2m 넘게 위면 올려다보는 각이 lookUpLimit(경보 중 60°)을 넘을 때 못 본다
@@ -507,10 +556,11 @@ namespace ShadowProtocol
 
             float distFactor = Mathf.Lerp(2.5f, 0.35f, dist / range);
             float angleFactor = inCone ? Mathf.Lerp(1f, 0.55f, angle / halfAngle) : 0.6f;
-            return distFactor * angleFactor * player.VisibilityExposure;
+            float sightValue = distFactor * angleFactor * player.VisibilityExposure;
+            return brightFront ? Mathf.Max(sightValue, BrightFrontSight) : sightValue; // 0.6/초 → 1.67초에 참(3m 밖 하한 1.6초는 Update가 지킨다)
         }
 
-        bool HasLineOfSight(Vector3 eye, Vector3 target)
+        public bool HasLineOfSight(Vector3 eye, Vector3 target)
         {
             Vector3 dir = target - eye;
             float len = dir.magnitude;
@@ -526,7 +576,7 @@ namespace ShadowProtocol
             if (State == GuardState.Alert) return;
             foreach (var other in All)
             {
-                if (other == this || !other.IsKnockedOut || other.BodyDiscovered || other.BeingDragged) continue;
+                if (other == this || !other.IsKnockedOut || other.BodyDiscovered || other.BeingDragged || other.BodyHidden) continue; // 2026-12-25 2차 8번: 숨긴 몸은 못 본다
                 Vector3 body = other.transform.position + Vector3.up * 0.35f;
                 Vector3 eye = EyePosition;
                 Vector3 to = body - eye;
@@ -552,12 +602,14 @@ namespace ShadowProtocol
             LastKnownPosition = body.transform.position;
             Suspicion = Mathf.Max(Suspicion, 0.6f);
             EnterState(GuardState.Search);
-            searchTimer = searchDuration * 1.6f;
+            searchTimer = BodySearchSeconds; // 2026-12-25 Fable 3차 3번 「시체를 본 뒤 최소 30~45초 수색」: 10 × 1.6 = 16초 → 40초
             BodyFound?.Invoke(this, body);
         }
 
-        /// <summary>경보 발령(기절체 발견 등): 주변 경비가 그 위치를 수색하러 온다</summary>
-        public void ReceiveAlarm(Vector3 position)
+        /// <summary>2026-12-25 Fable 3차 3번: 시체(기절체)를 본 경비와 짝이 마지막 위치 주변을 뒤지는 시간(초)</summary>
+        public const float BodySearchSeconds = 40f;
+        /// <summary>경보 발령(기절체 발견 등): 주변 경비가 그 위치를 수색하러 온다. minSearch초 이상 뒤진다(0이면 searchDuration)</summary>
+        public void ReceiveAlarm(Vector3 position, float minSearch = 0f)
         {
             if (IsKnockedOut || State == GuardState.Alert) return;
             LastKnownPosition = position;
@@ -568,7 +620,10 @@ namespace ShadowProtocol
                 searchTimer = Mathf.Max(searchTimer, searchDuration);
                 SetDest(position);
             }
+            searchTimer = Mathf.Max(searchTimer, minSearch);
         }
+        /// <summary>남은 수색 시간(초, 시험 기록용)</summary>
+        public float SearchTimeLeft => State == GuardState.Search ? searchTimer : 0f;
 
         /// <summary>지휘 명령: 특정 지점을 확인하러 간다(무전 응답 없는 동료 확인 등)</summary>
         public void Investigate(Vector3 position)
@@ -585,14 +640,18 @@ namespace ShadowProtocol
             if (IsKnockedOut || GameManager.IsOver || !GameManager.GameplayActive || agent == null || !agent.isOnNavMesh) return;
             if (IgnorePlayer && source != null && source.GetComponentInParent<PlayerController>() != null) return;
 
-            float r = radius * hearingMultiplier;
+            // 2026-12-25 Fable 2차 9번 「소음 원 3m가 경비에 닿으면 탐지가 오르게」: 주인공 발소리는 발밑 원(PlayerNoiseRing, 반지름 = 소음 반경)이 경비 몸(반지름 HearBodyRadius)에 닿으면 듣는다.
+            // 원은 벽을 모르므로 주인공 발소리에는 벽 너머 줄임을 쓰지 않는다(화면에 보이는 원 = 실제 범위). 던진 물건 · 다른 소리는 예전 그대로
+            bool fromPlayer = source != null && source.GetComponentInParent<PlayerController>() != null;
+            float r = radius * hearingMultiplier + (fromPlayer ? HearBodyRadius : 0f);
             Vector3 d = pos - transform.position;
             d.y = 0f;
             float dist = d.magnitude;
             if (dist > r) return;
+            if (fromPlayer) HeardSteps++;
 
             // 벽 너머 소리는 약하게 들린다.
-            if (Physics.Linecast(EyePosition, pos + Vector3.up, out RaycastHit hit, sightMask, QueryTriggerInteraction.Ignore))
+            if (!fromPlayer && Physics.Linecast(EyePosition, pos + Vector3.up, out RaycastHit hit, sightMask, QueryTriggerInteraction.Ignore))
             {
                 bool hitSource = source != null && hit.collider.transform.IsChildOf(source.transform);
                 if (!hitSource)
@@ -669,7 +728,8 @@ namespace ShadowProtocol
         // ---------------- Takedown ----------------
 
         /// <summary>플레이어가 등 뒤에서 제압할 수 있는가(못 본 상태, 등 뒤 110° 밖, 1.6m 이내)</summary>
-        public const float TakedownRange = 2.4f;
+        // 2026-12-25 Fable 블라인드 평가 1번 「등 뒤 2.5~3m 안이면 [E] 암살, 그 거리에서 달라붙어 암살」: 2.4 → 3.0(붙는 거리는 PlayerTools.ApproachThenStab이 메운다)
+        public const float TakedownRange = 3.0f;
         public bool CanBeTakenDownBy(PlayerController p)
         {
             if (IsKnockedOut || p == null || State == GuardState.Alert || CanSeePlayer) return false;
@@ -716,6 +776,11 @@ namespace ShadowProtocol
         /// <summary>적응형 지휘: 순찰 경로를 바꾼다(초소형이면 stationary)</summary>
         public void SetPatrolRoute(Transform[] points, bool post, float scan)
         {
+            if (departSignalPoint >= 0 && departSignalPoint < patrolPoints.Length)
+            {   // 출발 신호를 내는 자리(창고)를 새 경로에서 다시 찾는다
+                Vector3 at = patrolPoints[departSignalPoint].position; departSignalPoint = 0;
+                for (int i = 1; i < points.Length; i++) if ((points[i].position - at).sqrMagnitude < (points[departSignalPoint].position - at).sqrMagnitude) departSignalPoint = i;
+            }
             patrolPoints = points;
             stationary = post;
             scanAngle = scan;

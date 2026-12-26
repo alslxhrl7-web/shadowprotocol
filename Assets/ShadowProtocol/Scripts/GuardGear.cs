@@ -100,6 +100,8 @@ namespace ShadowProtocol
         readonly List<Joint> grip = new List<Joint>();
         float worldScale = 1f;
         [System.NonSerialized] public float GripK, GripRadius;
+        /// <summary>시험용: 손가락마다 맞춘 굽힘 배율(엄지 · 검지 · 중지 · 약지 · 새끼)</summary>
+        [System.NonSerialized] public string GripFit = "";
         Transform hand, lowerArm; Vector3 batonAxisLocal, batonGripLocal; float appliedSlide = -1f; Transform upperArm; bool dropped, settled; float dropT, dropAge; Mesh settleMesh; Vector3 dropFromP, dropToP; Quaternion dropFromR, dropToR; float carryW = 1f; GuardCombat combat;
 
         void Start()
@@ -166,6 +168,7 @@ namespace ShadowProtocol
                 batonGripLocal = baton.transform.localPosition;
                 ApplySlide();
                 baton.transform.localScale = new Vector3(1f, 1f, BatonLength) * s / Mathf.Max(1e-4f, hand.lossyScale.x);
+                FitButt();
                 SetupRenderers(baton, layer, rl);
             }
             else Info += "봉: 손 근육 측정 실패 ";
@@ -314,7 +317,9 @@ namespace ShadowProtocol
             beam.range = LightRange;
             beam.color = LightColor;
             beam.shadows = LightShadows.None;
-            beam.lightmapBakeType = LightmapBakeType.Realtime;
+#if UNITY_EDITOR
+            beam.lightmapBakeType = LightmapBakeType.Realtime; // 편집기 전용 속성: 실행판에는 없어 빌드가 실패했다(2026-12-23). 새 Light의 기본값이 실시간이다
+#endif
             beam.renderMode = LightRenderMode.ForcePixel;
             beam.enableSpotReflector = false;
             beam.lightUnit = UnityEngine.Rendering.LightUnit.Candela;
@@ -369,6 +374,21 @@ namespace ShadowProtocol
                         if (aN > -0.5f) aN = -aP;
                         joints[f, sg] = new Joint { bone = bone, zero = z, axis = axis.normalized, aPos = aP, aNeg = aN };
                     }
+                // 손가락 펼침(Spread) 근육: 뿌리 마디가 옆으로 도는 축(손가락 모으기용)
+                var spreadAxis = new Vector3[5];
+                for (int f = 1; f < 5 && ok; f++)
+                {
+                    int mi = System.Array.IndexOf(HumanTrait.MuscleName, $"Right {Fn[f]} Spread");
+                    if (mi < 0) continue;
+                    var b0 = joints[f, 0].bone;
+                    hp.muscles = (float[])zeroM.Clone(); h.SetHumanPose(ref hp);
+                    Quaternion z0 = b0.localRotation;
+                    hp.muscles[mi] = 1f; h.SetHumanPose(ref hp);
+                    (Quaternion.Inverse(z0) * b0.localRotation).ToAngleAxis(out float sa, out Vector3 sx);
+                    if (sa > 180f) sx = -sx;
+                    if (sa > 0.5f) spreadAxis[f] = sx.normalized;
+                }
+                hp.muscles = (float[])zeroM.Clone(); h.SetHumanPose(ref hp);
                 if (ok)
                 {
                     // 마디 원 반지름이 봉 반지름 + 손가락 반 두께가 되는 배율 k 찾기
@@ -384,6 +404,72 @@ namespace ShadowProtocol
                     GripK = bestK;
                     PoseGrip(joints, bestK);
                     ok = Circle(hand, joints, out cLocal, out aLocal, out float rr);
+                    // 2026-12-25 사용자 「이게 제대로 된 봉 잡는 걸로 보이니?」, 시험 측정: 마디-봉 축 거리가 중지 끝 0.9cm(봉 속) · 검지 가운데 4.1cm(뜸) · 엄지 5.5~6.8cm(안 감쌈).
+                    // 세 손가락 원 중심의 평균은 손가락마다 어긋나 봉이 고리 한가운데에 놓이지 않았다 →
+                    // ① 네 손가락 마디 12개가 모두 봉 축에서 target 거리에 오게 축 자리 · 기울기를 찾고 ② 손가락마다 굽힘을 따로 맞추기를 세 번 번갈아 하고
+                    // ③ 엄지는 검지 · 중지 등 위를 덮도록(축에서 target + 손가락 두께) 굽힌다
+                    if (ok)
+                    {
+                        // 2026-12-25 원인: 손가락 근육 범위 끝(-0.98)이 관절마다 약 45~50도라, 그 덜 굽은 손가락에 봉 축을 맞추니 봉이 손가락 갈고리 쪽으로 끌려갔다(Fable 55 · 74 · 67점)
+                        // → 먼저 손가락을 사람이 봉을 쥔 각(WrapRatio: 뿌리 75 · 가운데 95 · 끝 50도)으로 굽히고, 그 주먹 안에 봉 축을 맞춘 뒤, 손가락마다 ±15% 안에서만 맞춘다
+                        var kf = new float[5]; for (int f = 0; f < 5; f++) kf[f] = bestK; kf[0] = 1f;
+                        var kw = new float[] { 1f, 1f, 1f, 1f, 1f };
+                        kf[0] = FitFinger(hand, joints, kf, 0, cLocal, aLocal, target + FingerHalfThick * 2f * worldScale);
+                        PoseGrip(joints, kf);
+                        for (int f = 1; f < 5; f++) SetWrap(joints, f, 1f);
+                        for (int round = 0; round < 3; round++)
+                        {
+                            FitAxis(hand, joints, ref cLocal, ref aLocal, target);
+                            for (int f = 1; f < 5; f++) kw[f] = FitWrap(hand, joints, f, cLocal, aLocal, target);
+                        }
+                        // Fable 비교 검사 지시(2026-12-25, 사용자 「페이블이 시키는대로 작업해」) — r16 판 기준
+                        // ① 새끼 쪽 접점을 축으로 봉을 12도 돌려 검지 쪽이 검지 뿌리 쪽으로(손바닥 쪽) 들어가게 ② 봉 전체를 손바닥 중심 쪽으로 1cm
+                        Vector3 mcp = Vector3.zero; for (int f = 1; f < 5; f++) mcp += HL(hand, joints[f, 0].bone.position); mcp /= 4f;
+                        Vector3 prox = Vector3.ProjectOnPlane(-mcp, aLocal);
+                        if (prox.sqrMagnitude > 1e-6f)
+                        {
+                            prox.Normalize();
+                            Vector3 lit = HL(hand, joints[4, 0].bone.position);
+                            Vector3 pivot = cLocal + aLocal * Vector3.Dot(lit - cLocal, aLocal); // 새끼 뿌리에 가장 가까운 축 위 점
+                            Vector3 na = (aLocal.normalized + prox * Mathf.Tan(12f * Mathf.Deg2Rad)).normalized; // 검지 쪽(+a) 끝이 손바닥 · 손목 쪽으로
+                            cLocal = pivot - na * Vector3.Dot(pivot - cLocal, aLocal.normalized);
+                            aLocal = na;
+                            cLocal += Vector3.ProjectOnPlane(prox, aLocal).normalized * 0.01f * worldScale;
+                        }
+                        for (int f = 1; f < 5; f++) kw[f] = FitWrap(hand, joints, f, cLocal, aLocal, target);
+                        // 엄지는 마지막에 손가락 등 위(target + 손가락 두께)로
+                        kw[0] = FitWrap(hand, joints, 0, cLocal, aLocal, target + FingerHalfThick * 2f * worldScale); // 엄지도 근육 범위(6/39/39도)에서 멈춰 서 있었다 → 사람 각(ThumbWrap)으로
+                        // ③ 가운데 +17 · 끝 +12도, 약지 · 새끼 뿌리 +12도 ④ 검지 뿌리 +10도 ⑤ 엄지 끝 +20 · 뿌리 +10도
+                        for (int f = 0; f < 5; f++)
+                        {
+                            Vector3 add = f == 0 ? new Vector3(10f, 0f, 20f) : new Vector3(f >= 3 ? 12f : f == 1 ? 10f : 0f, 17f, 12f);
+                            for (int sg = 0; sg < 3; sg++) { var j = joints[f, sg]; j.bone.localRotation = j.bone.localRotation * Quaternion.AngleAxis(add[sg] * Mathf.Sign(j.aNeg), j.axis); }
+                        }
+                        // ⑥ 검지를 중지 쪽으로 10도, 새끼를 약지 쪽으로 10도 모으기
+                        for (int f = 1; f < 5; f += 3)
+                        {
+                            if (spreadAxis[f] == Vector3.zero) continue;
+                            var j = joints[f, 0]; Quaternion flex = Quaternion.Inverse(j.zero) * j.bone.localRotation;
+                            Vector3 toward = joints[f == 1 ? 2 : 3, 1].bone.position; float best = 0f, bestD = float.MaxValue;
+                            foreach (float sgn in new[] { 1f, -1f })
+                            {
+                                j.bone.localRotation = j.zero * Quaternion.AngleAxis(10f * sgn, spreadAxis[f]) * flex;
+                                float dd = Vector3.Distance(joints[f, 1].bone.position, toward);
+                                if (dd < bestD) { bestD = dd; best = sgn; }
+                            }
+                            j.bone.localRotation = j.zero * Quaternion.AngleAxis(10f * best, spreadAxis[f]) * flex;
+                        }
+                        float sum = 0f; int cnt = 0;
+                        for (int f = 1; f < 5; f++) for (int sg = 0; sg < 3; sg++) { sum += AxisDist(HL(hand, joints[f, sg].bone.position), cLocal, aLocal); cnt++; }
+                        rr = sum / Mathf.Max(1, cnt);
+                        GripFit = "";
+                        for (int f = 0; f < 5; f++)
+                        {
+                            GripFit += $"{kw[f]:0.00}(";
+                            for (int sg = 0; sg < 3; sg++) GripFit += $"{Quaternion.Angle(joints[f, sg].zero, joints[f, sg].bone.localRotation):0}{(sg < 2 ? "/" : "")}";
+                            GripFit += "도) ";
+                        }
+                    }
                     GripRadius = rr / Mathf.Max(1e-4f, worldScale);
                     // 손 회전 기준(미터) → 손 로컬(뼈 배율 반영)
                     cLocal = hand.InverseTransformVector(hand.rotation * cLocal);
@@ -398,6 +484,107 @@ namespace ShadowProtocol
                 for (int i = 0; i < all.Length; i++) { all[i].localPosition = sp[i]; all[i].localRotation = sr[i]; all[i].localScale = ss[i]; }
             }
             return ok;
+        }
+
+        static void PoseGrip(Joint[,] joints, float[] kf)
+        {
+            for (int f = 0; f < 5; f++)
+                for (int sg = 0; sg < 3; sg++)
+                {
+                    var j = joints[f, sg]; if (j == null) continue;
+                    float v = Mathf.Clamp((f == 0 ? ThumbGrip[sg] : FingerFist[sg]) * kf[f], -0.98f, 0.98f);
+                    float ang = v >= 0f ? v * j.aPos : -v * j.aNeg;
+                    j.bone.localRotation = j.zero * Quaternion.AngleAxis(ang, j.axis);
+                }
+        }
+
+        // 봉(지름 3.4cm)을 쥔 사람 손가락의 관절 굽힘(도): 뿌리 · 가운데 · 끝
+        static readonly Vector3 WrapRatio = new Vector3(75f, 95f, 50f);
+        static readonly Vector3 ThumbWrap = new Vector3(25f, 45f, 45f); // 엄지 뿌리 · 가운데 · 끝(검지 · 중지 등 위에 눕는 각)
+
+        static void SetWrap(Joint[,] joints, int f, float k)
+        {
+            for (int sg = 0; sg < 3; sg++)
+            {
+                var j = joints[f, sg];
+                j.bone.localRotation = j.zero * Quaternion.AngleAxis((f == 0 ? ThumbWrap : WrapRatio)[sg] * k * Mathf.Sign(j.aNeg), j.axis);
+            }
+        }
+
+        /// <summary>손가락 f의 굽힘 배율(0.85~1.15): 마디와 손끝이 봉 축에서 target에 가장 가깝게(봉 속은 벌점)</summary>
+        static float FitWrap(Transform hand, Joint[,] joints, int f, Vector3 c, Vector3 a, float target)
+        {
+            float best = 1f, bestE = float.MaxValue, inner = target * 0.8f;
+            float lo = f == 0 ? 0.4f : 0.85f, hi = f == 0 ? 1.6f : 1.151f;
+            for (float k = lo; k <= hi; k += 0.01f)
+            {
+                SetWrap(joints, f, k);
+                var b2 = joints[f, 2].bone;
+                Vector3 tipW = b2.position + b2.rotation * Quaternion.Inverse(b2.parent.rotation * joints[f, 2].zero) * (b2.position - joints[f, 1].bone.position) * 0.9f;
+                float e = 0f;
+                for (int sg = 1; sg < 4; sg++)
+                {
+                    float d = AxisDist(HL(hand, sg < 3 ? joints[f, sg].bone.position : tipW), c, a), x = d - target;
+                    e += x * x; if (d < inner) e += 8f * (inner - d) * (inner - d);
+                }
+                if (e < bestE) { bestE = e; best = k; }
+            }
+            SetWrap(joints, f, best);
+            return best;
+        }
+
+        static float AxisDist(Vector3 p, Vector3 c, Vector3 a) => Vector3.Cross(p - c, a).magnitude;
+
+        /// <summary>손가락 f(0 엄지)의 마디 셋(엄지는 가운데 · 끝마디와 손끝)이 봉 축에서 target에 가장 가까워지는 굽힘 배율</summary>
+        static float FitFinger(Transform hand, Joint[,] joints, float[] kf, int f, Vector3 c, Vector3 a, float target)
+        {
+            float best = kf[f], bestE = float.MaxValue, keep = kf[f];
+            float lo = f == 0 ? 0.3f : 0.35f, hi = f == 0 ? 1.95f : 1.1f;
+            for (float k = lo; k <= hi + 1e-3f; k += 0.025f)
+            {
+                kf[f] = k; PoseGrip(joints, kf);
+                float e = 0f;
+                Vector3 p3 = HL(hand, joints[f, 2].bone.position);
+                // 2026-12-25: 손끝을 「가운데 마디 연장선」으로 어림해 끝 관절 굽힘이 맞춤에 안 들어갔다 → 끝마디 뼈가 돈 만큼 손끝도 돈다
+                Vector3 tip = p3 + Quaternion.Inverse(hand.rotation) * (joints[f, 2].bone.rotation * Quaternion.Inverse(joints[f, 2].bone.parent.rotation * joints[f, 2].zero) * (joints[f, 2].bone.position - joints[f, 1].bone.position)) * 0.9f;
+                for (int sg = f == 0 ? 1 : 0; sg < 3; sg++) { float d = AxisDist(HL(hand, joints[f, sg].bone.position), c, a) - target; e += d * d; }
+                float dt = AxisDist(tip, c, a) - target; e += dt * dt;
+                if (e < bestE) { bestE = e; best = k; }
+            }
+            kf[f] = keep;
+            return best;
+        }
+
+        /// <summary>네 손가락 마디 12개가 축에서 target 거리에 오게 봉 축(c 자리 · a 방향, 손 회전 기준)을 좌표 하강으로 맞춘다. 봉 속으로 파고드는 마디는 더 무겁게 친다</summary>
+        static void FitAxis(Transform hand, Joint[,] joints, ref Vector3 c, ref Vector3 a, float target)
+        {
+            var pts = new List<Vector3>();
+            for (int f = 1; f < 5; f++) for (int sg = 0; sg < 3; sg++) pts.Add(HL(hand, joints[f, sg].bone.position));
+            float inner = target * 0.75f;
+            System.Func<Vector3, Vector3, float> cost = (cc, aa) =>
+            {
+                float e = 0f;
+                foreach (var q in pts) { float d = AxisDist(q, cc, aa); float x = d - target; e += x * x; if (d < inner) e += 8f * (inner - d) * (inner - d); }
+                return e;
+            };
+            a = a.normalized;
+            float step = target * 0.5f, ang = 12f, cur = cost(c, a);
+            for (int it = 0; it < 60 && (step > target * 0.01f || ang > 0.2f); it++)
+            {
+                Vector3 u = Vector3.Cross(a, Mathf.Abs(a.y) < 0.9f ? Vector3.up : Vector3.right).normalized, v = Vector3.Cross(a, u);
+                bool moved = false;
+                foreach (var dc in new[] { u, -u, v, -v })
+                {
+                    var nc = c + dc * step; float e = cost(nc, a);
+                    if (e < cur) { cur = e; c = nc; moved = true; }
+                }
+                foreach (var ax in new[] { u, -u, v, -v })
+                {
+                    var na = Quaternion.AngleAxis(ang, ax) * a; float e = cost(c, na);
+                    if (e < cur) { cur = e; a = na.normalized; moved = true; }
+                }
+                if (!moved) { step *= 0.5f; ang *= 0.5f; }
+            }
         }
 
         static void PoseGrip(Joint[,] joints, float k)
@@ -458,6 +645,33 @@ namespace ShadowProtocol
             float th = angle * Mathf.Deg2Rad;
             return (f * Mathf.Cos(th) + fp * Mathf.Sin(th) + rp * outward).normalized;
         }
+        /// <summary>2026-12-25 Fable 검사 「봉 밑동이 새끼손가락 쪽으로 안 나온다 — 중지 · 약지 · 새끼가 빈 주먹」: 봉 기준점이 손잡이 밑동이라 봉 전체가 검지 쪽에만 있었다.
+        /// 밑동(봉 +Z 끝)이 새끼 뿌리 관절에서 축을 따라 2.5cm 바깥에 오게 봉을 축 방향으로 옮긴다</summary>
+        void FitButt()
+        {
+            var little = anim.GetBoneTransform(HumanBodyBones.RightLittleProximal);
+            if (baton == null || little == null) return;
+            var bt = baton.transform;
+            Vector3 ax = bt.TransformDirection(Vector3.back).normalized; // 봉 끝(검지 쪽) 방향
+            float zMax = -1e9f; Vector3 butt = bt.position;
+            foreach (var mf in baton.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null) continue;
+                var bb = mf.sharedMesh.bounds;
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector3 w = mf.transform.TransformPoint(bb.center + Vector3.Scale(bb.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1)));
+                    float z = bt.InverseTransformPoint(w).z;
+                    if (z > zMax) { zMax = z; butt = w; }
+                }
+            }
+            float buttProj = Vector3.Dot(butt - little.position, ax);
+            float delta = -0.015f * worldScale - buttProj; // Fable: 마개가 새끼 아래로 1~2cm만
+            bt.position += ax * delta;
+            batonGripLocal = bt.localPosition - hand.InverseTransformVector(hand.rotation * batonAxisLocal) * (BatonSlide * worldScale);
+            GripFit += $"밑동 옮김 {delta / Mathf.Max(1e-4f, worldScale) * 100f:0.0}cm ";
+        }
+
         void ApplySlide()
         {
             if (baton == null || hand == null) return;

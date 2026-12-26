@@ -381,6 +381,7 @@ namespace ShadowProtocol
             if (blocked)
             {
                 anim.CrossFade("Locomotion", 0.2f, 0);
+                player.ForceCrouch = false; // 바로 일어선다(붙들고 있으면 무릎 꿇기로 꺼졌다가 솟는다)
                 // 2026-12-08 7차: 막혀서 끝나면 상체 세우기(slideUpright)가 1인 채로 한 프레임에 0이 되어, 끝 0.25초에 팔 벌림 상한을 들이는
                 // 6차 보정(CharacterProceduralPose.AssistPose)이 한 번도 걸리지 않았다 — 6차 슬라이드 F317~318 팔 벌어짐 50.41°·41.34°가
                 // 5차와 소수 둘째 자리까지 같고 F312~319 팔 근육값도 같음(시험 슬라이드는 0.82초 만에 끝남, 클립 구간은 약 1.46초).

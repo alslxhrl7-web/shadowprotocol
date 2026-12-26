@@ -89,7 +89,10 @@ namespace ShadowProtocol
         void OnDisable()
         {
             GuardAI.StateChanged -= OnGuardState;
-            if (inst == this && GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) ResetTime();
+            if (inst != this) return;
+            // 2026-12-24: 느린 화면 도중에 다시 시작하면 GameManager가 먼저 사라져 되돌리지 못했고, 줄어든 물리 간격이 다음 판의 기준이 됐다(다시 할수록 게임이 느려짐) → 물리 간격은 늘 되돌린다
+            Time.fixedDeltaTime = baseFixedDt;
+            if (GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) Time.timeScale = 1f;
         }
 
         Volume MakeVolume(string name, System.Action<VolumeProfile> fill)
@@ -752,9 +755,15 @@ namespace ShadowProtocol
 
         // ---------------------------------------------------------------- 매 프레임
 
+        bool mapPaused;
+        public static bool MapPaused => Instance != null && Instance.mapPaused; // 시험 기록용
+
         void Update()
         {
             float udt = Time.unscaledDeltaTime;
+            // 2026-12-25 Fable 2차 버그: Tab 위에서 보기(작전 지도) 중에는 게임을 멈춘다. 끄면 바로 원래 빠르기로
+            if (Playing && ThirdPersonCamera.TopDownNow) { Time.timeScale = 0f; mapPaused = true; return; }
+            if (mapPaused) { mapPaused = false; Time.timeScale = 1f; Time.fixedDeltaTime = baseFixedDt; }
             if (Playing)
             {
                 float target = Time.unscaledTime < slowUntil ? slowScale : 1f;
@@ -795,12 +804,6 @@ namespace ShadowProtocol
                 float want = takedownHold > 0f ? 1f : 0f;
                 takedownVol.weight = Mathf.MoveTowards(takedownVol.weight, want, udt * (want > takedownVol.weight ? 8f : 2.5f));
             }
-        }
-
-        void ResetTime()
-        {
-            Time.timeScale = 1f;
-            Time.fixedDeltaTime = baseFixedDt;
         }
     }
 }

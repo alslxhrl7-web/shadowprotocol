@@ -41,7 +41,7 @@ namespace ShadowProtocol.EditorTools
             if (File.Exists(stopPath))
             {
                 try { File.Delete(stopPath); } catch (IOException) { return; }
-                SessionState.SetInt("SP_PT_Idx", -1);
+                SessionState.SetInt("SP_PT_Idx", -1); ShadowProtocolPlaytest.WalkFast(false);
                 if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
                 Log("받음: stop (플레이·시험 멈춤)");
                 return;

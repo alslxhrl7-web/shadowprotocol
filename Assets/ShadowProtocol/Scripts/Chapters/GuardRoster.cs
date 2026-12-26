@@ -14,11 +14,12 @@ namespace ShadowProtocol.Chapters
         public static int AlertLevelFor(ChapterId night)
         {
             var d = ChapterRunner.Data;
-            int empty = 0, deaths = 0;
-            foreach (var r in d.roster) if (r.night < (int)night) { empty++; if (r.fate == 2) deaths++; }
+            int deaths = 0;
+            var seats = new System.Collections.Generic.HashSet<string>(); // 같은 자리의 용역이 또 쓰러져도 빈 자리는 하나
+            foreach (var r in d.roster) if (r.night < (int)night) { seats.Add(r.id); if (r.fate == 2) deaths++; }
             int prev = (int)night - 1;
             bool detectedLastNight = prev >= 1 && d.detections[prev] > 0;
-            return Mathf.Min(3, Mathf.CeilToInt(empty / 2f) + (deaths > 0 ? 1 : 0) + (detectedLastNight ? 1 : 0));
+            return Mathf.Min(3, Mathf.CeilToInt(seats.Count / 2f) + (deaths > 0 ? 1 : 0) + (detectedLastNight ? 1 : 0));
         }
 
         static readonly float[] ViewMul = { 1f, 1.08f, 1.16f, 1.25f };
@@ -33,7 +34,6 @@ namespace ShadowProtocol.Chapters
             foreach (var g in GuardAI.All)
             {
                 if (g == null || !(g.IsDead || g.IsKnockedOut)) continue;
-                if (d.roster.Exists(r => r.id == g.gameObject.name)) continue; // 이미 지난 밤에 빠진 자리(용역)는 한 번만 센다
                 d.roster.Add(new GuardFateRecord { id = g.gameObject.name, fate = g.IsDead ? 2 : 1, night = (int)night });
             }
         }
@@ -76,7 +76,7 @@ namespace ShadowProtocol.Chapters
             float mul = ViewMul[AlertLevel];
             if (mul > 1f) foreach (var g in GuardAI.All) if (g != null) g.viewDistance *= mul;
             Debug.Log($"[Chapter] 경비 명단: 용역 {replaced}명(사망 {deaths} · 이탈 {kos}), 경계 단계 {AlertLevel}, 시야 ×{mul:0.00}");
-            if ((int)night > 1) NightRadio.Begin(ArgusLine(deaths, kos, replaced, (int)night > 2 ? "이틀 동안" : "지난밤"));
+            if ((int)night > 1 && !CheckpointData.Has) NightRadio.Begin(ArgusLine(deaths, kos, replaced, (int)night > 2 ? "이틀 동안" : "지난밤"));
         }
 
         static string ArgusLine(int deaths, int kos, int replaced, string when)
@@ -84,7 +84,7 @@ namespace ShadowProtocol.Chapters
             const string A = StoryDirector.Argus;
             if (deaths > 0) return A + $"{when} 경비 {deaths}명 사망" + (kos > 0 ? $", {kos}명 근무 이탈" : "") + $". 경계 등급 {AlertLevel}. 용역 {replaced}명 배치.";
             if (kos > 0) return A + $"{when} 경비 {kos}명 근무 이탈. 사유 불명. 용역 {replaced}명 배치." + (AlertLevel > 0 ? $" 경계 등급 {AlertLevel}." : "");
-            return A + (AlertLevel > 0 ? $"{when} 침입 흔적. 경계 등급 {AlertLevel}." : when + " 이상 없음. …기록상으로는.");
+            return A + (AlertLevel > 0 ? $"{(ChapterRunner.Data.detections[1] > 0 ? when : "지난밤")} 침입 흔적. 경계 등급 {AlertLevel}." : (ChapterRunner.Data.detections[1] > 0 ? "지난밤" : when) + " 이상 없음. …기록상으로는."); // 첫째 밤에 들켰으면 「이틀 동안 이상 없음」은 거짓말
         }
 
         /// <summary>밤 시작 3.5초 뒤 무전 한 줄(밤 표지 카드가 걷힌 뒤)</summary>

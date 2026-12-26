@@ -35,12 +35,12 @@ namespace ShadowProtocol.EditorTools
         public static void Resume() { holding = false; PauseAtFrame = -1; }
         static bool holding;
 
-        enum Step { Setup, WaitEngage, TakeHit, Parry, Fight, WaitExit }
+        enum Step { Setup, WaitEngage, TakeHit, Parry, AfterParry, Fight, WaitExit }
         static Mode mode;
         static Step step;
         static int frame, stepFrame, parries, maxEngaged;
         static string guardName;
-        static float hpBefore;
+        static float hpBefore, parryAt, staggered, nextSwing;
         static StringBuilder log;
         static PlayerController player;
         static PlayerCombat combat;
@@ -50,9 +50,11 @@ namespace ShadowProtocol.EditorTools
         [MenuItem("ShadowProtocol/Test/Combat Probe (Player Attacks First)")] static void MenuAggressive() => Begin(Mode.Aggressive);
         [MenuItem("ShadowProtocol/Test/Combat Probe (Two Guards)")] static void MenuTwo() => Begin(Mode.TwoGuards);
 
+        static int counter0, stains0, floor0;
         public static void Begin(Mode m = Mode.Basic, string guard = "Guard_Yard")
         {
             mode = m; guardName = guard;
+            counter0 = GuardCombat.CounterSwings; stains0 = BloodFx.ClothStains; floor0 = BloodFx.FloorStains;
             guards.Clear();
             step = Step.Setup; frame = stepFrame = maxEngaged = 0; holding = false;
             log = new StringBuilder($"시나리오 {m}\n");
@@ -118,10 +120,15 @@ namespace ShadowProtocol.EditorTools
                     break;
                 case Step.Parry:
                     float left = guards[0].WindupLeft;
-                    combat.VirtualBlock = left >= 0f && left < CombatSettings.Current.parryWindow * 0.6f; // 예고 끝 직전에 막기
+                    combat.VirtualBlock = left >= 0f && left < CombatSettings.Current.parryWindow - 0.1f; // 2026-12-25 2차: 판정 창(타격 직전 0.35초) 안에 우클릭 = 쳐내기
                     if (combat.Health < hpBefore) { Stop($"반격 실패: 체력 {hpBefore:0} → {combat.Health:0}"); return; }
-                    if (combat.Parries > parries) Next(Step.Fight, $"반격 OK: 피해 없음, 경비 비틀거림 (체력 {combat.Health:0})");
+                    if (combat.Parries > parries) { parryAt = Time.time; staggered = 0f; nextSwing = -1f; Next(Step.AfterParry, $"반격 OK: 피해 없음 (체력 {combat.Health:0})"); }
                     else Timeout(500, "반격");
+                    break;
+                case Step.AfterParry: // 손대지 않고 3초 본다: 설정한 만큼 실제로 비틀거리는지(2026-12-24)
+                    if (guards[0].Staggered) staggered += Time.deltaTime;
+                    if (nextSwing < 0f && guards[0].WindupLeft >= 0f) nextSwing = Time.time - parryAt;
+                    if (Time.time - parryAt > 3f || combat.Health < hpBefore) { hpBefore = combat.Health; Next(Step.Fight, $"반격 뒤 비틀거림 {staggered:0.00}초(설정 {CombatSettings.Current.parryStagger:0.0}초), 다음 휘두름 시작 {nextSwing:0.00}초 뒤"); }
                     break;
                 case Step.Fight: Fight(gm); break;
                 case Step.WaitExit:
@@ -175,7 +182,7 @@ namespace ShadowProtocol.EditorTools
             if (target == null)
             {
                 string verdict = mode == Mode.Basic ? "" : combat.HitsTaken > 0 ? " · 경비 반격 OK" : " · 경비 반격 없음(문제)";
-                Next(Step.WaitExit, $"모두 쓰러뜨림 (전투 쓰러뜨림 {gm.CombatKnockouts}, 체력 {combat.Health:0}, 맞은 횟수 {combat.HitsTaken}){verdict}");
+                Next(Step.WaitExit, $"모두 쓰러뜨림 (전투 쓰러뜨림 {gm.CombatKnockouts}, 체력 {combat.Health:0}, 맞은 횟수 {combat.HitsTaken}){verdict} · 반격 휘두르기 {GuardCombat.CounterSwings - counter0}번 · 옷 얼룩 {BloodFx.ClothStains - stains0}개 · 바닥 자국 {BloodFx.FloorStains - floor0}개");
                 return;
             }
             Vector3 d3 = target.transform.position - player.transform.position; d3.y = 0f;

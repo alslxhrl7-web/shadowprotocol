@@ -10779,6 +10779,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 1036205134}
   player: {fileID: 0}
   armDownAngle: 72
@@ -10802,11 +10809,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -10835,9 +10841,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -10863,6 +10868,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -10906,6 +10912,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -63837,6 +63848,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 35690983}
   player: {fileID: 0}
   armDownAngle: 72
@@ -63860,11 +63878,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -63893,9 +63910,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -63921,6 +63937,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -63964,6 +63981,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -153329,6 +153351,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 1125536426}
   player: {fileID: 0}
   armDownAngle: 72
@@ -153352,11 +153381,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -153385,9 +153413,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -153413,6 +153440,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -153456,6 +153484,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -159034,6 +159067,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 388725969}
   player: {fileID: 0}
   armDownAngle: 72
@@ -159057,11 +159097,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -159090,9 +159129,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -159118,6 +159156,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -159161,6 +159200,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -165444,6 +165488,7 @@ MonoBehaviour:
   aimDistance: 2.4
   minCameraDistance: 0.8
   maxRaise: 1.2
+  raiseSeekDistance: 1.8
   standPivotHeight: 1.6
   crouchPivotHeight: 1.1
   shoulderOffset: {x: 0.45, y: 0, z: 0}
@@ -165453,8 +165498,21 @@ MonoBehaviour:
   collisionMask:
     serializedVersion: 2
     m_Bits: 4294967295
-  fadePlayerDistance: 1.3
-  hidePlayerDistance: 0.45
+  playerFadeStart: 1.2
+  playerFadeMinAlpha: 0.2
+  playerHideDistance: 0.42
+  maxLookDown: 55
+  frameBottom: -0.72
+  frameTop: 0.12
+  occluderHideNear: 2
+  tightWidthStart: 3
+  tightWidthFull: 2
+  tightBackStart: 2.4
+  tightBackFull: 1.2
+  tightDistance: 2.3
+  tightShoulder: 0.18
+  tightPivotLift: 0.15
+  tightBlendRate: 2.5
   runFovBoost: 6
   topDownFov: 38
   orbitCenter: {x: -12, y: 0, z: 0}
@@ -165476,6 +165534,8 @@ MonoBehaviour:
   bobCrouch: 0.008
   titleClock: 0
   occluderAlpha: 0.1
+  nearPropMaxSize: 3
+  nearPropHysteresis: 0.3
 --- !u!114 &1810876733
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -170599,6 +170659,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 1933753741}
   player: {fileID: 0}
   armDownAngle: 72
@@ -170622,11 +170689,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -170655,9 +170721,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -170683,6 +170748,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -170726,6 +170792,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -183586,7 +183657,7 @@ PrefabInstance:
       addedObject: {fileID: 2038854214}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: cb121af61078b97408c73e1f5b8b3c70, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 2038854220}
+      addedObject: {fileID: 2038854215}
   m_SourcePrefab: {fileID: 100100000, guid: cb121af61078b97408c73e1f5b8b3c70, type: 3}
 --- !u!4 &2038854202 stripped
 Transform:
@@ -183623,9 +183694,9 @@ MonoBehaviour:
   mover: {fileID: 2068573206}
   player: {fileID: 2068573205}
   guard: {fileID: 0}
-  runNatural: 4.6258106
-  crouchWalkNatural: 1.3354338
-  walkNatural: 1.0669498
+  runNatural: 4.9987736
+  crouchWalkNatural: 1.3353279
+  walkNatural: 1.066887
   maxMoveScale: 1.8
   paramDamp: 0.08
   dragStopDamp: 0.16
@@ -183665,6 +183736,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 2068573206}
   player: {fileID: 2068573205}
   armDownAngle: 72
@@ -183688,11 +183766,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -183721,9 +183798,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -183749,6 +183825,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -183792,6 +183869,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
@@ -183854,7 +183936,13 @@ MonoBehaviour:
   frequency: 3.2
   damping: 0.35
   strength: 1
---- !u!114 &2038854220
+  robeStrength: 0.6
+  robeAccelFull: 10
+  robeSpeedHalf: 6
+  robeYawFull: 300
+  robeFrequency: 2.2
+  robeDamping: 0.4
+--- !u!114 &2038854215
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -183870,8 +183958,10 @@ MonoBehaviour:
   - renderer: {fileID: 2038854204}
     opaque:
     - {fileID: 2100000, guid: 5870befed4aed9745a2e5441d9059483, type: 2}
+    - {fileID: 2100000, guid: d183624d6f986e34eaf6f5edaa124614, type: 2}
     fade:
     - {fileID: 2100000, guid: 150e6e4df9892b140865438c4ac66120, type: 2}
+    - {fileID: 2100000, guid: 393ae055263f63c4094f1899831c0d32, type: 2}
   - renderer: {fileID: 2038854203}
     opaque:
     - {fileID: 2100000, guid: 5870befed4aed9745a2e5441d9059483, type: 2}
@@ -184139,6 +184229,13 @@ MonoBehaviour:
   playerFingerSpreadFist: -0.15
   playerKnifeGrip: {x: -0.8, y: -0.85, z: -0.62}
   fistCloseTime: 0.15
+  guardFeetClear: 1
+  guardSwingClear: 0.04
+  guardLiftDropSpeed: 1
+  guardPinMax: 0.08
+  handClear: 1
+  handClearMargin: 0.004
+  handClearMaxStep: 0.05
   mover: {fileID: 42232304}
   player: {fileID: 0}
   armDownAngle: 72
@@ -184162,11 +184259,10 @@ MonoBehaviour:
   guardThumbRelaxed: {x: 0, y: -0.15, z: -0.2}
   guardThumbFist: {x: -0.2, y: -0.6, z: -0.6}
   guardLimp: {x: -0.15, y: -0.25, z: -0.2}
+  guardRunHand: {x: -0.8, y: -0.75, z: -0.4}
+  guardRunThumb: {x: -0.15, y: -0.5, z: -0.35}
+  guardRunArmMax: 22
   guardHeadCorrTime: 0.04
-  dragLean: 50
-  dragHipDrop: 0.3
-  dragHipBack: 0.1
-  dragGripHalf: 0.13
   assassinReach: 0.2
   maxBank: 9
   accelLean: 1.1
@@ -184195,9 +184291,8 @@ MonoBehaviour:
   slideSideLean: 12
   slideMaxTwist: 30
   walkExtraLean: 4
-  runExtraLean: 7
   walkHeadUp: 10
-  runHeadUp: 12
+  runFistAmount: 0.4
   armSpreadMax: 26
   crouchArmSpreadMax: 34
   alertRange: 30
@@ -184223,6 +184318,7 @@ MonoBehaviour:
   footMaxDeviation: 35
   reachDropMax: 0.05
   dragReleaseKnee: 145
+  heelRaiseMaxDeg: 35
   lockSettleTime: 0.03
   lockSettleSpeedCap: 0.35
   lockSettleMaxDist: 0.008
@@ -184266,6 +184362,11 @@ MonoBehaviour:
   blockStepLift: 0.05
   varcoRaw: 0
   varcoRawBlend: 0.2
+  crouchArmSwing: 11
+  crouchArmReplace: 0.8
+  crouchArmStrideRef: 0.22
+  crouchElbowSwing: 0.5
+  crouchHandCurl: 0.5
   restHandAboveKnee: 0.11
   restHandBehindKnee: 0.05
   restHandSpeed: 0.25
