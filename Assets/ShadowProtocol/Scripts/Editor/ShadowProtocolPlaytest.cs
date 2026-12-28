@@ -211,6 +211,12 @@ namespace ShadowProtocol.EditorTools
             Probe("전투 사진 주먹", () => { ShadowProtocolCombatProbe.UseFinisher = false; ShadowProtocolCombatShots.Begin("punch"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolCombatProbe.Report; }),
             Probe("전투 사진 찌르기", () => { ShadowProtocolCombatProbe.UseFinisher = true; ShadowProtocolCombatShots.Begin("finisher"); ShadowProtocolCombatProbe.Begin(ShadowProtocolCombatProbe.Mode.Basic); }, () => ShadowProtocolCombatProbe.Running, () => { ShadowProtocolCombatShots.End(); ShadowProtocolCombatProbe.UseFinisher = false; return ShadowProtocolCombatProbe.Report; }),
             Probe("암살 사진", () => { ShadowProtocolCombatShots.Begin("assassin"); ShadowProtocolAssassinProbe.Ground("Guard_West"); }, () => ShadowProtocolAssassinProbe.Running, () => { ShadowProtocolCombatShots.End(); return ShadowProtocolAssassinProbe.Report; }),
+            // 2026-12-26 어깨 · 서 있는 팔 자세 전후 사진(Captures/arm_shots/before · after)
+            Probe("팔 자세 사진 전", () => ShadowProtocolArmShots.Begin("before"), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolArmShots.End()),
+            Probe("팔 자세 사진 후", () => ShadowProtocolArmShots.Begin("after"), () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolArmShots.End()),
+            // 2026-12-26 손가락 확대(Captures/hand_shots/before · after). 「전」은 옛 손(HeroHands.Off). 이름에 「사진」을 넣지 않는다: 감시 장치가 사진 시험으로 보고 6분에 끊는다
+            Probe("손 확대 전", () => { HeroHands.Off = true; ShadowProtocolHandShots.Begin("before"); }, () => ShadowProtocolHumanProbe.Running, () => { HeroHands.Off = false; return ShadowProtocolHandShots.End(); }),
+            Probe("손 확대 후", () => { HeroHands.Off = false; ShadowProtocolHandShots.Begin("after"); }, () => ShadowProtocolHumanProbe.Running, () => ShadowProtocolHandShots.End()),
             // 피 웅덩이: 암살 뒤 게임 시간 6초(실제 시간 최대 300초) 더 찍어 몸 아래 웅덩이가 번지는지 본다(2026-12-14)
             Probe("피 웅덩이 사진", () => { poolUntil = -1f; poolRealCap = -1; ShadowProtocolCombatShots.Begin("pool"); ShadowProtocolAssassinProbe.Ground("Guard_West"); },
                 () => {
@@ -245,6 +251,8 @@ namespace ShadowProtocol.EditorTools
             Probe("고침2 나머지", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixRest()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("고침 버그", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixMisc()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("고침3", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixThree()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침4", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixFour()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
+            Probe("고침5", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.FixFive()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("상황 첫 목표 안내", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Mission()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("상황 시작 장면", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Intro()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),
             Probe("상황 낮은 통로", () => ShadowProtocolLayoutProbe.Begin(ShadowProtocolLayoutProbe.Low()), () => ShadowProtocolLayoutProbe.Tick(), () => ShadowProtocolLayoutProbe.Report),

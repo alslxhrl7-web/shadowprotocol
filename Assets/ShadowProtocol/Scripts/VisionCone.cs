@@ -51,7 +51,7 @@ namespace ShadowProtocol
             if (guard.IsKnockedOut) { if (mesh.vertexCount > 0) mesh.Clear(); return; }
             if (vertices.Length != rayCount + 2) Allocate();
 
-            float half = guard.viewAngle * 0.5f;
+            float half = guard.EffectiveViewAngle * 0.5f;
             float range = guard.EffectiveViewDistance;
             Transform g = guard.transform;
             Vector3 origin = g.position + Vector3.up * castHeight;
@@ -70,7 +70,7 @@ namespace ShadowProtocol
 
             for (int i = 0; i <= rayCount; i++)
             {
-                float a = -half + guard.viewAngle * i / rayCount;
+                float a = -half + guard.EffectiveViewAngle * i / rayCount;
                 Vector3 dir = Quaternion.AngleAxis(a, Vector3.up) * forward;
                 // 낮은 높이(낮은 엄폐물)와 눈높이(환기구·덕트 상인방) 둘 다에 막히는 거리 중 짧은 쪽
                 float d = Mathf.Min(CastDistance(origin, dir, range), CastDistance(eyeOrigin, dir, range));

@@ -129,6 +129,9 @@ namespace ShadowProtocol.EditorTools
                 case "playermodel":
                     Log(ShadowProtocolSceneBuilder.RefreshPlayerModelInOpenScene());
                     break;
+                case "humanplay": // humanplay start [밤] / stop: 사람처럼 플레이(ShadowProtocolHumanPlay.cs, 조작은 Captures/humanplay/in.txt)
+                    HumanPlay.Command(arg);
+                    break;
                 case "menu": // menu 메뉴/경로: 편집기 메뉴 실행(2026-12-15 배경 교체 작업자의 메뉴를 돌리려고)
                     Log(EditorApplication.ExecuteMenuItem(arg) ? "메뉴 실행: " + arg : "메뉴 없음: " + arg);
                     break;

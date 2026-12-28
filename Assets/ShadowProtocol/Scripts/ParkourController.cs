@@ -57,6 +57,8 @@ namespace ShadowProtocol
         Animator anim;
         bool hasVaultClip, hasSlideClip;
         float cooldown;
+        float blockedFor, noVaultUntil;
+        public const string NoVaultPrompt = "<color=#C8D2DA>넘을 수 없다 — 돌아가기</color>  <size=20><color=#8FA0AA>([Space] 뛰어넘기가 뜨는 곳만 넘는다)</color></size>";
         static readonly int HVault = Animator.StringToHash("Vault");
         static readonly int HSlide = Animator.StringToHash("Slide");
         static readonly int HParkourSpeed = Animator.StringToHash("ParkourSpeed");
@@ -93,6 +95,15 @@ namespace ShadowProtocol
             bool canVault = FindVault(out Vector3 top, out Vector3 land, out _, out bool drop);
             bool auto = canVault && !drop && moving && autoVaultWhenRunning && player.IsRunning;
             if (canVault) Prompt = auto ? null : drop ? "[Space] 넘어 내려가기" : "[Space] 뛰어넘기";
+            // 2026-12-26 Fable 6차 9번 「지게차 옆 · 파란 상자 앞에서 못 감, 팔레트 · 상자 올라가기 반응 없음」(37, 39, 85, 55, 56): 막힌 채 0.5초 넘게 밀거나
+            // 넘을 수 없는 곳에서 Space를 누르면 「넘을 수 없다」를 분명히 알린다(뛰어넘기는 「[Space] 뛰어넘기」가 뜨는 곳만)
+            bool pushing = !canVault && player.HasMoveInput && player.PlanarVelocity.magnitude < 0.4f
+                && Physics.SphereCast(transform.position + Vector3.up * 0.6f, 0.25f, transform.forward, out RaycastHit wallHit, 0.75f, ~0, QueryTriggerInteraction.Ignore) && !IsCharacter(wallHit.collider)
+                && wallHit.collider.bounds.max.y - transform.position.y < 2.5f; // 벽(숨기 위해 붙는 곳)이 아니라 소품일 때만
+            blockedFor = pushing ? blockedFor + Time.deltaTime : 0f;
+            if (!canVault && !player.UseVirtualInput && Input.GetKeyDown(KeyCode.Space) && !player.IsRunning
+                && Physics.SphereCast(transform.position + Vector3.up * 0.6f, 0.25f, transform.forward, out RaycastHit spHit, 1.2f, ~0, QueryTriggerInteraction.Ignore) && !IsCharacter(spHit.collider)) noVaultUntil = Time.time + 1.5f;
+            if (!canVault && (blockedFor > 0.5f || Time.time < noVaultUntil)) Prompt = NoVaultPrompt;
             // AC2·AC3식 프리런: 달리는 중(Shift)이면 낮은 장애물을 버튼 없이 넘는다(낭떠러지 난간은 Space로만)
             if (auto && (!player.UseVirtualInput || AutoVaultForVirtualInput) && cooldown <= 0f)
             {

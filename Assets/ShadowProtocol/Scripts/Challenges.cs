@@ -38,6 +38,8 @@ namespace ShadowProtocol
         public static int NewMask { get; private set; }
         public static bool NewBestTime { get; private set; }
         public static bool NewBestGrade { get; private set; }
+        /// <summary>이번이 처음 남긴 기록인가(전에 남긴 최고 시간이 없었다)</summary>
+        public static bool FirstRecord { get; private set; }
         /// <summary>휘파람에 경비가 반응한 횟수(이번 판, 체크포인트 재시작에도 유지, 처음부터 하면 0)</summary>
         public static int WhistleLures;
 
@@ -47,7 +49,9 @@ namespace ShadowProtocol
         public static int Count(int mask) { int n = 0; for (int i = 0; i < All.Length; i++) if ((mask & (1 << i)) != 0) n++; return n; }
 
         // 2026-12-16: 편집기 안 플레이 시험(봇·사진 시험)도 시험으로 본다 — 봇이 이긴 판이 실제 기록에 쌓여 시작 화면 도전 과제가 2/9 → 6/9가 됐다
+        // 2026-12-27: 실행판 사람플레이(-humanplay)도 시험 — 평가 판이 사용자 실행판 기록에 쌓이지 않게
         static bool Testing => Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") >= 0
+            || Array.IndexOf(Environment.GetCommandLineArgs(), "-humanplay") >= 0
 #if UNITY_EDITOR
             || UnityEditor.SessionState.GetBool("sp.playtest.running", false)
 #endif
@@ -68,7 +72,7 @@ namespace ShadowProtocol
                 gm.Detections == 0,
                 gm.Knockouts == 0 && gm.CombatKnockouts == 0 && KillLedger.Kills == 0 && KillLedger.Knockouts == 0,
                 gm.Elapsed <= gm.parTime,
-                notesTotal > 0 && PuzzleState.NotesRead.Count >= notesTotal,
+                notesTotal > 0 && PuzzleState.NotesFound.Count >= Mathf.Min(4, notesTotal), // 2026-12-26 Fable 8차 3번 「쪽지 1장만 읽었는데 달성」(124): 키패드 힌트로 연 조각까지 셌다 → 쪽지를 직접 읽은 것만
                 WhistleLures >= 2,
                 gm.Knockouts >= 4,
                 (endings & 6) == 6,
@@ -82,11 +86,12 @@ namespace ShadowProtocol
             NewMask = run & ~saved;
 
             float best = BestTime;
+            FirstRecord = best <= 0f; // 2026-12-27 Fable 9차 8번: 첫 기록이면 「갱신」이 아니라 「첫 기록」
             NewBestTime = best <= 0f || gm.Elapsed < best;
             int g = Array.IndexOf(GradeOrder, gm.Grade);
             NewBestGrade = g > PlayerPrefs.GetInt(KeyBestGrade, -1);
 
-            Debug.Log($"[Challenges] 이번 판 {Count(run)}/{All.Length}(새로 {Count(NewMask)}) 쪽지 {PuzzleState.NotesRead.Count}/{notesTotal} 휘파람 유인 {WhistleLures} 결말 비트 {endings} 밤 비트 {tones} 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts}");
+            Debug.Log($"[Challenges] 이번 판 {Count(run)}/{All.Length}(새로 {Count(NewMask)}) 쪽지 {PuzzleState.NotesFound.Count}(힌트 {PuzzleState.Hinted.Count})/{notesTotal} 휘파람 유인 {WhistleLures} 결말 비트 {endings} 밤 비트 {tones} 죽임 {KillLedger.Kills} 기절 {KillLedger.Knockouts}");
             if (Testing) return;
             PlayerPrefs.SetInt(KeyMask, saved | run);
             PlayerPrefs.SetInt(KeyEndings, endings);

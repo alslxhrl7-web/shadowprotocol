@@ -87,6 +87,20 @@ namespace ShadowProtocol
         public bool IsMoving { get; private set; }
         /// <summary>이번 프레임 이동 입력이 있는지(2026-12-13: 출발·멈춤 동작 거리 맞추기 — CharacterAnimDriver)</summary>
         public bool HasMoveInput { get; private set; }
+        // 2026-12-27 1차 실행판 확인 3/40_1 「경비실 문짝 모서리에서 제자리걸음」 진단: 씬 · 실행 중 충돌체 어디에도 문 옆을 막는 것이 없어 원인을 못 찾았다
+        // → 옆으로 막는 충돌체(경사 50° 넘는 면)를 기록해 사람플레이 기록 txt에 「막은 것」으로 남긴다(게임 동작은 바꾸지 않음)
+        /// <summary>마지막으로 옆에서 막은 충돌체 경로 · 닿은 점 · 면 방향, 그 시각(Time.time)</summary>
+        public string LastBlockName { get; private set; } = "";
+        public Vector3 LastBlockPoint { get; private set; }
+        public Vector3 LastBlockNormal { get; private set; }
+        public float LastBlockTime { get; private set; } = -99f;
+        void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (hit.collider == null || hit.normal.y > 0.64f) return; // 바닥 · 완만한 경사는 막은 것이 아니다
+            var t = hit.collider.transform;
+            LastBlockName = (t.parent != null ? t.parent.name + "/" : "") + t.name + " (" + hit.collider.GetType().Name + (hit.collider.isTrigger ? ", trigger" : "") + ")";
+            LastBlockPoint = hit.point; LastBlockNormal = hit.normal; LastBlockTime = Time.time;
+        }
         /// <summary>이번 프레임 입력 방향(월드, 길이 ≤ 1)</summary>
         public Vector3 MoveDir { get; private set; }
         /// <summary>2026-12-13 회전 동작(CharacterAnimDriver): 0 없음, 1 제자리 돌기(이동 멈춤, 몸 방향은 드라이버가 돌림), 2 걸으며 꺾기(이동 방향 = 몸 방향)</summary>
@@ -137,16 +151,74 @@ namespace ShadowProtocol
             cam = Camera.main;
             // 2026-12-25 Fable 블라인드 평가 2번 「앉아 걷기 ≥ 1.2m/s」: 설정 1.2에서 실측 1.15m/s(가속 포함)였다 → 1.3(실측 1.2 넘게). 씬 저장값을 여기서 덮는다
             crouchSpeed = Mathf.Max(crouchSpeed, CrouchSpeedMin);
+            // 2026-12-26 Fable 5차 5번 「걷기 0.75~1 · 앉아 걷기 0.85m/s로 느림, 권장 걷기 2.5 · 앉아 1.5, 출발 가속 빠르게」: 씬 저장값(걷기 1.7 · 가속 8/6)을 여기서 덮는다
+            walkSpeed = Mathf.Max(walkSpeed, WalkSpeedMin);
+            walkAccel = Mathf.Max(walkAccel, WalkAccelMin); crouchAccel = Mathf.Max(crouchAccel, CrouchAccelMin);
             // 2026-12-25 Fable 2차 7번 「주인공 키를 경비의 90% 이상(실측 후)」: 실측 머리뼈 높이 주인공 1.50m · 경비 1.70m = 88% → 모델만 3.5% 키운다(1.55m = 91%). 충돌체 · 카메라 높이는 그대로
             var heroAnim = GetComponentInChildren<Animator>();
             if (heroAnim != null && heroAnim.transform != transform && heroAnim.transform != visual) heroAnim.transform.localScale *= HeroScale;
         }
         public const float HeroScale = 1.035f;
-        public const float CrouchSpeedMin = 1.35f; // 2026-12-25 Fable 2차 9번: 1.3 → 1.35(순찰 상한 GuardAI.PatrolSpeedMax 1.48의 91%)
+        public const float WalkSpeedMin = 2.3f, WalkAccelMin = 14f, CrouchAccelMin = 12f;
+        public const float CrouchSpeedMin = 1.5f; // 2026-12-25 Fable 2차 9번: 1.3 → 1.35, 2026-12-26 Fable 5차 5번: 1.35 → 1.5
+
+        // 2026-12-27 Fable 9차 1번 「맵 아래로 끝없이 떨어짐」 안전장치: 땅을 딛고 선 자리를 0.4초마다 적어 두고,
+        // 높이가 가장 낮은 바닥(y 0)보다 5m 넘게 내려가면 떨어지기 약 1초 전 자리로 되돌린다
+        public const float FallKillY = -5f;
+        const float SafeMinY = -0.4f;
+        public static int FallResets;
+        public static Vector3 LastFallFrom, LastFallTo;
+        readonly Vector3[] safePos = new Vector3[8];
+        readonly float[] safeTime = new float[8];
+        int safeHead, safeCount;
+        float safeSampleT, lastGroundedT;
+        Vector3 anySafe; bool hasAnySafe;
+
+        void FallGuard()
+        {
+            float now = Time.time;
+            bool grounded = cc.isGrounded && !MotionLocked;
+            if (grounded)
+            {
+                lastGroundedT = now;
+                // 같은 날 재시험: 경사판 밑(y -0.8)에 걸려 「땅을 딛음」으로 적힌 자리로 되돌려 다시 떨어지기를 56번 되풀이했다 → 가장 낮은 바닥(y 0) 근처 위만 적는다
+                if (now >= safeSampleT && transform.position.y > SafeMinY)
+                {
+                    safeSampleT = now + 0.4f;
+                    safePos[safeHead] = transform.position; safeTime[safeHead] = now;
+                    safeHead = (safeHead + 1) % safePos.Length; safeCount = Mathf.Min(safeCount + 1, safePos.Length);
+                    anySafe = transform.position; hasAnySafe = true;
+                }
+            }
+            if (transform.position.y >= FallKillY) return;
+            // 땅을 마지막으로 디딘 때보다 1초 앞선 자리(가장자리에서 미끄러지기 전), 없으면 가장 오래된 자리
+            Vector3 to = transform.position; bool found = false; float best = float.NegativeInfinity;
+            for (int i = 0; i < safeCount; i++)
+            {
+                float t = safeTime[i];
+                if (t <= lastGroundedT - 1f && t > best) { best = t; to = safePos[i]; found = true; }
+            }
+            if (!found)
+            {
+                float oldest = float.PositiveInfinity;
+                for (int i = 0; i < safeCount; i++) if (safeTime[i] < oldest) { oldest = safeTime[i]; to = safePos[i]; found = true; }
+            }
+            if (!found) { if (!hasAnySafe) return; to = anySafe; }
+            LastFallFrom = transform.position; LastFallTo = to; FallResets++;
+            bool was = cc.enabled; cc.enabled = false;
+            transform.position = to + Vector3.up * 0.05f;
+            cc.enabled = was;
+            Physics.SyncTransforms();
+            verticalVelocity = 0f; planarVel = Vector3.zero; lastPos = transform.position;
+            safeCount = 0; safeSampleT = 0f;
+            GameManager.Instance?.ShowBanner("발을 헛디뎠다 — 직전 자리로", 2f);
+            Debug.Log($"[ShadowProtocol] 추락 안전장치: {LastFallFrom} → {to}");
+        }
 
         void Update()
         {
             float dt = Time.deltaTime;
+            FallGuard();
             Vector2 input = Vector2.zero;
             bool wantCrouch = false;
             bool wantRun = false;
@@ -227,7 +299,9 @@ namespace ShadowProtocol
             planarVel = Vector3.MoveTowards(planarVel, targetVel, accel * dt);
 
             IsMoving = planarVel.sqrMagnitude > 0.04f || hasInput;
-            IsRunning = runIntent && planarVel.magnitude > walkSpeed * 0.9f;
+            // 2026-12-26 Fable 7차 9번 「달리는 중 상태가 걷기 · 소음 3m」(45_1, 47_2): Shift · 방향을 떼는 순간 몸은 아직 달리는 속도로 미끄러지는데 판정만 바로 걷기로 떨어졌다
+            // → 달리던 중이면 걷기 속도의 1.15배 아래로 느려질 때까지 달리기(소리 · 상태 글자)로 남긴다
+            IsRunning = runIntent ? planarVel.magnitude > walkSpeed * 0.9f : IsRunning && !IsCrouching && planarVel.magnitude > walkSpeed * 1.15f;
             RunHeld = wantRun && hasInput;
 
             // 몸 방향: 조준 중이면 그쪽, 아니면 실제 진행 방향(관성 때문에 호를 그리며 돈다)

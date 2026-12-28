@@ -134,6 +134,8 @@ namespace ShadowProtocol
         /// <summary>동시에 바꿀 수 있는 경비 수: 설정값과 「넘어온 배운 것」 상한(첫째 밤에서 넘어오면 1) 중 작은 것</summary>
         int MaxAdapted => Mathf.Min(maxAdapted, PlayerBehaviorLog.LearnCap);
 
+        /// <summary>시험 기록용: 세 번 쓰러져 잊은 감시 경로 이름(없으면 null)</summary>
+        public static string ForgotRoute;
         void OnPlayBegan()
         {
             // 2026-12-25 Fable 블라인드 평가 4번: 다시 할 때 실패한 판에서 배운 것을 쌓지 않는다(밤 첫 시도 때 기록으로 되돌림). 메뉴에서 고른 판(실제 게임)만
@@ -141,6 +143,16 @@ namespace ShadowProtocol
             {
                 if (!PlayerBehaviorLog.NightSnapshot) PlayerBehaviorLog.TakeNightSnapshot();
                 else { PlayerBehaviorLog.RestoreNightSnapshot(); Debug.Log($"[Director] 다시 시작: 배운 것을 밤 시작 때로 되돌림(감시 {PlayerBehaviorLog.Applied.Count}곳)"); }
+            }
+            // 2026-12-26 Fable 4차 10번: 같은 체크포인트에서 세 번 쓰러지면(세 번째 다시 시작) 배운 것 하나를 잊는다
+            var gmi = GameManager.Instance;
+            if (gmi != null && gmi.StartedFromCheckpoint && CheckpointData.Retries > 0 && CheckpointData.Retries % 3 == 0)
+            {
+                string label = null;
+                string forgot = PlayerBehaviorLog.ForgetOne();
+                if (forgot != null) label = LabelOf(forgot);
+                ForgotRoute = label;
+                if (label != null) { Log($"세 번 쓰러짐: 경비가 {Josa.Eul(label)} 감시하던 것을 풀었다"); Say($"경비가 배운 것 하나를 잊었다: {label} 감시 해제", 4.5f); }
             }
             usedThisAttempt.Clear();
             inRunAdapted = false;
@@ -297,6 +309,7 @@ namespace ShadowProtocol
         void Update()
         {
             if (!GameManager.GameplayActive || player == null) return;
+            if (TutorialStage.Active) return; // 2026-12-27 10차: 기본 조작 연습 동안은 경로 · 머문 곳 · 경보를 배우지 않는다
             float dt = Time.deltaTime;
             Vector3 pos = player.transform.position;
 
@@ -374,6 +387,7 @@ namespace ShadowProtocol
 
         void OnStateChanged(GuardAI g, GuardState prev, GuardState next)
         {
+            if (TutorialStage.Active) return;
             if (next == GuardState.Alert && GameManager.GameplayActive)
             {
                 alertEpisode = true;
@@ -411,6 +425,7 @@ namespace ShadowProtocol
 
         public void OnAlertShared(GuardAI from, Vector3 pos, int heard)
         {
+            if (TutorialStage.Active) return; // 연습 상대의 무전은 없다
             Say($"[무전] {from.callSign}: 침입자 발견! {ZoneName(pos)}. 마지막 위치 공유" + (heard > 0 ? $" ({heard}명 수신)" : ""), 3.5f);
             var drv = from.GetComponentInChildren<CharacterAnimDriver>();
             if (drv != null) drv.Talk(2f);
@@ -418,6 +433,7 @@ namespace ShadowProtocol
 
         void OnKnockedOut(GuardAI g)
         {
+            if (TutorialStage.Active) return; // 연습 상대의 무전 확인은 하지 않는다
             if (!pendingChecks.Contains(g)) pendingChecks.Add(g);
             Log($"{(g.IsDead ? "죽음" : "기절")}: {g.callSign}, {ZoneName(g.transform.position)}에서 — {koCheckDelay:0}초 뒤 무전 확인 예정");
         }
@@ -459,7 +475,8 @@ namespace ShadowProtocol
 
         void OnBodyFound(GuardAI finder, GuardAI body)
         {
-            AlarmUntil = Time.time + alarmDuration;
+            if (TutorialStage.Active) return;
+            AlarmUntil = Time.time + Mathf.Max(alarmDuration, GuardAI.BodySearchSeconds); // 2026-12-26 Fable 5차 3번: 「경보 발령」 표시도 수색이 이어지는 동안
             int n = 0;
             // 2026-12-25 Fable 3차 3번 「마지막 위치 주변을 둘씩 뒤지기」: 경보 반경 안 경비는 모두 40초 이상 수색, 반경 안에 아무도 없으면 가장 가까운 경비(40m 안) 한 명이 짝으로 온다
             GuardAI partner = null; float best = 40f * 40f;
@@ -499,7 +516,7 @@ namespace ShadowProtocol
             if (!NavMesh.SamplePosition(p, out NavMeshHit hit, 1.5f, NavMesh.AllAreas)) return null;
             coverClaims[best] = Time.time + 12f;
             if (loggedCoverSearch.Add(best))
-                Log($"수색: {Josa.I(guard.callSign)} 자주 숨던 엄폐물 '{best}'({PlayerBehaviorLog.CoverSeconds[best]:0}초)부터 확인");
+                Log($"수색: {Josa.I(guard.callSign)} 네가 자주 숨던 {CoverLabel(best, p)} 뒤부터 확인({PlayerBehaviorLog.CoverSeconds[best]:0}초 숨어 있던 곳)"); // 2026-12-26 Fable 4차 10번: 내부 이름(Container_Y3) 대신 사람 말로
             return hit.position;
         }
 
@@ -515,12 +532,21 @@ namespace ShadowProtocol
         /// <summary>보안 장치 경보(레이저 등): 사이렌 + 무전 자막</summary>
         public void RaiseAlarm(Vector3 pos, string radio)
         {
-            AlarmUntil = Time.time + alarmDuration;
+            AlarmUntil = Mathf.Max(AlarmUntil, Time.time + alarmDuration); // 2026-12-26 Fable 6차 7번: 이어진 경보가 시체 경보(90초)를 줄이지 않게
             Say(radio, 4f);
             Log($"보안 경보: {ZoneName(pos)}");
             alertEpisode = true;
             alertPos = pos;
             calmTimer = 0f;
+        }
+
+        /// <summary>엄폐물 내부 이름(Container_Y3 등)을 화면에 쓸 말로: 「야드 북쪽 컨테이너」</summary>
+        static string CoverLabel(string n, Vector3 at)
+        {
+            string k = n ?? "";
+            string kind = k.StartsWith("Container") ? "컨테이너" : k.Contains("Crate") || k.Contains("Box") ? "상자" : k.Contains("Pallet") ? "팔레트"
+                : k.Contains("Shelf") || k.Contains("Rack") ? "선반" : k.Contains("Desk") ? "책상" : k.Contains("Forklift") ? "지게차" : k.Contains("Barrel") || k.Contains("Drum") ? "드럼통" : "엄폐물";
+            return ZoneName(at) + " " + kind;
         }
 
         public static string ZoneName(Vector3 p)

@@ -197,6 +197,7 @@ namespace ShadowProtocol.EditorTools
                     R.AddBlendShapeFrame(right ? "PistolSupport" : "PistolGrip", 100f, dv, dn, null);
                 }
                 R.bounds = src.bounds; if (old == null) AssetDatabase.CreateAsset(R, path); else EditorUtility.SetDirty(R);
+                ShadowProtocolHeroFingerprint.SaveGuard(name, src, R); // 2026-12-27: 실행판 전 검사가 이 지문과 지금 경비 fbx 몸을 비교한다
                 Debug.Log($"[권총] 손 메시 {R.name}: 지운 삼각형 {cut}, 잘라 남긴 것 {clip}, 새 손 삼각형 {hand.Count / 3}, 정점 {n0} → {P.Count}");
             }
         }

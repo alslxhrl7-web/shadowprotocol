@@ -33,10 +33,10 @@ ModelImporter:
     clipAnimations:
     - serializedVersion: 16
       name: StandStab
-      takeName: StandStab
+      takeName: Scene
       internalID: 587501584148915440
       firstFrame: 0
-      lastFrame: 46
+      lastFrame: 69
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

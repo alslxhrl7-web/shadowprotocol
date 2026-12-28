@@ -32,7 +32,8 @@ namespace ShadowProtocol
 
         void Update()
         {
-            if (!GameManager.GameplayActive || player == null) { basicsChecked = false; return; } // 타이틀로 나갔다 다시 들어오면 밤이 바뀌었을 수 있다
+            if (!GameManager.GameplayActive || player == null) { basicsChecked = false; return; }
+            if (TutorialStage.Active) return; // 2026-12-27 10차: 기본 조작 연습 중에는 상황 도움말을 띄우지 않는다(연습이 끝나면 배운 것은 본 것으로 표시) // 타이틀로 나갔다 다시 들어오면 밤이 바뀌었을 수 있다
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 싸우는 중엔 새 도움말을 띄우지 않는다
             if (!basicsChecked)
             {

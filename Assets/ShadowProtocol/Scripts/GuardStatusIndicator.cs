@@ -34,6 +34,7 @@ namespace ShadowProtocol
         Material orbMat;
         Material barMat;
         Vector3 labelBaseScale = Vector3.one;
+        const float LabelBright = 0.45f; // 2026-12-26 Fable 6차 4번: 0.6 → 0.45(밝기 낮춤)
 
         void Start()
         {
@@ -56,6 +57,9 @@ namespace ShadowProtocol
                 if (label != null) label.text = "";
                 if (orb != null) orb.enabled = false;
                 if (bar != null) bar.gameObject.SetActive(false);
+                // 2026-12-26 Fable 4차 4번 「숨통 끊기 뒤 분홍 막대 · 검은 빈 막대가 허공에 남음」: 자세 막대 · 체력 바탕도 숨긴다
+                if (postureBar != null) postureBar.gameObject.SetActive(false);
+                if (barBack != null) barBack.gameObject.SetActive(false);
                 UpdateBloodPool();
                 return;
             }
@@ -81,7 +85,12 @@ namespace ShadowProtocol
                 var cs = CombatSettings.Current;
                 // 2026-12-25 Fable 2차 3번: 예고 처음엔 「!」, 내려치기 0.4초 전부터 크고 노랗게 번쩍이는 「!!」(이때 우클릭 = 쳐내기)
                 bool signal = windup && guard.Combat.ParrySignal;
-                if (windup) { text = signal ? "!!" : "!"; c = signal ? Color.Lerp(new Color(1f, 0.93f, 0.35f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)) : new Color(1f, 0.5f, 0.3f); }
+                // 2026-12-27 1차 실행판 확인 1/28_6 · 2/3_5 「예고 !!가 흰빛 · 크림색」: 쳐내기 신호가 노랑 ↔ 흰색으로 깜박여 밤 노출에서 크림색으로 보였고 강공격 「!!!」와 헷갈렸다
+                // → 쳐내기 「!!」는 진한 노랑(흰색 섞지 않음), 강공격 「!!!」는 진한 빨강 ↔ 조금 밝은 빨강(분홍 · 흰빛 없이)
+                if (windup) { text = signal ? "!!" : "!"; c = signal ? Color.Lerp(new Color(1f, 0.78f, 0.05f), new Color(1f, 0.92f, 0.2f), 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)) : new Color(1f, 0.5f, 0.3f); }
+                // 2026-12-27 Fable 9차 3번: 강공격 예고는 빨간 「!!!」(막기 · 쳐내기 안 됨 → 구르기)
+                bool heavySig = windup && guard.Combat.HeavySignal;
+                if (heavySig) { text = "!!!"; c = Color.Lerp(new Color(1f, 0.04f, 0.02f), new Color(1f, 0.22f, 0.12f), 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); signal = true; }
                 // 2026-12-13 사용자 지시: 등 뒤에 들어서면 바로 머리 위에 암살 키를 띄운다(화면 아래 안내와 함께)
                 if (tools == null) tools = FindAnyObjectByType<PlayerTools>();
                 bool mark = !fight && tools != null && (tools.TakedownTarget == guard || (tools.TakedownTarget == null && tools.AirTarget == guard));
@@ -92,7 +101,8 @@ namespace ShadowProtocol
                 if (finish) { text = "▼"; c = new Color(1f, 0.42f, 0.36f); mark = true; }
                 SetLabelFont(text);
                 label.text = text;
-                label.color = c;
+                // 2026-12-26 Fable 5차 8번 「막대 위 원뿔 도형이 무엇인지 모름」: 밤 화면 노출에서 빛나지 않는 글자가 번져 「!」가 원뿔처럼 뭉개졌다 → 밝기를 낮춰 모양이 남게
+                label.color = new Color(c.r * LabelBright, c.g * LabelBright, c.b * LabelBright, 1f);
                 float pulse = mark ? 1.15f + 0.1f * Mathf.Sin(Time.time * 9f) : signal ? 1.7f : windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
                 float grow = fight || mark ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
                 label.transform.localScale = labelBaseScale * grow * pulse;
@@ -110,7 +120,7 @@ namespace ShadowProtocol
             if (orbMat != null)
             {
                 SPRender.SetColor(orbMat, c);
-                SPRender.SetEmission(orbMat, c * 0.6f); // 2026-12-25 Fable 3차 8번 「번짐 절반 이하」: 1.5 → 0.6
+                SPRender.SetEmission(orbMat, Color.black); // 2026-12-26 Fable 5차 8번 「막대가 빛 번짐으로 뭉개짐 → 번짐 끄기」: 0.6 → 0(바탕색만)
             }
 
             UpdatePostureBar(fight);
@@ -128,10 +138,35 @@ namespace ShadowProtocol
                 bar.gameObject.SetActive(fight || (guard.Suspicion > 0.01f && s != GuardState.Alert));
                 if (barMat != null)
                 {
-                    SPRender.SetColor(barMat, c);
-                    SPRender.SetEmission(barMat, c * 0.35f); // 2026-12-25 Fable 3차 8번: 체력 막대 발광 1 → 0.35(번짐 절반 이하, 색은 바탕색으로 그대로 보인다)
+                    SPRender.SetColor(barMat, c * BarBright); // 2026-12-26 Fable 6차 4번 「밝기 낮춤」
+                    SPRender.SetEmission(barMat, Color.black); // 2026-12-26 Fable 5차 8번: 발광 끔(색은 바탕색으로 그대로 보인다)
                 }
             }
+            ApplyScreenCap();
+        }
+
+        /// <summary>
+        /// 2026-12-26 Fable 6차 4번 「머리 위 막대 · !/? 가 가까이서 화면 1/3을 덮음」(39, 65_2, 69): 표시 전체(가장 넓은 전투 막대 기준)가
+        /// 화면 너비의 MaxScreenWidth를 넘지 않게 카메라 거리에 맞춰 줄인다(멀리서는 그대로).
+        /// </summary>
+        public const float MaxScreenWidth = 0.12f, BarBright = 0.7f;
+        void ApplyScreenCap()
+        {
+            if (cam == null || bar == null) return;
+            float depth = Mathf.Max(0.05f, Vector3.Dot(bar.position - cam.transform.position, cam.transform.forward));
+            float viewW = 2f * depth * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * Mathf.Max(0.5f, cam.aspect);
+            float k = Mathf.Min(1f, MaxScreenWidth * viewW / (barWidth * 1.4f + 0.06f));
+            if (k >= 0.999f) return;
+            Vector3 kk = new Vector3(k, k, 1f);
+            bar.localScale = Vector3.Scale(bar.localScale, kk);
+            if (barBack != null) barBack.localScale = Vector3.Scale(barBack.localScale, kk);
+            if (postureBar != null)
+            {
+                postureBar.localScale = Vector3.Scale(postureBar.localScale, kk);
+                postureBar.localPosition = bar.localPosition + Vector3.down * (0.16f * k);
+            }
+            if (label != null) label.transform.localScale *= k;
+            if (orb != null) orb.transform.localScale *= k;
         }
 
         // 한글 안내(「[E] 암살」 등)는 원래 글꼴(LegacyRuntime, 한글 없음)로 안 보일 수 있다 → 한글이 든 글일 때만 OS 한글 글꼴로
@@ -195,7 +230,7 @@ namespace ShadowProtocol
             postureBar.localPosition = bar.localPosition + Vector3.down * 0.16f;
             if (cam != null) postureBar.rotation = cam.transform.rotation;
             Color pc = gc.Broken ? Color.Lerp(new Color(1f, 0.42f, 0.36f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 14f)) : new Color(1f, 0.78f, 0.25f);
-            if (postureMat != null) { SPRender.SetColor(postureMat, pc); SPRender.SetEmission(postureMat, pc * 0.35f); } // 3차 8번
+            if (postureMat != null) { SPRender.SetColor(postureMat, pc); SPRender.SetEmission(postureMat, Color.black); } // 5차 8번: 발광 끔
         }
 
         /// <summary>몸이 바닥에 누워 「멈춘」 뒤 그 몸 아래에 웅덩이를 한 번 만든다.
@@ -210,6 +245,7 @@ namespace ShadowProtocol
         {
             if (Time.time < guard.KnockedOutTime + guard.FallDelay) return;
             bool dead = guard.IsDead;
+            if (!dead) return; // 2026-12-26 Fable 7차 8번 「기절한 경비 밑 피 웅덩이(32_3) 없앰」: 기절은 피를 흘리지 않는다
             if (dead ? bigPoolDone : smallPoolDone) return;
 
             if (!bonesLooked)

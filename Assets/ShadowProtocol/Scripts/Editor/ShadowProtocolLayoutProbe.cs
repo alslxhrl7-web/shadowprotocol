@@ -1029,6 +1029,418 @@ namespace ShadowProtocol.EditorTools
             CheckpointData.Clear(); KillLedger.Reset();
         }
 
+        // ================= 2026-12-26 Fable 4차 고침 확인 =================
+        static void Warp(GuardAI g, Vector3 p)
+        {
+            if (UnityEngine.AI.NavMesh.SamplePosition(p, out var h, 1.5f, UnityEngine.AI.NavMesh.AllAreas)) p = h.position;
+            var ag = g.GetComponent<UnityEngine.AI.NavMeshAgent>(); if (ag != null && ag.enabled && ag.isOnNavMesh) ag.Warp(p); else g.transform.position = p;
+        }
+        static Vector3 OnNav(Vector3 p) => UnityEngine.AI.NavMesh.SamplePosition(p, out var h, 1.5f, UnityEngine.AI.NavMesh.AllAreas) ? h.position : p;
+        static GuardAI PistolGuard(GuardAI not = null) { foreach (var g in GuardAI.All) if (g != null && g != not && !g.IsKnockedOut && g.GetComponent<GuardPistol>() != null) return g; return null; }
+
+        public static IEnumerable<float> FixFour()
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            GameUI Ui() => UnityEngine.Object.FindAnyObjectByType<GameUI>();
+            object UiField(string n) { var ui = Ui(); return ui == null ? null : typeof(GameUI).GetField(n, flags)?.GetValue(ui); }
+            string UiText(string n) => (UiField(n) as UnityEngine.UI.Text)?.text ?? "(없음)";
+
+            // ---- 1번: 경비 2명(봉 1 + 권총 1)에게 가만히 맞기 ----
+            Fight = true;
+            foreach (var x in Night(1, "1번 피해: 봉 경비 1명(1.4m) + 권총 경비 1명(7m)이 동시에 공격, 주인공은 가만히 맞음(최대 15초)")) yield return x;
+            Fight = true; yield return 1f;
+            {
+                var pc = PlayerCombat.Instance;
+                var gun = PistolGuard(); GuardAI mel = null;
+                foreach (var g in GuardAI.All) if (g != null && g != gun && !g.IsKnockedOut && g.GetComponent<GuardPistol>() == null) { mel = g; break; }
+                if (mel == null) foreach (var g in GuardAI.All) if (g != null && g != gun) { mel = g; break; }
+                var all1 = new List<GuardAI>(GuardAI.All); foreach (var g in all1) if (g != null && g != gun && g != mel) g.enabled = false;
+                Vector3 c = mel.transform.position, f = Flat(mel.transform.forward).normalized;
+                Vector3 pp = OnNav(c + f * 1.4f); Put(pp.x, pp.z, false); pl.transform.rotation = Quaternion.LookRotation(-f);
+                if (gun != null) Warp(gun, pp + Vector3.Cross(Vector3.up, f) * 7f);
+                yield return 0.2f;
+                mel.JoinCombat(pl.transform.position); if (gun != null) gun.JoinCombat(pl.transform.position);
+                float t0 = Time.time, last = pc.Health; string row = "";
+                while (Time.time - t0 < 15f && pc.Health > 0f)
+                {
+                    if (pc.Health < last - 0.01f) { row += FormattableString.Invariant($" {Time.time - t0:0.00}초 {pc.LastHitKind} → {pc.Health:0}"); last = pc.Health; }
+                    yield return 0.02f;
+                }
+                L(FormattableString.Invariant($"1번 결과: 봉 {mel.name}, 권총 {(gun != null ? gun.name : "없음")}, 맞은 {pc.HitsTaken}번, 가장 짧은 맞은 간격 {pc.MinHitGap:0.00}초(목표 ≥0.8), 한 방 최대 {pc.MaxHitDamage:0}(목표 ≤20), 남은 체력 {pc.Health:0}, 걸린 시간 {Time.time - t0:0.0}초"));
+                L("1번 맞은 기록:" + row);
+                foreach (var g in all1) if (g != null) g.enabled = true;
+            }
+            Fight = false;
+
+            // ---- 2번: 발각 단계 ----
+            foreach (float d in new[] { 4.5f, 7f })
+            {
+                foreach (var x in Night(1, $"2번 발각: 경비 정면 {d}m에 앉아 있기(다른 경비 멈춤)")) yield return x;
+                yield return 1f;
+                var g = G("Guard_Vault") ?? G("Guard_Yard");
+                var others = new List<GuardAI>(GuardAI.All); foreach (var o in others) if (o != null && o != g) o.enabled = false;
+                var agent = g.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                Vector3 at = OnNav(g.transform.position + Flat(g.transform.forward).normalized * d);
+                Put(at.x, at.z, true); yield return 0.3f;
+                float a = Time.time, seen = -1f, susp = -1f, warn = -1f, edge = -1f, full = -1f; var ui = Ui();
+                while (Time.time - a < 14f)
+                {
+                    if (agent != null && agent.isOnNavMesh) agent.isStopped = true;
+                    g.transform.rotation = Quaternion.LookRotation(Flat(pl.transform.position - g.transform.position));
+                    float now = Time.time - a;
+                    if (seen < 0f && g.CanSeePlayer) seen = now;
+                    if (susp < 0f && g.State == GuardState.Suspicious) susp = now;
+                    if (warn < 0f && g.SpotWarning) warn = now;
+                    if (edge < 0f && ui != null && ui.SpotEdgeOn) edge = now;
+                    if (g.State == GuardState.Alert) { full = now; break; }
+                    yield return 0.02f;
+                }
+                L(FormattableString.Invariant($"2번 {d}m: 처음 봄 {seen:0.00}초, 「?」 {susp:0.00}초, 테두리 경고(경비) {warn:0.00}초 · 화면 {edge:0.00}초, 경보 {full:0.00}초 → 「?」 머문 {(full >= 0f && susp >= 0f ? full - susp : -1f):0.00}초(목표 ≥2), 경고 뒤 경보까지 {(full >= 0f && warn >= 0f ? full - warn : -1f):0.00}초(목표 ≥0.5), 0→100% {(full >= 0f && seen >= 0f ? full - seen : -1f):0.00}초, 밝기 {pl.Brightness:0.00}"));
+                foreach (var o in others) if (o != null) o.enabled = true;
+            }
+
+            // ---- 3번: 휘파람 ----
+            foreach (int mode in new[] { 0, 1 })
+            {
+                foreach (var x in Night(1, mode == 0 ? "3번 휘파람 ①: 초소 경비 등 뒤 6m에서 불고 바로 12m 물러나 숨음" : "3번 휘파람 ②: 등 뒤 6m에서 불고 그 자리에 앉아 있음")) yield return x;
+                yield return 1f;
+                var g = G("Guard_Vault") ?? G("Guard_Yard");
+                var others = new List<GuardAI>(GuardAI.All); foreach (var o in others) if (o != null && o != g) o.enabled = false;
+                Vector3 back = -Flat(g.transform.forward).normalized;
+                Vector3 p = OnNav(g.transform.position + back * 6f); Put(p.x, p.z, true); pl.transform.rotation = Quaternion.LookRotation(-back); yield return 0.5f;
+                bool blew = StealthSkills.Instance != null && StealthSkills.Instance.Whistle();
+                if (mode == 0) { Vector3 q = OnNav(p + back * 12f); Put(q.x, q.z, true); }
+                float t0 = Time.time, maxS = 0f, firstSee = -1f, alert = -1f, lookStart = -1f, lookEnd = -1f; string states = "";
+                GuardState prev = g.State;
+                while (Time.time - t0 < 16f)
+                {
+                    float now = Time.time - t0;
+                    maxS = Mathf.Max(maxS, g.Suspicion);
+                    if (firstSee < 0f && g.CanSeePlayer) firstSee = now;
+                    if (lookStart < 0f && g.IsLookingAround && g.State == GuardState.Suspicious) lookStart = now;
+                    if (lookStart >= 0f && lookEnd < 0f && g.State == GuardState.Patrol) lookEnd = now;
+                    if (g.State != prev) { states += FormattableString.Invariant($" {now:0.0}초 {g.State}"); prev = g.State; }
+                    if (g.State == GuardState.Alert) { alert = now; break; }
+                    if (mode == 0 && lookEnd >= 0f) break;
+                    yield return 0.05f;
+                }
+                L(FormattableString.Invariant($"3번 {(mode == 0 ? "①" : "②")}: 불림 {blew}, 들은 경비 {StealthSkills.LastWhistleHeard}명, 의심 최대 {maxS * 100f:0}%, 상태 변화:{states}, 처음 봄 {firstSee:0.0}초, 경보 {alert:0.0}초(봄→경보 {(alert >= 0f && firstSee >= 0f ? alert - firstSee : -1f):0.0}초, 목표 ≥2), 둘러보기 {lookStart:0.0}~{lookEnd:0.0}초({(lookEnd >= 0f && lookStart >= 0f ? lookEnd - lookStart : -1f):0.0}초, 목표 3~4)"));
+                foreach (var o in others) if (o != null) o.enabled = true;
+            }
+
+            // ---- 4번 · 7번: 무너진 경비에게 베기 중 E → 숨통 끊기로 통일, 쓰러진 뒤 막대 ----
+            Fight = true;
+            foreach (var x in Night(1, "4·7번: 경비를 3대 베어 무너뜨린 뒤 베기를 휘두르는 중에 E")) yield return x;
+            Fight = true; yield return 1f;
+            {
+                var pc = PlayerCombat.Instance;
+                var g = G("Guard_Yard") ?? G("Guard_West");
+                var all4 = new List<GuardAI>(GuardAI.All); foreach (var o in all4) if (o != null && o != g) o.enabled = false;
+                Vector3 f = Flat(g.transform.forward).normalized; Vector3 pp = OnNav(g.transform.position + f * 1.3f);
+                Put(pp.x, pp.z, false); pl.transform.rotation = Quaternion.LookRotation(-f); yield return 0.2f;
+                g.JoinCombat(pl.transform.position); yield return 1.2f;
+                for (int i = 0; i < g.Combat.HitsToKnockout && !g.Combat.Broken; i++) { g.Combat.TakeHit(40f); yield return 0.5f; } // 8차: 무너지는 횟수 3 → 5(방호복 6)
+                L($"무너짐 {g.Combat.Broken}, 숨통 끊기 가능 {g.Combat.Finishable}, 대상 {(pc.FinisherTarget != null ? pc.FinisherTarget.name : "없음")}");
+                int k0 = KillLedger.Kills, ko0 = KillLedger.Knockouts;
+                pl.transform.rotation = Quaternion.LookRotation(Flat(g.transform.position - pl.transform.position));
+                pc.VirtualAttack = true; yield return 0.06f;
+                bool swinging = pc.Attacking; pc.VirtualFinisher = true; yield return 3.5f;
+                L($"7번 결과: E 누를 때 베는 중 {swinging}, 베기 → 숨통 끊기로 바꿈 {pc.FinisherRedirects}번, 죽인 +{KillLedger.Kills - k0} · 기절 +{KillLedger.Knockouts - ko0}, 경비 죽음 {g.IsDead} 쓰러짐 {g.IsKnockedOut}");
+                var ind = g.GetComponent<GuardStatusIndicator>() ?? g.GetComponentInChildren<GuardStatusIndicator>();
+                string bars = "";
+                if (ind != null) foreach (var t in ind.GetComponentsInChildren<Transform>(true)) if (t.name == "PostureBar" || t.name == "HealthBack" || t.name.Contains("Bar")) bars += $" {t.name}:{(t.gameObject.activeInHierarchy ? "보임" : "숨김")}";
+                L("4번 결과: 쓰러진 경비 머리 위 막대 —" + (bars.Length > 0 ? bars : " (막대 없음)"));
+                foreach (var o in all4) if (o != null) o.enabled = true;
+            }
+            Fight = false;
+
+            // ---- 6번: 기록판 근처 안내 ----
+            foreach (var x in Night(1, "6번 기록판: 7m 떨어져 서서 안내 글 · 빛 강조, 뒤돌아 화살표 방향")) yield return x;
+            yield return 1f;
+            {
+                var obj = UnityEngine.Object.FindAnyObjectByType<ChapterObjective>();
+                GuardAI.IgnorePlayer = true;
+                if (obj == null) L("목표 없음");
+                else
+                {
+                    Vector3 o = obj.transform.position; Vector3 best = o; bool got = false;
+                    for (int k = 0; k < 16 && !got; k++)
+                    {
+                        Vector3 q = o + Quaternion.Euler(0f, k * 22.5f, 0f) * Vector3.forward * 7f;
+                        if (UnityEngine.AI.NavMesh.SamplePosition(q, out var h, 0.6f, UnityEngine.AI.NavMesh.AllAreas) && Mathf.Abs(Flat(h.position - o).magnitude - 7f) < 1f) { best = h.position; got = true; }
+                    }
+                    Put(best.x, best.z, false); pl.transform.rotation = Quaternion.LookRotation(Flat(o - best)); var tc = Tc(); if (tc != null) tc.SnapBehindPlayer(); yield return 1.2f;
+                    var ui = Ui();
+                    L($"6번 앞: 거리 {Flat(o - pl.transform.position).magnitude:0.0}m, 바로 근처 {ui.GoalClose}, 빛 강조 렌더러 {StealthSkills.GoalGlowCount}개(자리 {(StealthSkills.GoalGlowAt.HasValue ? "있음" : "없음")}), 목표 칸 「{UiText("objectiveText").Replace("\n", " / ")}」");
+                    pl.transform.rotation = Quaternion.LookRotation(Flat(pl.transform.position - o)); if (tc != null) tc.SnapBehindPlayer(); yield return 1.0f;
+                    var arrow = UiField("goalArrowRt") as RectTransform; var cam = Camera.main;
+                    Vector3 to = Flat(o - cam.transform.position); Vector3 cf = Flat(cam.transform.forward).normalized, cr = Flat(cam.transform.right).normalized;
+                    float want = Mathf.Atan2(Vector3.Dot(to, cf), Vector3.Dot(to, cr)) * Mathf.Rad2Deg - 90f;
+                    L(FormattableString.Invariant($"6번 뒤돌아: 화살표 보임 {(arrow != null && arrow.gameObject.activeInHierarchy)}, 화살표 각 {(arrow != null ? arrow.localEulerAngles.z : -1f):0}° / 실제 목표 방향 {Mathf.Repeat(want, 360f):0}° (0 = 위 · 앞, 180 = 아래 · 뒤), 목표 칸 「{UiText("objectiveText").Replace("\n", " / ")}」"));
+                }
+                GuardAI.IgnorePlayer = false;
+            }
+
+            // ---- 9번: 권총 경비 10m · 경보 중 혼잣말 ----
+            foreach (var x in Night(1, "9번: 경보 상태 권총 경비 10m 앞에 서 있기 15초 · 경보 중 혼잣말 자막")) yield return x;
+            yield return 1f;
+            {
+                var gun = PistolGuard();
+                if (gun == null) L("권총 경비 없음");
+                else
+                {
+                    var all9 = new List<GuardAI>(GuardAI.All); foreach (var o in all9) if (o != null && o != gun) o.enabled = false;
+                    var pc = PlayerCombat.Instance;
+                    Vector3 p = OnNav(gun.transform.position + Flat(gun.transform.forward).normalized * 10f); Put(p.x, p.z, false);
+                    gun.JoinCombat(pl.transform.position); yield return 0.6f;
+                    GuardDirector.Say("<color=#9FB4C8>시험 경비</color>  <i>(혼잣말)</i> 시험용 혼잣말 한 줄", 4f); yield return 0.8f;
+                    bool shown = UiText("radioText").Contains("시험용 혼잣말");
+                    float t0 = Time.time, first = Flat(gun.transform.position - pl.transform.position).magnitude, minD = first; string row = "";
+                    while (Time.time - t0 < 15f) { yield return 1f; if (pc != null) typeof(PlayerCombat).GetProperty("Health").GetSetMethod(true)?.Invoke(pc, new object[] { 100f }); float dd = Flat(gun.transform.position - pl.transform.position).magnitude; minD = Mathf.Min(minD, dd); row += FormattableString.Invariant($" {Time.time - t0:0}:{dd:0.0}{(gun.GetComponent<GuardPistol>().IsDrawn ? "총" : "")}{(gun.Combat.Engaged ? "근접" : "")}"); }
+                    L(FormattableString.Invariant($"9번 결과: {gun.name} 처음 {first:0.0}m → 15초 안 가장 가까이 {minD:0.0}m (목표 10초 안에 다가옴) |{row}"));
+                    L($"9번 혼잣말: 경보 중 혼잣말 자막 {(shown ? "나옴(문제)" : "안 나옴")}, 경보 {GuardAI.AnyAlerted}");
+                    foreach (var o in all9) if (o != null) o.enabled = true;
+                }
+            }
+
+            // ---- 10번: 실패 화면 문구 · 같은 체크포인트 3번 쓰러짐 ----
+            foreach (var x in Night(1, "10번: 엄폐물 문구 · 같은 체크포인트에서 3번 쓰러지면 배운 것 하나 줄이기", () => PlayerBehaviorLog.Applied.Add("Catwalk"))) yield return x;
+            yield return 1f;
+            {
+                var gd = GuardDirector.Instance; var sg = G("Guard_Yard") ?? G("Guard_Vault");
+                PlayerBehaviorLog.CoverSeconds["Container_Y3"] = 7f; PlayerBehaviorLog.CoverHidePos["Container_Y3"] = sg.transform.position;
+                if (gd != null) gd.PreferredSearchPoint(sg.transform.position, sg);
+                string lastH = PlayerBehaviorLog.History.Count > 0 ? PlayerBehaviorLog.History[PlayerBehaviorLog.History.Count - 1] : "(없음)";
+                L($"10번 문구: 「{lastH}」 — 내부 이름 {(lastH.Contains("Container_") ? "보임(문제)" : "없음")}");
+                L($"10번 시작: 배운 것 {string.Join(",", PlayerBehaviorLog.Applied)}");
+                var cg = G("Guard_Vault") ?? sg;
+                GuardAI.IgnorePlayer = true; Gm.SaveCheckpoint(9902, "시험 자리 4차"); GuardAI.IgnorePlayer = false; yield return 0.3f;
+                for (int i = 1; i <= 3; i++)
+                {
+                    Gm.PlayerCaught(cg); yield return 0.5f;
+                    foreach (var x in Again($"체크포인트에서 다시 {i}번째", false)) yield return x;
+                    L($"  다시 {i}번째: 같은 체크포인트 재시작 {CheckpointData.Retries}번, 배운 것 [{string.Join(",", PlayerBehaviorLog.Applied)}], 잊은 것 {GuardDirector.ForgotRoute ?? "없음"}");
+                    cg = G("Guard_Vault") ?? G("Guard_Yard");
+                }
+                CheckpointData.Clear(); KillLedger.Reset(); GuardDirector.ForgotRoute = null;
+            }
+            L("고침4 끝");
+        }
+
+        // ---------------- 2026-12-26 Fable 5차 수정 확인 ----------------
+        static void Shot5(string name)
+        {
+            var cam = Camera.main; if (cam == null) return;
+            string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Captures", "fix5"); Directory.CreateDirectory(dir);
+            var tex = UiShot.Capture(cam, 1280, 720, 2);
+            File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG()); UnityEngine.Object.DestroyImmediate(tex);
+            L("사진 Captures/fix5/" + name + ".png");
+        }
+
+        public static IEnumerable<float> FixFive()
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            GameUI Ui() => UnityEngine.Object.FindAnyObjectByType<GameUI>();
+            object UiField(string n) { var ui = Ui(); return ui == null ? null : typeof(GameUI).GetField(n, flags)?.GetValue(ui); }
+            string UiText(string n) => (UiField(n) as UnityEngine.UI.Text)?.text ?? "(없음)";
+            Vector3 gate = new Vector3(-36.5f, 0f, -4.4f), board = new Vector3(-29f, 0f, -4.5f);
+
+            // ---- 1번: 근접 경비 3명 · 1명에게 가만히 맞기(사망까지) ----
+            foreach (int n in new[] { 3, 1 })
+            {
+                Fight = true;
+                foreach (var x in Night(1, $"1번 피해: 출입문 안쪽에서 경비 {n}명에게 둘러싸여 가만히 맞음(최대 45초)")) yield return x;
+                Fight = true; yield return 1f;
+                var pc = PlayerCombat.Instance;
+                var mel = new List<GuardAI>();
+                foreach (var nm in new[] { "Guard_Center", "Guard_West", "Guard_Yard", "Guard_Door" }) { var g = G(nm); if (g != null && !g.IsKnockedOut && mel.Count < n) mel.Add(g); }
+                foreach (var g in GuardAI.All) if (g != null && !g.IsKnockedOut && !mel.Contains(g) && mel.Count < n) mel.Add(g);
+                var all1 = new List<GuardAI>(GuardAI.All); foreach (var g in all1) if (g != null && !mel.Contains(g)) g.enabled = false;
+                Vector3 c = OnNav(gate); Put(c.x, c.z, false);
+                for (int i = 0; i < mel.Count; i++) Warp(mel[i], OnNav(c + Quaternion.Euler(0f, i * 120f, 0f) * Vector3.forward * 1.4f));
+                yield return 0.2f;
+                foreach (var g in mel) g.JoinCombat(pl.transform.position);
+                float t0 = Time.time, last = pc.Health, first = -1f; string row = "";
+                while (Time.time - t0 < 45f && pc.Health > 0f)
+                {
+                    if (pc.Health < last - 0.01f) { if (first < 0f) first = Time.time - t0; row += FormattableString.Invariant($" {Time.time - t0:0.00}초 {pc.LastHitKind} → {pc.Health:0}"); last = pc.Health; }
+                    yield return 0.02f;
+                }
+                string names = ""; foreach (var g in mel) names += $" {g.name}";
+                L(FormattableString.Invariant($"1번 결과 {n}명[{names.Trim()}]: 첫 맞음 {first:0.00}초(목표 ≥2.5), 맞은 {pc.HitsTaken}번, 가장 짧은 간격 {pc.MinHitGap:0.00}초, 남은 체력 {pc.Health:0}, {(pc.Health <= 0f ? "쓰러질 때까지" : "끝까지 버틴")} {Time.time - t0:0.0}초"));
+                L("1번 맞은 기록:" + row);
+                foreach (var g in all1) if (g != null) g.enabled = true;
+                Fight = false;
+            }
+
+            // ---- 2번: 쳐낸 뒤 1.6초 늦게 E(옆에 다른 경비) · 화면 막대 ----
+            Fight = true;
+            foreach (var x in Night(1, "2번: 쳐낸 뒤 1.6초 늦게 E — 옆에 다른 경비 1명")) yield return x;
+            Fight = true; yield return 1f;
+            {
+                var pc = PlayerCombat.Instance;
+                GuardAI g = G("Guard_Center"), g2 = G("Guard_West");
+                var all2 = new List<GuardAI>(GuardAI.All); foreach (var o in all2) if (o != null && o != g && o != g2) o.enabled = false;
+                Vector3 c = OnNav(gate); Put(c.x, c.z, false);
+                Warp(g, OnNav(c + Vector3.forward * 1.3f)); if (g2 != null) Warp(g2, OnNav(c + Vector3.right * 1.5f));
+                pl.transform.rotation = Quaternion.LookRotation(Vector3.forward); var tc = Tc(); if (tc != null) tc.SnapBehindPlayer();
+                yield return 0.2f;
+                g.JoinCombat(pl.transform.position); if (g2 != null) g2.JoinCombat(pl.transform.position);
+                yield return 3.0f;
+                int h0 = pc.HitsTaken, k0 = KillLedger.Kills;
+                g.Combat.Parried();
+                yield return 0.3f;
+                bool barOn = (UiField("finBar") as GameObject)?.activeInHierarchy ?? false;
+                Shot5("2_finisher_bar");
+                yield return 1.3f;
+                var fill = UiField("finFillRt") as RectTransform;
+                L(FormattableString.Invariant($"2번 1.6초째: 무너짐 {g.Combat.Broken}, 숨통 끊기 가능 {g.Combat.Finishable}, 대상 {(pc.FinisherTarget != null ? pc.FinisherTarget.name : "없음")}, 거리 {Flat(g.transform.position - pl.transform.position).magnitude:0.00}m, 막대 0.3초째 보임 {barOn} · 1.6초째 길이 {(fill != null ? fill.sizeDelta.x : -1f):0}/260"));
+                int hE = pc.HitsTaken - h0;
+                pc.VirtualFinisher = true; yield return 0.8f;
+                L($"2번 결과: 죽인 +{KillLedger.Kills - k0}, 경비 죽음 {g.IsDead}, 쳐낸 뒤 E 누를 때까지(1.6초) 맞은 {hE}번(목표 0), 숨통 끊기 연출 0.8초 동안 맞은 {pc.HitsTaken - h0 - hE}번");
+                foreach (var o in all2) if (o != null) o.enabled = true;
+            }
+            Fight = false;
+
+            // ---- 3번: 시체 발견 뒤 수색 ----
+            foreach (var x in Night(1, "3번: 시체 발견 → 수색 시간 · 수색점이 시체 자리에서 가려진 곳인지(30초 지켜봄)")) yield return x;
+            yield return 1f;
+            {
+                GuardAI.IgnorePlayer = true;
+                var body = G("Guard_West"); var finder = G("Guard_Center");
+                Warp(finder, OnNav(body.transform.position + Vector3.right * 3f));
+                body.KnockOut(); yield return 0.5f;
+                typeof(GuardAI).GetMethod("DiscoverBody", flags).Invoke(finder, new object[] { body });
+                yield return 0.2f;
+                string all = ""; foreach (var o in GuardAI.All) if (o != null && o.State == GuardState.Search) all += FormattableString.Invariant($" {o.name}:{o.SearchTimeLeft:0}초");
+                L($"3번 시작: 수색 중 경비 남은 시간{all}, 경보 표시 {GuardDirector.Instance.AlarmActive}");
+                var agent = finder.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                Vector3 from = body.transform.position + Vector3.up * 1.2f; var dests = new List<Vector3>(); int hidden = 0;
+                float t0 = Time.time;
+                while (Time.time - t0 < 30f)
+                {
+                    Vector3 d = agent.destination;
+                    if (dests.Count == 0 || Flat(d - dests[dests.Count - 1]).magnitude > 0.5f) { dests.Add(d); if (Physics.Linecast(from, d + Vector3.up, finder.sightMask, QueryTriggerInteraction.Ignore)) hidden++; }
+                    yield return 0.5f;
+                }
+                L(FormattableString.Invariant($"3번 30초 뒤: {finder.name} {finder.State} 남은 {finder.SearchTimeLeft:0}초(목표 ≥55), 들른 자리 {dests.Count}곳 중 시체 자리에서 가려진 곳 {hidden}곳, 시체에서 가장 먼 자리 {MaxDist(dests, body.transform.position):0.0}m, 경보 표시 {GuardDirector.Instance.AlarmActive}"));
+                GuardAI.IgnorePlayer = false;
+            }
+
+            // ---- 4번: 수색 중 시야(경우마다 새로 불러와 앞 경우의 경보가 남지 않게) ----
+            foreach (bool search in new[] { true, false })
+                foreach (float ang in new[] { 55f, 0f })
+                    {
+                        foreach (var x in Night(1, $"4번: 경비 {(search ? "수색" : "순찰")} 중, 정면에서 {ang:0}° 5m에 서 있기")) yield return x;
+                        yield return 1f;
+                        var g = G("Guard_Yard") ?? G("Guard_Center");
+                        var others = new List<GuardAI>(GuardAI.All); foreach (var o in others) if (o != null && o != g) o.enabled = false;
+                        var agent = g.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                        Quaternion face = Quaternion.LookRotation(Flat(g.transform.forward).normalized);
+                        GuardAI.IgnorePlayer = true; Put(-52f, 14f, false); yield return 0.3f;
+                        if (search) g.ReceiveAlarm(g.transform.position, 30f);
+                        Vector3 at = OnNav(g.transform.position + Quaternion.Euler(0f, ang, 0f) * (face * Vector3.forward) * 5f);
+                        string view0 = FormattableString.Invariant($"{g.State} {g.EffectiveViewDistance:0.0}m · {g.EffectiveViewAngle:0}°"); string seenState = "-";
+                        Put(at.x, at.z, false); GuardAI.IgnorePlayer = false;
+                        float a = Time.time, seen = -1f;
+                        while (Time.time - a < 1.5f)
+                        {
+                            if (agent != null && agent.isOnNavMesh) agent.isStopped = true;
+                            g.transform.rotation = face;
+                            if (seen < 0f && g.CanSeePlayer) { seen = Time.time - a; seenState = g.State.ToString(); }
+                            yield return 0.02f;
+                        }
+                        L(FormattableString.Invariant($"4번 {(search ? "수색" : "순찰")} {ang:0}°: 상태 {g.State}, 처음 봄 {seen:0.00}초(-1 = 못 봄, 그때 상태 {seenState}), 시야(처음) {view0}, 밝기 {pl.Brightness:0.00}"));
+                        foreach (var o in others) if (o != null) o.enabled = true;
+                    }
+
+            // ---- 5번: 이동 속도 실측 · 10번 시작 자리 걸림 ----
+            foreach (var x in Night(1, "5번: 이동 속도 실측(시작 자리 → 출입문 쪽, 2차 시험에서 8m 막힘 없던 길)")) yield return x;
+            yield return 1f;
+            {
+                GuardAI.IgnorePlayer = true;
+                L($"설정: 걷기 {pl.walkSpeed:0.00} 가속 {pl.walkAccel:0} · 앉아 걷기 {pl.crouchSpeed:0.00} 가속 {pl.crouchAccel:0}");
+                string[] names = { "걷기 계속 3초", "앉아 걷기 계속 3초", "걷기 0.3초 누름 · 0.2초 뗌 ×6", "앉아 걷기 0.3초 누름 · 0.2초 뗌 ×6", "서서 옆(90°)으로 걷기 출발 2초", "서서 뒤(180°)로 걷기 출발 2초" };
+                for (int k = 0; k < names.Length; k++)
+                {
+                    bool crouch = k == 1 || k == 3;
+                    Put(-52f, 14f, crouch);
+                    Vector3 lane = Flat(new Vector3(-46f, 0f, -4.4f) - pl.transform.position).normalized;
+                    Vector2 dir = new Vector2(lane.x, lane.z);
+                    pl.transform.rotation = Quaternion.LookRotation(k == 4 ? Vector3.Cross(Vector3.up, lane) : k == 5 ? -lane : lane);
+                    pl.ResetMotion(); yield return 0.8f;
+                    Vector3 p0 = pl.transform.position; float t0 = Time.time, vmax = 0f, firstMove = -1f;
+                    if (k == 2 || k == 3)
+                        for (int r = 0; r < 6; r++)
+                        {
+                            pl.VirtualMove = dir; float a = Time.time; while (Time.time - a < 0.3f) { vmax = Mathf.Max(vmax, pl.PlanarVelocity.magnitude); yield return 0.02f; }
+                            pl.VirtualMove = Vector2.zero; a = Time.time; while (Time.time - a < 0.2f) yield return 0.02f;
+                        }
+                    else
+                    {
+                        float dur = k < 2 ? 3f : 2f; pl.VirtualMove = dir;
+                        while (Time.time - t0 < dur) { float v = pl.PlanarVelocity.magnitude; vmax = Mathf.Max(vmax, v); if (firstMove < 0f && Flat(pl.transform.position - p0).magnitude > 0.1f) firstMove = Time.time - t0; yield return 0.02f; }
+                    }
+                    float T = Time.time - t0; pl.VirtualMove = Vector2.zero;
+                    L(FormattableString.Invariant($"5번 {names[k]}: {Flat(pl.transform.position - p0).magnitude:0.00}m / {T:0.00}초 = 평균 {Flat(pl.transform.position - p0).magnitude / T:0.00}m/s, 최고 {vmax:0.00}m/s, 처음 10cm 움직인 때 {firstMove:0.00}초"));
+                    yield return 0.5f;
+                }
+                // 10번: 시작 자리에서 출입문 쪽으로 8초 걷기 — 0.5초마다 나아간 거리
+                Put(-52f, 14f, false); pl.transform.rotation = Quaternion.Euler(0f, 180f, 0f); pl.ResetMotion(); yield return 0.8f;
+                Vector3 to = Flat(new Vector3(-46f, 0f, -4.4f) - pl.transform.position).normalized;
+                pl.VirtualMove = new Vector2(to.x, to.z);
+                string row = ""; Vector3 prev = pl.transform.position; int stuck = 0;
+                for (int i = 0; i < 16; i++) { yield return 0.5f; float d = Flat(pl.transform.position - prev).magnitude; if (d < 0.25f) stuck++; row += FormattableString.Invariant($" {d:0.0}"); prev = pl.transform.position; }
+                pl.VirtualMove = Vector2.zero;
+                L($"10번 시작 자리 → 출입문 쪽 8초: 0.5초마다 나아간 m{row} — 막힌 칸 {stuck}개, 끝 자리 {F(pl.transform.position)}");
+                GuardAI.IgnorePlayer = false;
+            }
+
+            // ---- 7번 · 8번 · 10번: 뒤에서 덤빈 경비 — 카메라 · 머리 위 표시 사진 · 뒤 경고 ----
+            Fight = true;
+            foreach (var x in Night(1, "7·8·10번: 경비가 뒤 2m에서 전투 시작 → 카메라 자리, 머리 위 표시, 뒤 경고")) yield return x;
+            Fight = true; yield return 1f;
+            {
+                var g = G("Guard_Center") ?? G("Guard_Yard");
+                var all7 = new List<GuardAI>(GuardAI.All); foreach (var o in all7) if (o != null && o != g) o.enabled = false;
+                Vector3 c = OnNav(gate); Put(c.x, c.z, false); pl.transform.rotation = Quaternion.LookRotation(Vector3.right);
+                var tc = Tc(); if (tc != null) tc.SnapBehindPlayer();
+                Warp(g, OnNav(c - Vector3.right * 6f)); yield return 0.3f;
+                g.JoinCombat(pl.transform.position); yield return 0.4f;
+                L($"10번 뒤 경고(경비 뒤 6m, 경보): 「{UiText("behindWarn")}」");
+                Warp(g, OnNav(c - Vector3.right * 2f)); yield return 0.1f;
+                var cam = Camera.main; string row = "";
+                for (int i = 0; i < 6; i++)
+                {
+                    yield return 0.5f;
+                    Vector3 back = Flat(cam.transform.position - pl.transform.position).normalized, fw = Flat(pl.transform.forward).normalized;
+                    row += FormattableString.Invariant($" {0.5f * (i + 1):0.0}초:카메라-주인공앞 {Vector3.Angle(-back, fw):0}°");
+                    if (i == 1) Shot5("7_cam_engage");
+                }
+                L("7번 카메라(0° = 주인공 등 뒤에서 주인공 앞쪽을 봄, 90° 넘으면 얼굴 쪽):" + row);
+                // 8번: 경비 정면 4m에서 머리 위 표시(전투)
+                pl.transform.rotation = Quaternion.LookRotation(Flat(g.transform.position - pl.transform.position)); if (tc != null) tc.SnapBehindPlayer(); yield return 0.8f;
+                Shot5("8_indicator_fight");
+                foreach (var o in all7) if (o != null) o.enabled = true;
+            }
+            Fight = false;
+
+            // ---- 9번: 출입문 안쪽 경비 대기점과 길목 거리 ----
+            foreach (var x in Night(1, "9번: 출입문 → 기록판 길(z -4.4)과 경비 순찰점 거리")) yield return x;
+            yield return 1f;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g.patrolPoints == null) continue;
+                float best = 99f; string pts = "";
+                foreach (var p in g.patrolPoints) if (p != null) { best = Mathf.Min(best, SegDist(Flat(p.position), Flat(gate), Flat(board))); pts += F(p.position); }
+                if (best < 12f) L(FormattableString.Invariant($"9번 {g.name} [{g.callSign}] 순찰점{pts} — 길까지 가장 가까운 순찰점 {best:0.0}m"));
+            }
+            L("고침5 끝");
+        }
+
+        static float MaxDist(List<Vector3> ps, Vector3 c) { float m = 0f; foreach (var p in ps) m = Mathf.Max(m, Flat(p - c).magnitude); return m; }
+        static float SegDist(Vector3 p, Vector3 a, Vector3 b) { Vector3 ab = b - a; float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude)); return (p - (a + ab * t)).magnitude; }
+
         public static IEnumerable<float> FixMisc()
         {
             foreach (var d in new[] { 7f, 20f })

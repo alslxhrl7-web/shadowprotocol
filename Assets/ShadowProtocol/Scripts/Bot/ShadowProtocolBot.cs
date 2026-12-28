@@ -888,7 +888,7 @@ namespace ShadowProtocol.EditorTools
                     if (phase == 1)
                     {
                         if (GameUI.Instance != null && !GameUI.Instance.PuzzleOpen) { phase = 0; return false; }
-                        for (int slot = 0; slot < 4; slot++)
+                        for (int slot = 0; slot < 4 && k.HintsLeft > 0; slot++) // 2026-12-26 8차: 힌트는 두 번까지. 다 쓰면 남은 칸은 시험 대역이 쪽지를 본 것으로 친다(기록에 남김)
                         {
                             int c = PuzzleState.ColorAt(slot);
                             if (PuzzleState.NotesRead.Contains(c)) continue;
@@ -897,6 +897,7 @@ namespace ShadowProtocol.EditorTools
                             next = Now + 1f;
                             return false; // 한 번에 하나씩
                         }
+                        for (int slot = 0; slot < 4; slot++) if (!PuzzleState.NotesRead.Contains(PuzzleState.ColorAt(slot))) { Log.AppendLine($"    t={Now:0.0} 힌트 한도 — 모르는 칸 {PuzzleState.ColorNames[PuzzleState.ColorAt(slot)]}은 쪽지를 본 것으로 침(시험 대역)"); break; }
                         var sb = new StringBuilder();
                         for (int slot = 0; slot < 4; slot++) sb.Append(PuzzleState.DigitOf(PuzzleState.ColorAt(slot)));
                         code = sb.ToString();

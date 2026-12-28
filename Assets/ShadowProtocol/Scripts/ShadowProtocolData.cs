@@ -58,6 +58,10 @@ namespace ShadowProtocol
         public static int Detections;
         public static float CombatDamage;
         public static int Kills, Knockouts; // 2026-12-25 3차: 체크포인트 전에 죽이거나 기절시킨 수(결과 화면 표시)
+        /// <summary>2026-12-26 Fable 4차 10번: 같은 체크포인트(Index)에서 다시 시작한 횟수(= 그 체크포인트 뒤 쓰러진 횟수)</summary>
+        public static int Retries, RetryIndex = -1;
+        /// <summary>체크포인트에서 다시 시작할 때 GameManager가 부른다</summary>
+        public static void CountRetry() { if (RetryIndex == Index) Retries++; else { RetryIndex = Index; Retries = 1; } }
         public static readonly HashSet<int> SavedKeys = new HashSet<int>();
         /// <summary>열어 둔 보안문 · 내린 배전반(이름). 2026-12-24: 되살리지 않아 서버실에서 다시 시작하면 두 문이 다시 잠겨 갇혔다</summary>
         public static readonly HashSet<string> Opened = new HashSet<string>();
@@ -65,7 +69,7 @@ namespace ShadowProtocol
         public static void Clear()
         {
             Has = false; Index = -1; Label = null; Throwables = 0; Extract = false;
-            Elapsed = 0f; Detections = 0; CombatDamage = 0f; Kills = Knockouts = 0;
+            Elapsed = 0f; Detections = 0; CombatDamage = 0f; Kills = Knockouts = 0; Retries = 0; RetryIndex = -1;
             SavedKeys.Clear(); Opened.Clear();
             PuzzleState.NewRun();
         }
@@ -95,13 +99,15 @@ namespace ShadowProtocol
         static int[] digitByColor = new int[4];
         static int[] colorOrder = new int[4];
         public static readonly HashSet<int> NotesRead = new HashSet<int>();
+        /// <summary>2026-12-26 Fable 8차 3번 · 8번: 쪽지를 직접 읽어 안 조각(키패드 힌트로 안 것은 빼고) / 힌트로 안 조각</summary>
+        public static readonly HashSet<int> NotesFound = new HashSet<int>(), Hinted = new HashSet<int>();
         static int seed;
         public static int Seed { get { Ensure(); return seed; } }
 
         public static void NewRun()
         {
             made = false;
-            NotesRead.Clear();
+            NotesRead.Clear(); NotesFound.Clear(); Hinted.Clear();
             Challenges.NewRun();
         }
 
@@ -179,6 +185,17 @@ namespace ShadowProtocol
         public static void RestoreNightSnapshot()
         {
             Copy(sHeat, Heat); Copy(sUses, RouteUses); Copy(sCover, CoverSeconds); Copy(sHide, CoverHidePos); Copy(sApplied, Applied); Copy(sHistory, History);
+        }
+
+        /// <summary>2026-12-26 Fable 4차 10번 「같은 체크포인트에서 3번 죽으면 배운 것 하나 줄이기」: 마지막에 배운 감시 하나를 지금 기록 · 밤 시작 기록 둘 다에서 지운다. 지운 id(없으면 null)</summary>
+        public static string ForgetOne()
+        {
+            if (Applied.Count == 0) return null;
+            string id = Applied[Applied.Count - 1];
+            Applied.RemoveAt(Applied.Count - 1);
+            sApplied.Remove(id);
+            RouteUses.Remove(id); sUses.Remove(id); // 다음 판에 같은 길을 바로 다시 배우지 않게 센 수도 비운다
+            return id;
         }
 
         /// <summary>밤을 깨고 다음 밤으로: 이번 판에 배운 것을 넘긴다. 첫째 밤에서 넘어가면 한 가지까지만</summary>

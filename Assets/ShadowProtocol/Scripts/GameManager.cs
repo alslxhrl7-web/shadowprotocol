@@ -114,7 +114,7 @@ namespace ShadowProtocol
         // ---------------- 흐름 ----------------
 
         public void OpenBriefing() { if (Flow == FlowState.Title) SetFlow(FlowState.Briefing); }
-        public void BackToTitleScreen() { if (Flow == FlowState.Briefing) SetFlow(FlowState.Title); }
+        public void BackToTitleScreen() { if (Flow == FlowState.Briefing) { TutorialStage.CancelPractice(); SetFlow(FlowState.Title); } }
 
         /// <summary>브리핑에서 작전 시작</summary>
         public void StartMission()
@@ -139,6 +139,7 @@ namespace ShadowProtocol
                 CombatDamage = CheckpointData.CombatDamage;
                 if (tools != null) tools.Throwables = CheckpointData.Throwables;
                 ShowBanner("체크포인트에서 재시작: " + CheckpointData.Label, 3f);
+                CheckpointData.CountRetry();
             }
             KillLedger.Reset(); if (StartedFromCheckpoint) { KillLedger.Carry(CheckpointData.Kills, CheckpointData.Knockouts); GuardAI.BlindUntil = Time.time + GuardAI.CheckpointBlindSeconds; } else GuardAI.BlindUntil = 0f; // 2026-12-25 Fable 3차 5번 · 버그. 어디서 시작하든 경비가 모두 다시 서 있으므로 장부도 비운다(체크포인트의 수를 되살렸더니 같은 경비가 두 번 세어지고 다음 밤 명단과 어긋났다)
             PlayerBehaviorLog.Attempts++;
@@ -203,12 +204,22 @@ namespace ShadowProtocol
         void OnGuardStateChanged(GuardAI g, GuardState prev, GuardState next)
         {
             if (result != Result.Playing || next != GuardState.Alert || prev == GuardState.Alert) return;
+            if (TutorialStage.Active) return; // 연습 상대에게 들킨 것은 발각 수에 넣지 않는다
             foreach (var o in GuardAI.All)
                 if (o != g && o.State == GuardState.Alert && !o.IsKnockedOut) return;
             Detections++;
+            // 2026-12-26 Fable 6차 1번: 발각 순간 0.3초 안에 주인공 등 뒤에서 발견한 경비 쪽을 보는 어깨 너머 화면으로
+            if (player != null && g != null)
+            {
+                Vector3 d = g.transform.position - player.transform.position; d.y = 0f;
+                if (d.sqrMagnitude > 0.04f) ThirdPersonCamera.RecenterBehind(Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg, 0.3f);
+            }
         }
 
         public void RegisterKnockout() { Knockouts++; }
+        /// <summary>2026-12-27 10차: 기본 조작 연습이 끝나면 그동안 흐른 시간 · 발각 · 쓰러뜨린 수 · 받은 피해를 연습 전 값으로 되돌린다</summary>
+        public void RestoreRunStats(float elapsed, int detections, int knockouts, int combatKnockouts, float combatDamage)
+        { Elapsed = elapsed; Detections = detections; Knockouts = knockouts; CombatKnockouts = combatKnockouts; CombatDamage = combatDamage; }
         public void RegisterCombatKnockout() { CombatKnockouts++; }
         public void RegisterCombatDamage(float d) { CombatDamage += d; }
 
@@ -235,6 +246,7 @@ namespace ShadowProtocol
         void Lose(GuardAI guard, string reason, string bannerFormat)
         {
             if (result != Result.Playing) return;
+            if (TutorialStage.HandleLose(guard, reason)) return; // 2026-12-27 10차: 연습 중 실패는 결과 화면 대신 그 단계를 바로 다시
             result = Result.Lost;
             CaughtBy = guard != null ? guard.callSign : "경비병";
             LostReason = reason;
@@ -365,6 +377,23 @@ namespace ShadowProtocol
                 float s = 100f - Detections * 22f - Knockouts * 4f - CombatKnockouts * cs.scorePerCombatKnockout - CombatDamage / 10f * cs.scorePerDamage10;
                 if (Elapsed > parTime) s -= Mathf.Min(30f, (Elapsed - parTime) / 6f);
                 return Mathf.Clamp(Mathf.RoundToInt(s), 0, 100);
+            }
+        }
+
+        /// <summary>2026-12-26 Fable 7차 9번 「결과 화면 점수 두 밤 모두 0」(50, 84): 오류가 아니라 감점 합이 100을 넘어 0에서 잘린 것 → 무엇에서 깎였는지 결과 화면에 함께 보인다</summary>
+        public string ScoreWhy
+        {
+            get
+            {
+                var cs = CombatSettings.Current;
+                var parts = new System.Collections.Generic.List<string>();
+                void Add(string what, float v) { int n = Mathf.RoundToInt(v); if (n > 0) parts.Add($"{what}−{n}"); }
+                Add("발각", Detections * 22f);
+                Add("기절", Knockouts * 4f);
+                Add("전투", CombatKnockouts * cs.scorePerCombatKnockout);
+                Add("피해", CombatDamage / 10f * cs.scorePerDamage10);
+                if (Elapsed > parTime) Add("시간", Mathf.Min(30f, (Elapsed - parTime) / 6f));
+                return string.Join(" · ", parts);
             }
         }
 

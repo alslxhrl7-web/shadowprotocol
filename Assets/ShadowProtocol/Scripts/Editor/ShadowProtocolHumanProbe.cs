@@ -755,13 +755,16 @@ namespace ShadowProtocol.EditorTools
             float den = 1f / (va + vb + vc);
             return a + ab * (vb * den) + ac * (vc * den);
         }
-        static int[] vertClass; // 0 몸, 1 손, 2 제외(팔)
+        static int[] vertClass; // 0 몸, 1 손(손바닥), 2 제외(팔), 3 손가락
+        /// <summary>켜면 손가락 꼭짓점도 손으로 잰다(손 확대 시험용). 끄면 전과 같이 손바닥만</summary>
+        public static bool HandPenFingers;
         static SkinnedMeshRenderer handSmr;
 
         /// <summary>손 꼭짓점이 몸(팔 제외) 표면 안으로 들어간 최대 깊이(m). 가장 가까운 몸 꼭짓점의 법선 기준.</summary>
         public static float HandPenetration(PlayerController pc)
         {
             var an = pc.GetComponentInChildren<Animator>();
+            if (handSmr != null && vertClass != null && handSmr.sharedMesh != null && handSmr.sharedMesh.vertexCount != vertClass.Length) { handSmr = null; bodyTris = null; } // 손 모델을 바꿔 끼운 뒤(HeroHands)에는 다시 센다
             if (handSmr == null || vertClass == null)
             {
                 handSmr = null;
@@ -770,6 +773,8 @@ namespace ShadowProtocol.EditorTools
                 var bones = handSmr.bones; var bw = handSmr.sharedMesh.boneWeights;
                 int Idx(HumanBodyBones h) { var t = an.GetBoneTransform(h); return t == null ? -2 : System.Array.IndexOf(bones, t); }
                 var hand = new HashSet<int> { Idx(HumanBodyBones.LeftHand), Idx(HumanBodyBones.RightHand) };
+                // 2026-12-26 손가락 뼈에 실린 꼭짓점은 「몸」에서 뺀다(전에는 몸으로 세어, 굽힌 손가락이 제 손바닥에 닿으면 파고듦 2.5cm로 잘못 셌다). HandPenFingers를 켜면 손가락도 손으로 잰다
+                var finger = new HashSet<int>(); { Transform lhT = an.GetBoneTransform(HumanBodyBones.LeftHand), rhT = an.GetBoneTransform(HumanBodyBones.RightHand); for (int k = 0; k < bones.Length; k++) if (bones[k] != null && !hand.Contains(k) && ((lhT != null && bones[k].IsChildOf(lhT)) || (rhT != null && bones[k].IsChildOf(rhT)))) finger.Add(k); }
                 var arm = new HashSet<int> { Idx(HumanBodyBones.LeftUpperArm), Idx(HumanBodyBones.RightUpperArm), Idx(HumanBodyBones.LeftLowerArm), Idx(HumanBodyBones.RightLowerArm),
                                              Idx(HumanBodyBones.LeftShoulder), Idx(HumanBodyBones.RightShoulder) };
                 vertClass = new int[bw.Length];
@@ -777,7 +782,7 @@ namespace ShadowProtocol.EditorTools
                 {
                     int b = bw[i].boneIndex0;
                     bool anyArm = arm.Contains(b) || hand.Contains(b) || (bw[i].weight1 > 0.2f && (arm.Contains(bw[i].boneIndex1) || hand.Contains(bw[i].boneIndex1)));
-                    vertClass[i] = hand.Contains(b) && bw[i].weight0 > 0.9f ? 1 : anyArm ? 2 : 0;
+                    vertClass[i] = hand.Contains(b) && bw[i].weight0 > 0.9f ? 1 : finger.Contains(b) ? (bw[i].weight0 > 0.9f ? 3 : 2) : anyArm || (bw[i].weight1 > 0.2f && finger.Contains(bw[i].boneIndex1)) ? 2 : 0;
                 }
             }
             if (bakeBuf == null) bakeBuf = new Mesh();
@@ -814,7 +819,7 @@ namespace ShadowProtocol.EditorTools
             float worst = 0f;
             for (int i = 0; i < v.Length; i++)
             {
-                if (vertClass[i] != 1) continue;
+                if (vertClass[i] != 1 && !(HandPenFingers && vertClass[i] == 3)) continue;
                 int cx = Mathf.FloorToInt(v[i].x / cell), cy = Mathf.FloorToInt(v[i].y / cell), cz = Mathf.FloorToInt(v[i].z / cell);
                 float best = float.MaxValue; Vector3 bestP = Vector3.zero, bestN = Vector3.zero; int bestT = 0;
                 for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++)

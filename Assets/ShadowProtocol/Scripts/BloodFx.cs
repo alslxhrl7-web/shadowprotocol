@@ -61,8 +61,8 @@ namespace ShadowProtocol
         static readonly Color SplatColor = new Color(0.40f, 0.014f, 0.012f, 0.95f); // 바닥 자국(조금 마른 피)
         // 웅덩이(2026-12-15 두 번째 손질): (0.45, 0.012, 0.012) 한 색 + 발광 0.05는 밝고 고른 빨강이라 빨간 비닐처럼 보였다.
         // 가운데는 검붉게, 가장자리는 더 어둡게(얇게 말라 가는 테두리) 텍스처로 칠하고, 윤기는 매끄러움 지도(가운데 0.95 안팎)로 낸다.
-        static readonly Color PoolColor = new Color(0.27f, 0.008f, 0.010f, 1f);     // 웅덩이 가운데(고인 피, 검붉은색)
-        static readonly Color PoolEdgeColor = new Color(0.10f, 0.004f, 0.005f, 1f); // 웅덩이 가장자리(얇고 어두운 테두리)
+        static readonly Color PoolColor = new Color(0.15f, 0.010f, 0.011f, 1f); // 2026-12-26 Fable 7차 8번 「피 웅덩이 더 어둡게 · 덜 선명하게」(21): 0.27 → 0.15     // 웅덩이 가운데(고인 피, 검붉은색)
+        static readonly Color PoolEdgeColor = new Color(0.06f, 0.004f, 0.005f, 1f); // 7차 8번: 0.10 → 0.06 // 웅덩이 가장자리(얇고 어두운 테두리)
         const float PoolGlow = 0.008f;      // 웅덩이가 스스로 내는 붉은빛(SPRender 발광 단위, 0 = 끔). 거의 끈 값 — 완전한 그늘에서 새까만 구멍으로만 보이지 않을 만큼
         const float PoolLift = 0.01f;       // 웅덩이 메시를 바닥에서 띄우는 높이(m). 바닥 면과 겹쳐 깜박이지 않게
         const float PoolStartRatio = 0.35f; // 처음 크기 = 목표 지름 × 이 값(칼 죽음이면 약 0.3~0.45m에서 시작해 번진다)
@@ -393,7 +393,7 @@ namespace ShadowProtocol
                     float shade = Mathf.Lerp(0.82f, 1.12f, mid) * (1f - clot);
                     Color c = Color.Lerp(PoolColor * shade, PoolEdgeColor, rim);
                     col[y * N + x] = new Color32((byte)(255f * Mathf.Clamp01(c.r)), (byte)(255f * Mathf.Clamp01(c.g)), (byte)(255f * Mathf.Clamp01(c.b)), 255);
-                    float smooth = Mathf.Lerp(0.955f, 0.78f, rim) - clot * 0.12f + (fine - 0.5f) * 0.035f;
+                    float smooth = Mathf.Lerp(0.82f, 0.66f, rim) - clot * 0.12f + (fine - 0.5f) * 0.035f; // 7차 8번 「덜 선명하게」: 가운데 윤기 0.955 → 0.82(쨍한 반사 줄임)
                     msk[y * N + x] = new Color32(0, 255, 0, (byte)(255f * Mathf.Clamp01(smooth)));
                 }
             poolColorTex = new Texture2D(N, N, TextureFormat.RGBA32, true, false) { name = "SP_BloodPoolColor (runtime)", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
@@ -551,8 +551,9 @@ namespace ShadowProtocol
             Aim(pos, dir);
             // 2026-12-25 Fable 2차 10번 「납작한 붉은 조각 대신 바닥에 번지는 얼룩과 옷에 스미는 무늬」: 조각 줄기는 짧고 가늘게(2 → 1가닥, 길이 0.08 → 0.05초),
             // 대신 잔 방울(안개)을 조금 늘리고, 바닥 자국은 매번(예전 60%) 두 개가 번진다. 옷 얼룩은 부른 쪽(PlayerCombat.DealHit · BloodFx.Stain)이 키운다
-            Spurt(pos, dir, 0.05f, 1, 1.6f, 3.0f, 14f, 0.005f, 0.009f);
-            mist.Emit(Random.Range(12, 18));
+            // 2026-12-26 Fable 7차 1번 「보통 베기는 맞은 표시가 거의 안 보임」: 줄기 0.05 → 0.09초 · 방울 굵기 조금 키움, 잔 방울 12~18 → 20~28
+            Spurt(pos, dir, 0.09f, 1, 1.6f, 3.2f, 16f, 0.006f, 0.011f);
+            mist.Emit(Random.Range(20, 28));
             {
                 Vector3 flat = new Vector3(dir.x, 0f, dir.z);
                 flat = flat.sqrMagnitude > 0.0001f ? flat.normalized : emitter.forward;

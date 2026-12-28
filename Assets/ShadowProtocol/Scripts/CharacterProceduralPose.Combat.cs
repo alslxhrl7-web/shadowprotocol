@@ -68,8 +68,10 @@ namespace ShadowProtocol
             // 2026-12-16: 달리는 동안에도 손을 느슨히 쥔다(편 손 조깅 → 주먹 쥔 암살자 달리기). 칼을 든 오른손은 칼 쥔 모양이 덮는다
             fistW = Mathf.MoveTowards(fistW, fight ? 1f : Mathf.Clamp01(runStyleW * runFistAmount), step);
             knifeGripW = Mathf.MoveTowards(knifeGripW, knife ? 1f : 0f, step * 2f);
+            if (HeroTestFist >= 0f) fistW = HeroTestFist; // 시험용(손 확대)
             if (fistW < 0.001f && knifeGripW < 0.001f) return;
             float wFist = Mathf.SmoothStep(0f, 1f, fistW), wKnife = Mathf.SmoothStep(0f, 1f, knifeGripW);
+            if (HeroFists(wFist, wKnife)) return; // 2026-12-26 새 손 모델: 해부학 각도로(CharacterProceduralPose.StandArms.cs)
             foreach (var j in playerFingers)
             {
                 // 오른손: 칼을 들면 칼 쥔 모양이 주먹을 덮는다. 왼손: 전투 중 주먹만
@@ -197,6 +199,7 @@ namespace ShadowProtocol
                 Vector3 aim = (fwd + up * 0.15f - right * 0.12f).normalized;
                 Quaternion q = Quaternion.RotateTowards(Quaternion.identity, Quaternion.FromToRotation(blade, aim), Mathf.Max(0f, S.readyBladeMax));
                 rHand.rotation = Quaternion.Slerp(Quaternion.identity, q, w) * rHand.rotation;
+                if (PlayerArms()) pArmR.Clamp(w); // 2026-12-26: 칼날을 돌린 손목을 세 축 한계 안에(예전엔 readyBladeMax도까지 어느 축으로든 돌았다)
             }
         }
 
@@ -216,8 +219,16 @@ namespace ShadowProtocol
             if (pc.Attacking) punchTiltNow = Mathf.Lerp(punchTiltNow, At(S.punchMaxTilt, i, 10f), 1f - Mathf.Exp(-14f * dt)); // 타가 바뀔 때 상한이 뚝 바뀌지 않게
             float u = Mathf.SmoothStep(0f, 1f, punchUpW) * stand;
             float w = pc.StrikeWeight * stand;
-            if (w < 0.001f && u < 0.001f) return;
-            float e = Mathf.SmoothStep(0f, 1f, w);
+            if (w < 0.001f && u < 0.001f && punchTorsoE < 0.001f) { punchPrevW = w; punchArmE = 0f; return; }
+            // 2026-12-26 사용자 "사람 몸은 … 자연스럽게 내려치는데": 예전엔 허리 · 골반 · 팔이 같은 가중치로 한꺼번에 움직였다.
+            // 힘은 몸통에서 시작해 팔로 이어진다 → 뻗는 동안 몸통(허리 돌림 · 체중)은 앞 70% 구간에 먼저 끝나고, 팔은 20% 늦게 출발해 끝에서 따라잡는다(맞는 순간 w = 1에는 둘 다 1 — 닿는 자리 · 시점은 그대로).
+            // 거둘 때는 팔이 먼저 돌아오고 몸통은 1.6배 느리게 풀린다(따라가기: 친 쪽으로 실린 몸이 잠깐 남는다).
+            float e0 = Mathf.SmoothStep(0f, 1f, w);
+            bool rising = w >= punchPrevW - 1e-4f; punchPrevW = w;
+            float torsoWant = rising ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(w / 0.7f)) : e0;
+            punchTorsoE = Mathf.Clamp(torsoWant, punchTorsoE - dt / Mathf.Max(0.02f, S.punchRetract * 1.6f), punchTorsoE + dt / 0.04f);
+            punchArmE = rising ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((w - 0.2f) / 0.8f)) : Mathf.Min(e0, punchArmE);
+            float e = punchTorsoE, eArm = punchArmE;
             float twist = At(S.punchTwist, i, 16f), shift = At(S.punchWeightShift, i, 0.07f), lean = At(S.punchLean, i, 6f);
             Vector3 up = Vector3.up;
             // 체중: 골반이 앞으로 나간다. 세우는 만큼(u) 예전의 내려앉기는 빼고, 엉덩관절을 최소 높이까지 올린다
@@ -243,19 +254,88 @@ namespace ShadowProtocol
                 if (head != null) { Rotate(head, up, twist * 0.75f * e); Rotate(head, right, -lean * 0.7f * e); }
             }
             LimitTorsoTilt(punchTiltNow, u); // 숙임을 더한 뒤 잰다: 클립의 숙임 + punchLean이 상한을 넘지 않게
-            if (e < 0.001f) return;
+            if (eArm < 0.001f) return;
             // 주먹: 겨냥점까지. 팔꿈치는 아래·바깥(겨드랑이를 닫고 뻗는 직선 지르기)
             Vector3 pole = rLowerArm.position + (Vector3.down * 0.7f + right * 0.45f) * 0.4f;
-            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, pc.StrikePoint, pole, e);
-            punchArmW = e;
+            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, pc.StrikePoint, pole, eArm);
+            punchArmW = eArm;
             // 손목 곧게: 손등(손목→가운뎃손가락 첫 마디)이 아래팔과 한 줄이 되게
+            // 2026-12-26: 굽힘 · 꺾임만 곧게 펴고 아래팔 비틀림은 그대로 두던 것을, 비틀림도 사람 한계(엎침 · 뒤침 85도) 안에 둔다
+            if (PlayerArms() && pArmR.Measure(out ArmJoints.Angles wa))
+            {
+                wa.flex = Mathf.Lerp(wa.flex, 0f, eArm); wa.dev = Mathf.Lerp(wa.dev, 0f, eArm);
+                wa.pron = Mathf.Lerp(wa.pron, Mathf.Clamp(wa.pron, -(ArmJoints.TwistMax - 5f), ArmJoints.TwistMax - 5f), eArm);
+                if (pArmR.Compose(wa, out Quaternion wq)) rHand.rotation = wq;
+                return;
+            }
             if (rMiddle1 == null && animator != null && animator.isHuman) rMiddle1 = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
             if (rMiddle1 != null)
             {
                 Vector3 handDir = rMiddle1.position - rHand.position, armDir = rHand.position - rLowerArm.position;
                 if (handDir.sqrMagnitude > 1e-6f && armDir.sqrMagnitude > 1e-6f)
-                    rHand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(handDir, armDir), e) * rHand.rotation;
+                    rHand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(handDir, armDir), eArm) * rHand.rotation;
             }
+        }
+
+        // ---------------- 2026-12-26 전투 중 주인공 손목: 세 축 한계(모든 보정이 끝난 뒤) ----------------
+        // 사용자 "주인공 손도 … 사람의 손이면 절대 나올 수 없는 각도로 꺾이니까 고쳐". 공격 클립 · 팔 IK · 막기 · 칼 겨눔 · 해부학 지킴이(팔꿈치 면을 돌린다)가
+        // 차례로 팔을 만지는데 손목은 「아래팔과 손 사이 100도」 한 가지만 막고 있었다 → 지킴이 뒤(실행 순서 946, 칼날 마무리 950 앞)에
+        // 두 손목의 굽힘 · 젖힘 / 엄지 쪽 · 새끼 쪽 꺾임 / 아래팔 비틀림을 ArmJoints 한계 안으로 되돌린다. 손가락은 건드리지 않는다. 등 뒤 암살 · 마무리 찌르기(stabAimOn) 중에는 쉬고 0.2초에 걸쳐 들고 난다.
+        float punchPrevW, punchTorsoE, punchArmE;
+        ArmJoints pArmR, pArmL; bool pArmsLooked; float wristLateW;
+        bool PlayerArms()
+        {
+            if (!pArmsLooked)
+            {
+                pArmsLooked = true;
+                if (player != null && animator != null && animator.isHuman)
+                {
+                    pArmR = ArmJoints.Build(animator, true); pArmL = ArmJoints.Build(animator, false);
+                    if (pArmR != null) { var late = GetComponent<CombatWristLate>(); if (late == null) late = gameObject.AddComponent<CombatWristLate>(); late.pose = this; }
+                }
+            }
+            return pArmR != null;
+        }
+
+        [DefaultExecutionOrder(946)]
+        public class CombatWristLate : MonoBehaviour
+        {
+            public CharacterProceduralPose pose;
+            void LateUpdate() { if (pose != null) pose.CombatWristLateFix(); }
+        }
+
+        // 시험 기록용: 전투 중 잰 틱 수, 고치기 전 · 뒤 최댓값(굽힘, 젖힘, 엄지 쪽, 새끼 쪽, 엎침, 뒤침), 팔꿈치 범위, 한계 넘은 틱
+        static int wsTicks, wsBadBefore, wsBadAfter; static readonly float[] wsBefore = new float[6], wsAfter = new float[6]; static float wsElbowMin = 999f, wsElbowMax;
+        public static void ResetCombatWristStats() { wsTicks = wsBadBefore = wsBadAfter = 0; System.Array.Clear(wsBefore, 0, 6); System.Array.Clear(wsAfter, 0, 6); wsElbowMin = 999f; wsElbowMax = 0f; }
+        public static string CombatWristReport()
+        {
+            if (wsTicks == 0) return "주인공 손목: 전투 중 잰 틱 없음";
+            string F(float[] a) => $"굽힘 {a[0]:0} · 젖힘 {a[1]:0} · 엄지 쪽 {a[2]:0} · 새끼 쪽 {a[3]:0} · 엎침 {a[4]:0} · 뒤침 {a[5]:0}";
+            return $"주인공 손목(전투 중 {wsTicks}틱, 두 손, 한계 75 · 65 · 20 · 35 · 85 · 85): 보정 전 최댓값 {F(wsBefore)}, 한계 넘은 틱 {wsBadBefore} → 보정 뒤 최댓값 {F(wsAfter)}, 한계 넘은 틱 {wsBadAfter} · 오른 팔꿈치 {wsElbowMin:0}~{wsElbowMax:0}도(0~145)";
+        }
+        static void WsAdd(float[] m, ArmJoints.Angles a)
+        {
+            m[0] = Mathf.Max(m[0], a.flex); m[1] = Mathf.Max(m[1], -a.flex); m[2] = Mathf.Max(m[2], -a.dev); m[3] = Mathf.Max(m[3], a.dev); m[4] = Mathf.Max(m[4], a.pron); m[5] = Mathf.Max(m[5], -a.pron);
+        }
+
+        void CombatWristLateFix()
+        {
+            if (player == null || pArmR == null) return;
+            var pc = PlayerCombat.Instance;
+            bool on = pc != null && pc.InCombat && pc.Health > 0f && !stabAimOn;
+            wristLateW = Mathf.MoveTowards(wristLateW, on ? 1f : 0f, Time.deltaTime / 0.2f);
+            if (wristLateW < 0.001f || Time.deltaTime <= 0f) return;
+            float cw = Mathf.SmoothStep(0f, 1f, wristLateW);
+            bool full = wristLateW >= 0.999f, badB = false, badA = false;
+            for (int i = 0; i < 2; i++)
+            {
+                var arm = i == 0 ? pArmR : pArmL;
+                if (arm == null || !arm.Measure(out ArmJoints.Angles a)) continue;
+                if (full) { WsAdd(wsBefore, a); if (a.Excess > 0.5f) badB = true; if (i == 0) { wsElbowMin = Mathf.Min(wsElbowMin, a.elbow); wsElbowMax = Mathf.Max(wsElbowMax, a.elbow); } }
+                arm.Clamp(cw);
+                if (full && arm.Measure(out a)) { WsAdd(wsAfter, a); if (a.Excess > 0.5f) badA = true; }
+            }
+            if (full) { wsTicks++; if (badB) wsBadBefore++; if (badA) wsBadAfter++; }
         }
 
         // ---------------- 서서 치기·서서 찌르기 공통: 골반 높이·발 모으기·상체 기울기 ----------------
@@ -659,6 +739,14 @@ namespace ShadowProtocol
                 if (StabFaceHold > 0.5f) StabGrabSpot = 1;
                 StabGrabTarget = t;
                 if (stabGrab != null && lateGrabW > 0.5f) { stabGrab.grabHandPos = lHand.position; stabGrab.grabElbowPos = lLowerArm.position; stabGrab.grabHandFrame = fc; } // 경비 손이 실제 손 자리로 오게
+                // 2026-12-26 Fable 5차 6번: 얼굴이 경비 등판에 묻히지 않게 고개를 칼 든 쪽(오른쪽)으로 기울이고 조금 젖힌다(팔 IK 뒤라 팔에는 영향 없음)
+                Transform hb = neck != null ? neck : head;
+                if (stabGrab != null && hb != null && mover != null)
+                {
+                    var S = CombatSettings.Current;
+                    Rotate(hb, mover.forward, -S.backStabHeroHeadRoll * lateGrabW);
+                    Rotate(hb, mover.right, -S.backStabHeroHeadBack * lateGrabW);
+                }
             }
         }
 
@@ -674,7 +762,7 @@ namespace ShadowProtocol
             ApplyStabDraw(fwd, right);
             ApplyStabGrab(fwd, right); // 2026-12-22: 등 뒤 암살 앞손(칼이 나오기 전부터 뻗는다)
             if (fistProps == null || !fistProps.Shown) return;
-            // 찌르는 순간 직전에 들어가 찌른 채 누르는 동안 유지, 칼을 빼기 전에 빠진다(클립: 13프레임 찌름, 30까지 누름, 36 놓음)
+            // 찌르는 순간 직전에 들어가 찌른 채 누르는 동안 유지, 칼을 빼기 전에 빠진다(10차 클립: 18프레임 찌름, 30까지 멈춤, 30~35 비틀어 뺌 — a+0.4~0.65초 = 30~37프레임에 빠짐)
             float a = Mathf.Max(0.1f, stabAimImpact);
             float fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a + 0.4f, a + 0.65f, stabAimT));
             float w = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a * 0.45f, a, stabAimT)) * fade;
@@ -740,9 +828,14 @@ namespace ShadowProtocol
                     // 10차: 늦은 단계(StabArmsLateFix)는 이 손목 자리(월드)와 어깨 기준 극을 그대로 쓴다 → 반장에서 상체가 돌아도 칼끝 자리는 안 바뀌고, 팔꿈치 각만 어깨가 옮겨진 만큼(2cm에 약 3~4°) 달라진다
                     Vector3 s0 = rUpperArm.position;
                     float la = (rLowerArm.position - s0).magnitude, lb = (rHand.position - rLowerArm.position).magnitude;
-                    Vector3 uaDir = (Vector3.down + fN * Mathf.Tan(S.backStabUpperArmFwd * Mathf.Deg2Rad) + rN * Mathf.Tan(S.backStabUpperArmOut * Mathf.Deg2Rad)).normalized;
+                    // 10차: 감았다가 내지르기(cock 0 → 1 → 0, 찌르는 순간 0). 위팔이 뒤로 기울고 손목 자리가 뒤로 물러났다가 마지막 몫에 앞으로
+                    Vector4 ca = S.backStabCockAt01;
+                    float cock = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a * ca.x, a * ca.y, stabAimT)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a * ca.z, a * ca.w, stabAimT)));
+                    float uaFwd = Mathf.Lerp(S.backStabUpperArmFwd, -S.backStabCockArmBack, cock);
+                    Vector3 wWc = wW - fN * (S.backStabCockBack * cock);
+                    Vector3 uaDir = (Vector3.down + fN * Mathf.Tan(uaFwd * Mathf.Deg2Rad) + rN * Mathf.Tan(S.backStabUpperArmOut * Mathf.Deg2Rad)).normalized;
                     Vector3 elbowAt = s0 + uaDir * la;
-                    Vector3 toW = wW - elbowAt;
+                    Vector3 toW = wWc - elbowAt;
                     Vector3 wFix = elbowAt + (toW.sqrMagnitude > 1e-6f ? toW.normalized : fN) * (lb * 0.995f);
                     handT = Vector3.Lerp(wrist + Vector3.up * dy, wFix, k);
                     pole = Vector3.Lerp(rLowerArm.position, elbowAt, k);
@@ -1032,6 +1125,7 @@ namespace ShadowProtocol
             ClutchWound(dt, crumple);
             if (guard != null) RelaxFingers(dt, grabPullSeen > 0.01f || (woundBackStab && (woundT >= 0f || crumple)));
             if (crumple) CrumpleFinish();
+            SettleBodyOnFloor(crumple);
             if (guard != null && lUpperArm != null)
             {
                 Transform nb = neck != null ? neck : head;
@@ -1207,6 +1301,71 @@ namespace ShadowProtocol
             for (int i = 0; i < snapBones.Length; i++)
                 if (snapBones[i] != null) snapBones[i].localRotation = Quaternion.Slerp(snapRot[i], snapBones[i].localRotation, k);
             hips.localPosition = Vector3.Lerp(snapHipsPos, hips.localPosition, k);
+        }
+
+        // ---------------- 2026-12-27 죽은 경비가 허리 높이 공중에 뜸(실행판 1차 밤3 30_1 · 31_1, Guard_Vault 전투 숨통 끊기) ----------------
+        // 원인 ①: 무너짐(ApplyCrumple)은 골반을 「지금 자리에서」 내리고(LowerHipsKeepFeet) 발을 축으로 90° 돌린다(hips.position = P + Q * (hips.position − P)).
+        //   애니메이터가 이번 프레임 뼈를 새로 쓰지 않으면(화면 밖 CullUpdateTransforms에서 다시 보이는 프레임 · 다 누운 뒤 animator.speed = 0)
+        //   이미 누운 몸을 한 번 더 내리고 돌려 몸이 쌓여 움직인다. → 지난 프레임 무너짐이 남긴 골반 그대로면(애니메이터가 안 씀) 자세를 다시 하지 않는다(AssistPose 첫머리).
+        // 원인 ②: 몸 높이를 바닥이 아닌 발 높이(crumpleFloor = 발 − 9cm, 쓰러짐 클립은 루트 높이)로만 맞춰, 발 · 루트가 바닥과 어긋나면 몸 전체가 떴다.
+        //   → 쓰러짐이 끝난 몸(무너짐 · 쓰러짐 클립 · 공중 암살 · 전투 기절 · 끌다 놓은 몸 모두)은 골반 아래 실제 바닥(인물 · 트리거 제외 레이캐스트)에
+        //     몸통(골반 · 가슴 · 엉덩이 · 어깨 · 머리) · 다리의 가장 낮은 곳을 맞춘다. 「지금 자세」만으로 정해져 쌓이지 않는다. 끌리는 중에는 끌기가 맡는다.
+        [System.NonSerialized] public float settleShift; // 시험 기록용: 이번 프레임 바닥 맞춤으로 옮긴 높이(m, −면 내림)
+        float settleFloor; Vector3 settleFloorAt = new Vector3(1e9f, 0f, 0f); float settleFloorTime = -99f;
+        Vector3 crumpleAfterPos; Quaternion crumpleAfterRot; bool crumpleAfterValid;
+
+        /// <summary>무너지는 경비인데 애니메이터가 이번 프레임 뼈를 새로 쓰지 않았다(골반이 지난 프레임 무너짐이 남긴 그대로): 자세를 다시 하면 쌓인다</summary>
+        bool CrumpleStaleFrame()
+        {
+            if (guard == null || !guard.Crumple || hips == null || !crumpleAfterValid) return false;
+            return hips.localPosition == crumpleAfterPos && hips.localRotation == crumpleAfterRot;
+        }
+
+        float BodyFloorY()
+        {
+            Vector3 hp = hips.position;
+            Vector3 flat = hp - settleFloorAt; flat.y = 0f;
+            if (flat.sqrMagnitude < 0.01f && Time.time - settleFloorTime < 0.25f) return settleFloor;
+            settleFloorAt = hp; settleFloorTime = Time.time;
+            float g = mover.position.y, best = float.NegativeInfinity;
+            // 골반 위 0.4m에서 아래로: 골반보다 10cm 넘게 높은 것(탁자 윗면 · 문짝)은 몸 아래 바닥이 아니다. 루트에서 0.7m 넘게 어긋난 것도 뺀다
+            foreach (var h in Physics.RaycastAll(hp + Vector3.up * 0.4f, Vector3.down, 2.6f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (h.collider.GetComponentInParent<GuardAI>() != null || h.collider.GetComponentInParent<PlayerController>() != null) continue;
+                if (h.point.y > hp.y + 0.1f || Mathf.Abs(h.point.y - g) > 0.7f) continue;
+                if (h.point.y > best) best = h.point.y;
+            }
+            settleFloor = best > float.NegativeInfinity ? best : g;
+            return settleFloor;
+        }
+
+        void SettleBodyOnFloor(bool crumple)
+        {
+            settleShift = 0f;
+            if (guard == null || !guard.IsKnockedOut || guard.BeingDragged || snapT >= 0f || !HasLegs || hips == null || mover == null) { crumpleAfterValid = false; return; }
+            float w;
+            if (crumple) w = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 1f, crumpleTip01)); // 옆으로 넘어가 바닥에 닿을 무렵부터
+            else if (guard.ShowDown) w = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.1f, 1.5f, guard.FallTime)); // 쓰러짐 클립: 가슴이 바닥에 닿은(약 1초) 뒤
+            else w = 0f;
+            if (w > 0.001f)
+            {
+                float floor = BodyFloorY();
+                // 뼈에서 몸 겉까지(무너짐 높이 맞춤과 같은 값): 엉덩이 8 · 골반 16 · 가슴 19 · 어깨 5 · 머리 11 · 무릎 8 · 발목 7cm
+                float low = Mathf.Min(lUpperLeg.position.y, rUpperLeg.position.y) - 0.08f;
+                low = Mathf.Min(low, hips.position.y - 0.16f);
+                Transform cb = chest != null ? chest : spine;
+                if (cb != null) low = Mathf.Min(low, cb.position.y - 0.19f);
+                if (lUpperArm != null && rUpperArm != null) low = Mathf.Min(low, Mathf.Min(lUpperArm.position.y, rUpperArm.position.y) - 0.05f);
+                if (head != null) low = Mathf.Min(low, head.position.y - 0.11f);
+                low = Mathf.Min(low, Mathf.Min(lLowerLeg.position.y, rLowerLeg.position.y) - 0.08f);
+                low = Mathf.Min(low, Mathf.Min(lFoot.position.y, rFoot.position.y) - 0.07f);
+                float gap = low - floor; // +면 떠 있음, −면 바닥에 묻힘
+                float shift = gap > 0.015f ? -gap : gap < -0.04f ? -(gap + 0.02f) : 0f;
+                shift = Mathf.Clamp(shift, -1.5f, 0.5f) * w;
+                if (Mathf.Abs(shift) > 1e-4f) { hips.position += Vector3.up * shift; settleShift = shift; }
+            }
+            crumpleAfterValid = crumple;
+            if (crumple) { crumpleAfterPos = hips.localPosition; crumpleAfterRot = hips.localRotation; }
         }
 
         // ---------------- 2026-12-22 쓰러짐 클립(HitFall)으로 누운 경비: 다리를 바닥에 ----------------

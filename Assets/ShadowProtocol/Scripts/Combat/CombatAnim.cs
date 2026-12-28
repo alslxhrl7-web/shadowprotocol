@@ -46,7 +46,7 @@ namespace ShadowProtocol
         {
             Vector3 p = from.position + Vector3.up * 1.2f, q = to.position + Vector3.up * 1.2f;
             foreach (var h in Physics.RaycastAll(p, q - p, Vector3.Distance(p, q), ~0, QueryTriggerInteraction.Ignore))
-                if (!h.collider.transform.IsChildOf(from) && !h.collider.transform.IsChildOf(to)) return false;
+                if (!h.collider.transform.IsChildOf(from) && !h.collider.transform.IsChildOf(to) && h.collider.GetComponentInParent<GuardAI>() == null) return false; // 2026-12-26 Fable 6차 3번: 사이에 낀 다른 경비 몸은 벽이 아니다(여럿이 겹친 곳에서 무너진 경비에게 E가 안 먹었다)
             return true;
         }
     }

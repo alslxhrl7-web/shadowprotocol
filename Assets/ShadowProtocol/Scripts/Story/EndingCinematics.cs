@@ -76,7 +76,8 @@ namespace ShadowProtocol
         public static void SkipNow() { if (Instance != null && Playing) Instance.skip = true; }
 
         // ---------------- 상태 ----------------
-        int ending, kills, kos;
+        int ending, kills, kos, guardsTotal;
+        bool multiNight;
         bool bloody, skip;
         Action onDone;
         float frameDt, holdTime;
@@ -114,9 +115,10 @@ namespace ShadowProtocol
         {
             ending = e; onDone = done;
             kills = Chapters.ChapterRunner.CampaignKillsIncludingNow; kos = Chapters.ChapterRunner.CampaignKnockoutsIncludingNow; bloody = kills > 0;
+            guardsTotal = Chapters.ChapterRunner.CampaignGuardsIncludingNow; multiNight = Chapters.ChapterRunner.Campaign && Chapters.ChapterRunner.IsFinal;
             Playing = true; Clock = 0f; CutIndex = 0; CutName = ""; skip = false; holdTime = 0f; endFade = -1f;
             Log.Clear();
-            Log.AppendLine($"결말 장면: {(bloody ? "피의 밤" : "유령")} × {(ending == 1 ? "마더에게 맡긴다" : "모두에게 공개한다")} (죽임 {kills}, 기절 {kos})");
+            Log.AppendLine($"결말 장면: {(bloody ? "피의 밤" : "유령")} × {(ending == 1 ? "마더에게 맡긴다" : "모두에게 공개한다")} (죽임 {kills}, 기절 {kos}, 근무한 경비 {guardsTotal}{(multiNight ? " · 사흘 합계" : "")})");
             cam = Camera.main;
             if (canvasGo == null) BuildUi();
             canvasGo.SetActive(true);
@@ -558,6 +560,75 @@ namespace ShadowProtocol
             });
         }
 
+        // ---------------- 수가 들어가는 결말 문구(2026-12-27 사용자 "실제 숫자로 바꿔 결말의 전원사망도 바꿔") ----------------
+        // kills · kos = 사흘 합계(연습 판 · 한 밤 판은 그 밤), total = 그동안 근무한 경비 수의 합. 「전원」은 정말 모두 죽였을 때만(예전: 6명 이상이면 전원).
+        // 죽은 사람과 기절한 사람은 섞지 않는다. 한 명이라도 살았으면 산 사람 수를 함께 적는다.
+        public static bool AllDead(int kills, int total) => total > 0 && kills >= total;
+        static string Span(bool multiNight) => multiNight ? "사흘 밤 사이 " : "오늘 새벽 ";
+        public static string RadioDeadLine(int kills, int total, bool multiNight)
+            => AllDead(kills, total) ? $"7번 창고, {(multiNight ? "사흘 밤 근무한 " : "")}경비 {total}명. 전원 사망 확인."
+                                     : $"7번 창고, {(multiNight ? "사흘 밤 사이 " : "")}경비원 {kills}명. 사망 확인.";
+        public static string NewsHeadLine(int kills, int total)
+            => AllDead(kills, total) ? $"7번 창고 경비 {total}명 전원 피살"
+                                     : $"7번 창고 경비 {kills}명 피살" + (total > kills ? $" · {total - kills}명 생존" : "");
+        public static string NewsLeadLine(int kills, int total, bool multiNight)
+            => AllDead(kills, total) ? $"속보입니다. {Span(multiNight)}벨로스 7번 창고에서 경비 {total}명이 모두 숨졌습니다."
+                                     : $"속보입니다. {Span(multiNight)}벨로스 7번 창고에서 경비원 {kills}명이 숨졌습니다.";
+        public static string SafeTickerLine(int kos, int total)
+            => kos > 0 ? $"쓰러졌던 경비 {kos}명 모두 의식 회복" : total > 0 ? $"경비 {total}명 전원 무사" : "경비 전원 무사";
+
+        /// <summary>확인용(실행 옵션 -ending-lines "파일"): 아무도 안 죽임 · 일부만 죽임 · 모두 죽임 세 경우의 결말 문구를 지금 장면의 실제 경비 수로 만들어 파일에 적는다. 화면은 바꾸지 않는다</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void LinesDumpBoot()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string path = null;
+            for (int i = 0; i < args.Length - 1; i++) if (args[i] == "-ending-lines" && !args[i + 1].StartsWith("-")) path = args[i + 1];
+            if (path == null) return;
+            var go = new GameObject("EndingLinesDump");
+            DontDestroyOnLoad(go);
+            go.AddComponent<LinesDump>().path = System.IO.Path.GetFullPath(path);
+        }
+
+        class LinesDump : MonoBehaviour
+        {
+            public string path;
+            float t;
+            void Update()
+            {
+                t += Time.unscaledDeltaTime;
+                if (t < 2f || GameManager.Instance == null) return; // 경비가 모두 켜진 뒤
+                int night = Chapters.ChapterRunner.GuardsOnDuty, total = night * 3;
+                var sb = new StringBuilder();
+                sb.AppendLine($"결말 문구 점검 — 지금 장면의 경비 {night}명, 사흘 합계로 치면 {total}명");
+                sb.AppendLine($"밤 시작 무전: {StripTags(StoryDirector.DutyLine())}");
+                void Case(string name, int k, int ko, int tot, bool multi)
+                {
+                    sb.AppendLine($"[{name}] 죽임 {k} · 기절 {ko} · 근무한 경비 {tot} · {(multi ? "사흘 작전" : "한 밤")}");
+                    if (k > 0)
+                    {
+                        sb.AppendLine("  구급차 무전: " + RadioDeadLine(k, tot, multi));
+                        if (ko > 0) sb.AppendLine($"  구급차 무전 2: 의식 없는 {ko}명은 살아 있다. 먼저 이송한다.");
+                        sb.AppendLine("  뉴스 큰 줄: " + NewsHeadLine(k, tot));
+                        sb.AppendLine("  뉴스 첫 말: " + NewsLeadLine(k, tot, multi));
+                    }
+                    else sb.AppendLine("  뉴스 흐르는 자막: 침입자는 아무도 죽이지 않았다 ◆ " + SafeTickerLine(ko, tot));
+                    sb.AppendLine("  마더가 세는 말(그 수일 때): " + (k >= 3 ? StoryDirector.KillWord(k) + ". ……나도 세고 있어." : "(3명부터 나옴)"));
+                }
+                Case("아무도 안 죽임", 0, 0, total, true);
+                Case("아무도 안 죽임, 기절 2", 0, 2, total, true);
+                Case("일부만 죽임", Mathf.Max(1, total / 3), 1, total, true);
+                Case("한 명만 살림", Mathf.Max(1, total - 1), 0, total, true);
+                Case("모두 죽임", total, 0, total, true);
+                Case("한 밤 판에서 모두 죽임", night, 0, night, false);
+                Case("예전 기준(6명)만 죽임", 6, 0, total, true);
+                try { System.IO.File.WriteAllText(path, sb.ToString(), Encoding.UTF8); Debug.Log("[ShadowProtocol] 결말 문구 점검을 적음: " + path); }
+                catch (Exception e) { Debug.LogWarning("[ShadowProtocol] 결말 문구 점검을 쓰지 못함: " + e.Message); }
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "-ending-lines-quit") >= 0) Application.Quit();
+                Destroy(gameObject);
+            }
+        }
+
         // ================= 컷: 창고 앞 구급차 불빛(피의 밤) =================
         IEnumerator AmbulanceCut()
         {
@@ -574,7 +645,7 @@ namespace ShadowProtocol
             BuildAmbulance(a, Mathf.Clamp(kills, 1, 3));
             Log.AppendLine($"  구급차 자리 ({a.x:0.0}, {a.z:0.0}), 들것 {Mathf.Clamp(kills, 1, 3)}개");
 
-            string dead = kills >= 6 ? "7번 창고, 당직 경비조 6명. 전원 사망 확인." : $"7번 창고, 경비원 {kills}명. 사망 확인.";
+            string dead = RadioDeadLine(kills, guardsTotal, multiNight);
             var wide = new List<Cue> { C(1.0f, Radio + dead, 3.0f) };
             if (kos > 0) wide.Add(C(4.2f, Radio + $"의식 없는 {kos}명은 살아 있다. 먼저 이송한다.", 2.6f));
 
@@ -659,7 +730,7 @@ namespace ShadowProtocol
             Cue[] cues;
             if (bloody)
             {
-                string head = kills >= 6 ? "7번 창고 당직 경비조 6명 전원 피살" : $"7번 창고 경비 {kills}명 피살";
+                string head = NewsHeadLine(kills, guardsTotal);
                 newsHead.text = head;
                 newsSub.text = "벨로스 크레인 사고 「원본 기록」도 같은 시각 공개 — 재조사 착수";
                 newsBand.color = new Color(0.36f, 0.03f, 0.03f, 1f);
@@ -667,9 +738,7 @@ namespace ShadowProtocol
                          "   ◆   3주 전 크레인 사고, 119 호출 11분 지연 드러나   ◆   벨로스 「사실관계 재조사」   ◆   크레인 7 가동 정지";
                 cues = new[]
                 {
-                    C(1.2f, News + (kills >= 6
-                        ? "속보입니다. 오늘 새벽 벨로스 7번 창고에서 당직 경비조 6명이 모두 숨졌습니다."
-                        : $"속보입니다. 오늘 새벽 벨로스 7번 창고에서 경비원 {kills}명이 숨졌습니다."), 4.6f, false),
+                    C(1.2f, News + NewsLeadLine(kills, guardsTotal, multiNight), 4.6f, false),
                     C(6.1f, News + "같은 시각 공개된 사고 기록은 두 번째 소식으로 밀렸습니다.", 4.2f, false),
                 };
             }
@@ -678,7 +747,7 @@ namespace ShadowProtocol
                 newsHead.text = "벨로스 7번 창고 크레인 사고 「원본 기록」 공개";
                 newsSub.text = "119 호출 11분 지연 · 사유 「현장 정리」 — 벨로스 「재조사 착수」";
                 newsBand.color = new Color(0.05f, 0.1f, 0.24f, 1f);
-                ticker = "침입자는 아무도 죽이지 않았다   ◆   " + (kos > 0 ? $"쓰러졌던 경비 {kos}명 모두 의식 회복" : "당직 경비조 6명 전원 무사") +
+                ticker = "침입자는 아무도 죽이지 않았다   ◆   " + SafeTickerLine(kos, guardsTotal) +
                          "   ◆   온라인에서는 침입자를 「유령」이라 불러   ◆   기록 폐기 예정 시각 6시간 앞두고 공개   ◆   크레인 7 가동 정지";
                 cues = new[]
                 {

@@ -373,6 +373,7 @@ namespace ShadowProtocol
         void OnDestroy()
         {
             if (limitHph != null) { limitHph.Dispose(); limitHph = null; }
+            DisposeHandClear(); // 2026-12-27 손 비키기 Burst 배열
         }
 
         Transform Find(params string[] names)
@@ -2378,6 +2379,8 @@ namespace ShadowProtocol
 
         void AssistPose(float dt)
         {
+            // 2026-12-27 죽은 경비 공중에 뜸: 무너진 몸인데 애니메이터가 이번 프레임 뼈를 새로 쓰지 않았으면(지난 프레임 자세 그대로) 다시 무너뜨리지 않는다 — 쌓여 몸이 떴다(CharacterProceduralPose.Combat.cs SettleBodyOnFloor)
+            if (CrumpleStaleFrame()) return;
             armClampNow = -1f; // 뛰어넘기·암살 클립 중엔 마무리 팔 상한도 끈다
             punchArmW = 0f; // 주먹 뻗기는 ApplyPunch가 든 프레임에만
             CaptureClipLegs();
@@ -2420,7 +2423,8 @@ namespace ShadowProtocol
                 runStyleW = 0f;
                 if (crouch < 0.99f && !parkour && assassinT < 0f) { ApplyStandStride(1f - crouch); ApplyStandingStyle(right, 1f - crouch); }
                 armClampNow = -1f;
-                if (!parkour && assassinT < 0f) { armClampNow = ApplySituationArms(dt, right); ClampArmSpread(fwd, armClampNow); }
+                if (!parkour && assassinT < 0f) { armClampNow = ApplySituationArms(dt, right); ClampArmSpread(fwd, armClampNow); ApplyRelaxedArms(dt, fwd, right, strikeT >= 0f || dragW > 0.001f || dragging); } // 2026-12-26 편하게 선 팔(CharacterProceduralPose.StandArms.cs)
+                else { standArmNow = 0f; standIdleNow = 0f; standArmW = Mathf.MoveTowards(standArmW, 0f, dt * 3f); }
                 ApplyCrouchWalkArms(dt, fwd, right, !parkour && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging);
                 ApplyCrouchRestHand(dt, fwd, right, !parkour && assassinT < 0f && strikeT < 0f && dragW < 0.001f && !dragging);
                 ApplyParkour(fwd, right);
@@ -2576,6 +2580,7 @@ namespace ShadowProtocol
             crouchHandW = Mathf.MoveTowards(crouchHandW, want, Time.deltaTime / 0.2f);
             if (crouchHandW < 0.001f) return;
             float wAll = Mathf.SmoothStep(0f, 1f, crouchHandW);
+            if (HeroCrouchHands(wAll)) return; // 2026-12-26 새 손 모델: 해부학 각도로(CharacterProceduralPose.StandArms.cs)
             foreach (var j in playerFingers)
             {
                 // 무릎에 얹은 왼손(ApplyCrouchRestHand)은 손바닥으로 덮으니 덜 쥔다
@@ -2769,7 +2774,7 @@ namespace ShadowProtocol
             if (armClampNow > 0f) ClampArmSpreadExact(mover.forward, armClampNow + 3f, 1f - crouch, 0.10f, 0.25f, 1f - punchArmW);
             dbgArmExact = DbgAbd();
             RestoreClipLegsWhenTumbling();
-            ApplyCrouchHands(); ApplyPlayerFists(dt); ClearHandsFromThighs(); DbgArmAfterFinish(); // 2026-12-21 웅크린 손 반쯤 쥐기(전투 주먹·칼 쥐기가 그 위를 덮는다) // 2026-12-16 손-허벅지 겹침 방지(주먹 쥔 뒤 손 모양으로). 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
+            ApplyRelaxedHands(); ApplyCrouchHands(); ApplyPlayerFists(dt); ClearHandsFromThighs(); DbgArmAfterFinish(); // 2026-12-21 웅크린 손 반쯤 쥐기(전투 주먹·칼 쥐기가 그 위를 덮는다) // 2026-12-16 손-허벅지 겹침 방지(주먹 쥔 뒤 손 모양으로). 2026-12-14: 전투 중 주먹 쥐기·칼 쥐기(손가락은 관성 블렌드 대상이 아니라 맨 끝에)
             RecordPunchGap(); // 주먹이 겨냥점에 왔는지(PlayerCombat의 맞음 확인용)
             PopRecordFinal();
         }
@@ -3176,6 +3181,7 @@ namespace ShadowProtocol
             public Vector3 axis;            // 0점 자세 기준 근육 축(+1 쪽이 +각)
             public float aPos, aNeg;        // +1·−1에서의 각(도, aNeg < 0)
             public float lim;
+            public int fingerFlag;          // 0 아직 안 봄, 1 손가락 근육, 2 아님
         }
         MuscleLimit[] bodyLimits = new MuscleLimit[0], footLimits = new MuscleLimit[0], thighLimits = new MuscleLimit[0];
 
@@ -3346,9 +3352,14 @@ namespace ShadowProtocol
         void ClampMuscles(MuscleLimit[] list)
         {
             if (!clampMuscles || list == null) return;
+            bool heroFingers = HeroRig() != null;
             for (int i = 0; i < list.Length; i++)
             {
                 var m = list[i];
+                // 2026-12-26 주인공 새 손(HeroHandRig): 손가락은 해부학 각도 장치가 맡는다. 아바타의 손가락 근육 축 · 한계는 옛(망가진) 손가락 뼈 기준이라,
+                // 여기서 자르면 약지 · 새끼 첫 마디가 옆으로 벌어졌다(실측: 왼손 +2.8° · +5.8°, 오른손 +7.9° · +19.6°)
+                if (m.fingerFlag == 0) m.fingerFlag = m.name != null && (m.name.Contains(" Thumb ") || m.name.Contains(" Index ") || m.name.Contains(" Middle ") || m.name.Contains(" Ring ") || m.name.Contains(" Little ")) ? 1 : 2;
+                if (m.fingerFlag == 1 && heroFingers) continue;
                 float th = TwistDeg(Quaternion.Inverse(m.zero) * m.bone.localRotation, m.axis);
                 // 7차: 딱 자르기 대신 부드러운 한계(한계 − muscleSoftBand부터 tanh로 수렴) — 한계에 닿고 떨어지는 순간 각속도가 끊겨
                 // 뼈 튐이 되던 것(조작 RightFoot 회전 49건·RightLowerLeg 회전 40건, 발 범위 보정)을 줄인다. 한계는 넘지 않는다

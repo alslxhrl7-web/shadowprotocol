@@ -33,6 +33,8 @@ namespace ShadowProtocol.EditorTools
                 target = BuildTarget.StandaloneWindows64,
                 options = buildOptions
             };
+            // 2026-12-27: 구운 주인공 손 메시가 지금 ghost7.fbx 몸에서 나왔는지 먼저 본다(아니면 게임에 옛 몸이 나온다). 이전 빌드를 지우기 전에 멈춘다
+            if (!ShadowProtocolHeroFingerprint.Gate(out string handWhy)) { Debug.LogError("[ShadowProtocol] Windows 빌드 멈춤: " + handWhy); return; }
             // 사용자 지시(2026-12-11): 빌드를 만들 때마다 그 이전 빌드는 지운다 → 출력 폴더를 통째로 비우고 새로 만든다(옛 이름 파일이 남지 않게)
             string outDir = System.IO.Path.GetDirectoryName(path);
             try
@@ -40,7 +42,10 @@ namespace ShadowProtocol.EditorTools
                 if (System.IO.Directory.Exists(outDir)) { System.IO.Directory.Delete(outDir, true); Debug.Log($"[ShadowProtocol] 이전 빌드 지움: {outDir}"); }
             }
             catch (System.Exception e) { Debug.LogWarning($"[ShadowProtocol] 이전 빌드를 다 지우지 못함(실행 중인 게임이 있는지 확인): {e.Message}"); }
-            BuildReport report = BuildPipeline.BuildPlayer(opts);
+            BuildReport report;
+            ShadowProtocolHeroFingerprint.CheckedThisBuild = true;
+            try { report = BuildPipeline.BuildPlayer(opts); }
+            finally { ShadowProtocolHeroFingerprint.CheckedThisBuild = false; }
             var s = report.summary;
             string line = $"[ShadowProtocol] Windows 빌드 {s.result}: {s.outputPath}  크기 {s.totalSize / (1024f * 1024f):0.0}MB  오류 {s.totalErrors}  경고 {s.totalWarnings}  시간 {s.totalTime.TotalSeconds:0}s";
             if (s.result == BuildResult.Succeeded && (buildOptions & BuildOptions.Development) == 0)

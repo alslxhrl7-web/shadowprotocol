@@ -106,12 +106,12 @@ namespace ShadowProtocol
                 StartCoroutine(Lines("intro", 7.5f,
                     (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
                     (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
-                    (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
+                    (DutyLineMark, 4.5f)));
             else if (night == Chapters.ChapterId.Night1Yard)
                 StartCoroutine(Lines("intro", 7.5f,
                     (Mother + "부두 끝이지? 저 크레인들 너머가 그 야드야. 오늘은 보기만 해.", 5f),
                     (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
-                    (Argus + "야간 경계 시작. 무장 경비 6명 배치. 침입체 분석 가동.", 4.5f)));
+                    (DutyLineMark, 4.5f)));
             else if (night == Chapters.ChapterId.Night2Hall)
                 StartCoroutine(Lines("intro", 7.5f,
                     (Mother + "하역문 앞이지? 오늘은 안이야. 경비실 사물함, 본만 떠.", 5f),
@@ -360,8 +360,12 @@ namespace ShadowProtocol
         {
             if (Chapters.ChapterRunner.Active == Chapters.ChapterId.Night2Hall) yield break; // 사흘 밤: 둘째 밤은 브리핑과 아르고스 무전으로 시작
             if (!Once("prologue")) yield break;
+            if (OpeningCinematic.Completed) yield break; // 2026-12-27: 오프닝 장면을 끝까지 봤으면 같은 내용의 글 카드는 내지 않는다(건너뛴 사람에게는 그대로 보여 준다)
             yield return new WaitForSeconds(0.6f);
             while (IntroPlaying || Chapters.TitleCard.Showing) yield return null; // 얼굴 비추기 · 밤 표지가 끝난 뒤 카드
+            // 2026-12-27: 조작 연습은 시작 연출 1초 뒤에 열린다 → 그때까지 기다려 보고, 연습이 열렸으면 끝난 뒤에 카드를 낸다(연습 화면과 겹치지 않게)
+            yield return new WaitForSeconds(1.3f);
+            if (TutorialStage.Active) { while (TutorialStage.Active) yield return null; yield return new WaitForSeconds(1f); }
             bool finalMenu = Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.IsFinal;
             if (GameUI.Instance != null)
                 GameUI.Instance.ShowStoryCard(finalMenu ? "해령항, 새벽 2시 10분" : "해령항, 새벽 1시 40분",
@@ -382,12 +386,28 @@ namespace ShadowProtocol
 
         /// <summary>2026-12-21: 여러 줄 자막이 한순간에 몰리지 않게 줄 사이를 2.5초 띄워 차례로 보낸다</summary>
         public const float SubtitleGap = 2.5f;
+        const string DutyLineMark = "\u0001duty";
+        /// <summary>아르고스의 밤 시작 방송: 경비 수는 글에 박지 않고 지금 나와 있는 수를 센다</summary>
+        public static string DutyLine()
+        {
+            int n = Chapters.ChapterRunner.GuardsOnDuty;
+            return Argus + (n > 0 ? $"야간 경계 시작. 무장 경비 {n}명 배치. 침입체 분석 가동." : "야간 경계 시작. 침입체 분석 가동.");
+        }
+
         IEnumerator SayStaged(params (string text, float sec)[] lines)
         {
             for (int i = 0; i < lines.Length; i++)
             {
                 if (i > 0) yield return new WaitForSeconds(SubtitleGap);
-                Say(lines[i].text, lines[i].sec);
+                // 2026-12-27: 조작 연습(TutorialStage) 동안에는 본편 무전 · 이야기 대사를 내지 않는다. 연습이 끝나고 한 숨 뒤에 이어 말한다
+                if (TutorialStage.Active) { while (TutorialStage.Active) yield return null; yield return new WaitForSeconds(1.5f); }
+                string text = lines[i].text;
+                if (text == DutyLineMark)
+                {   // 2026-12-27 사용자 "실제 숫자로 바꿔": 그 밤에 실제로 나와 있는 경비를 말하는 순간에 센다(조작 연습 중에는 실제 경비가 꺼져 있으니 끝난 뒤에)
+                    while (TutorialStage.Active) yield return null;
+                    text = DutyLine();
+                }
+                Say(text, lines[i].sec);
             }
         }
 
@@ -408,9 +428,14 @@ namespace ShadowProtocol
                 Say(Argus + $"침입체 분석 — {reason}. 확신도 {Certainty}%. 분류: {ClassName(Certainty)}.", 5.5f);
         }
 
+        // 2026-12-27: 열까지만 있어 11명부터 「11명」으로 말투가 바뀌었다 → 우리말 수를 아흔아홉까지 만든다(열하나, 스물둘 …)
+        static readonly string[] KillOnes = { "", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉" };
+        static readonly string[] KillTens = { "", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔" };
+        public static string KillWord(int n) => n <= 0 ? "" : n >= 100 ? n + "명" : KillTens[n / 10] + KillOnes[n % 10];
+
         void Update()
         {
-            if (gm == null || !begun || !GameManager.GameplayActive || player == null) return;
+            if (gm == null || !begun || !GameManager.GameplayActive || player == null || TutorialStage.Active) return; // 조작 연습 중에는 이야기 진행(대사 · 확신도)을 멈춘다
             float dt = Time.deltaTime;
             t += dt;
 
@@ -419,7 +444,7 @@ namespace ShadowProtocol
             {
                 lastKills = KillLedger.Kills;
                 StartCoroutine(Lines("kill1", 1.6f, (Mother + "……칼 썼구나. 말 안 해. 네가 정한 거니까.", 4.5f)));
-                if (lastKills >= 3) StartCoroutine(Lines("kill3", 1.6f, (Mother + "셋. ……나도 세고 있어.", 3.5f)));
+                if (lastKills >= 3) StartCoroutine(Lines("kill3", 1.6f, (Mother + KillWord(lastKills) + ". ……나도 세고 있어.", 3.5f))); // 2026-12-26 Fable 8차 10번 「마더 대사 『셋』인데 실제 5명」(56): 센 수를 그대로
                 AddCertainty(9, "경비를 칼로 살해 — 급소 한 번", "kill");
             }
             // 전투 베기 = 기절(KillLedger.Knockouts). 기절한 경비는 이 판 안에서 다시 일어나지 않는다(깨어나는 기능 없음 — GuardAI.IsDead 주석).
@@ -501,10 +526,19 @@ namespace ShadowProtocol
             "9시에 그거 태우면 끝이래. 우리도 여기서 빠지고.",
         };
 
+        /// <summary>평상시 경비 잡담 · 혼잣말 자막인가(경보가 울리면 GameUI가 거둔다)</summary>
+        public static bool IsIdleLine(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            if (text.Contains("(혼잣말)")) return true;
+            foreach (var l in ChatterLines) if (text.EndsWith(l)) return true;
+            return false;
+        }
+
         void Chatter(float dt)
         {
             chatterCool -= dt;
-            if (chatterCool > 0f || chatterIdx >= ChatterLines.Length) return;
+            if (chatterCool > 0f || chatterIdx >= ChatterLines.Length || GuardAI.AnyAlerted) return; // 2026-12-26 Fable 4차 9번: 경보 중엔 잡담 없음
             foreach (var g in GuardAI.All)
             {
                 if (g == null || g.IsKnockedOut || g.State != GuardState.Patrol || g.Suspicion > 0.05f || g.callSign.StartsWith("용역")) continue; // 어젯밤 온 용역은 사고 날 이야기를 모른다

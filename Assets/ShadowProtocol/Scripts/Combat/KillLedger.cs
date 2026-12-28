@@ -17,6 +17,8 @@ namespace ShadowProtocol
         public static int ShownKnockouts => Knockouts + CarriedKnockouts;
         public static void Carry(int kills, int knockouts) { CarriedKills = kills; CarriedKnockouts = knockouts; }
         public static void Kill() { Kills++; }
+        /// <summary>2026-12-27 10차: 기본 조작 연습 전 값으로 되돌림(연습 중에는 애초에 올리지 않지만, 끝날 때 한 번 더 맞춘다)</summary>
+        public static void Restore(int kills, int knockouts) { Kills = kills; Knockouts = knockouts; }
         public static void KnockOut() { Knockouts++; }
     }
 }

@@ -1,0 +1,21 @@
+{
+    "mesh": "ghost7_body",
+    "verts": 41973,
+    "subMeshes": 2,
+    "blendShapes": 4,
+    "bones": 53,
+    "tris": 68810,
+    "positions": "7fa7951457e34d0db5ab892793dc482d",
+    "weights": "cef2191961792ed619ca5294a6c35a69",
+    "uvs": "f300dc5c0c02eb981ffa73bc3b3bbfe7",
+    "blendShapeData": "feccaeeb4ae262c8cd5576a157e6d7d1",
+    "bindposes": "5159aef08396a290be4ea9857066f486",
+    "triangles": "ae25042b63832c8a416403a670be48b9",
+    "all": "906a5880bd78f51553a209eccd112d93",
+    "kind": "Build",
+    "savedAt": "2026-12-28 10:45:59",
+    "fbxModified": "2026-12-28 10:42:35",
+    "fbxMd5": "4b8c7101845be7b7abedd1020d93ba95",
+    "bakedAll": "e3f441af20faccaeb45149e980ce8cd0",
+    "bakedSaved": "2026-12-28 10:45:58"
+}

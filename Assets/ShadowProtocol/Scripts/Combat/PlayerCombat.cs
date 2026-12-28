@@ -28,6 +28,18 @@ namespace ShadowProtocol
         /// <summary>반격 성공 횟수 / 실제로 맞은 횟수(막은 것 포함)</summary>
         public int Parries { get; private set; }
         public int HitsTaken { get; private set; }
+        /// <summary>2026-12-26 Fable 4차 1번(시험 기록용): 피해가 들어간 두 타격 사이 가장 짧은 간격(초, 봉 · 총 모두) / 한 방 가장 큰 피해</summary>
+        public float MinHitGap { get; private set; } = 99f;
+        public float MaxHitDamage { get; private set; }
+        float lastDamageAt = -99f;
+        /// <summary>한 방 피해 상한(체력의 maxHitFraction)을 씌우고 간격 · 최대치를 기록한다</summary>
+        float CapHit(float damage)
+        {
+            damage = Mathf.Min(damage, S.playerHealth * S.maxHitFraction);
+            if (lastDamageAt > 0f) MinHitGap = Mathf.Min(MinHitGap, Time.time - lastDamageAt);
+            lastDamageAt = Time.time; MaxHitDamage = Mathf.Max(MaxHitDamage, damage);
+            return damage;
+        }
 
         // 봇·시험용 가상 입력(UseVirtualInput일 때 한 번 쓰고 지운다. 막기는 유지)
         [System.NonSerialized] public bool VirtualAttack, VirtualDodge, VirtualBlock;
@@ -99,7 +111,8 @@ namespace ShadowProtocol
         {
             if (!GameManager.GameplayActive || Health <= 0f) { if (Health <= 0f) StrikeWeight = 0f; return; }
             float dt = Time.deltaTime;
-            foreach (var g in GuardCombat.All) if (g.Engaged) { lastEngaged = Time.time; break; }
+            // 2026-12-27 1차 실행판 확인 3/8_1 「탐지 0% 순찰 · 경비 넷 모두 죽었는데 「전투」」: 숨통 끊기로 쓰러진 경비가 Engaged를 그대로 들고 있어 전투가 끝나지 않았다 → 쓰러진 경비는 세지 않는다
+            foreach (var g in GuardCombat.All) if (g.Engaged && (g.Guard == null || !g.Guard.IsKnockedOut)) { lastEngaged = Time.time; break; }
             // 2026-12-25 Fable 평가 「5초 달리기로 전투 이탈 + 체력 금방 참」: 전투 중에는 나를 쫓으며 방금(4초 안) 본 경비가 가까이(25m) 있으면 전투가 이어진다 — 시야를 끊어야 빠진다
             bool hunted = Hunted();
             if (InCombat && hunted) lastEngaged = Time.time;
@@ -108,9 +121,12 @@ namespace ShadowProtocol
 
             if (!InCombat)
             {
+                BlockStamina01 = 1f;
                 FinisherTarget = null;
                 StrikeWeight = 0f;
-                if (Time.time - lastHurt > S.regenDelay && !hunted && !AnyAlert()) Health = Mathf.Min(S.playerHealth, Health + S.regenPerSecond * dt); // 경보 중(누가 쫓는 동안)에는 안 찬다
+                // 2026-12-26 Fable 8차 2번: 전투가 끝난 때 · 마지막으로 맞은 때 중 늦은 쪽에서 regenDelay초 뒤, regenMax까지만
+                float cap = Mathf.Min(S.playerHealth, S.regenMax);
+                if (Health < cap && Time.time - Mathf.Max(lastHurt, combatEndedAt) > S.regenDelay && !hunted && !AnyAlert()) Health = Mathf.Min(cap, Health + S.regenPerSecond * dt); // 경보 중(누가 쫓는 동안)에는 안 찬다
                 return;
             }
             if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; return; } // 남이 몸을 움직이는 중
@@ -121,10 +137,11 @@ namespace ShadowProtocol
             bool dodge = can && (virt ? VirtualDodge : Input.GetKeyDown(KeyCode.Space));
             bool block = can && (virt ? VirtualBlock : Input.GetMouseButton(1));
             bool fin = can && (virt ? VirtualFinisher : Input.GetKeyDown(FinisherKey));
+            if (fin) finisherWantUntil = Time.time + FinisherBuffer; // 2026-12-26 Fable 4차 7번: 베기가 닿는 중에 누른 E도 잊지 않는다
             VirtualAttack = VirtualDodge = VirtualFinisher = false;
             // 마무리 찌르기: 주먹이 닿기 전(뻗는 중)에는 안 된다. 닿은 뒤 남은 동작은 끊고 바로 찌른다
             FinisherTarget = FindFinisher();
-            if (fin && FinisherTarget != null && !Dodging && (!Attacking || hitDone) && StartFinisher(FinisherTarget)) return;
+            if (Time.time < finisherWantUntil && FinisherTarget != null && !Dodging && (!Attacking || hitDone) && StartFinisher(FinisherTarget)) { finisherWantUntil = 0f; return; }
 
             comboTimer -= dt;
             dodgeCooldown -= dt;
@@ -134,6 +151,7 @@ namespace ShadowProtocol
             bool blockDown = block && !blockHeld; blockHeld = block;
             if (blockDown && !Dodging) TryParry();
             SetBlocking(block && !Attacking && !Dodging);
+            UpdateBlockStamina(dt);
             if (dodge && !Dodging && dodgeCooldown <= 0f) { bufferUntil = 0f; StartDodge(); }
             else if (atk && !Dodging && !Blocking) PressAttack();
             // 미뤄 둔 좌클릭: 공격할 수 있게 되는 순간 낸다(3타 뒤에는 1타부터 다시)
@@ -166,15 +184,17 @@ namespace ShadowProtocol
         {
             if (tools == null) return null;
             GuardCombat best = null;
-            float bd = S.finisherRange;
+            float bd = S.finisherRangeBroken;
             foreach (var g in GuardCombat.All)
             {
                 if (!g.Finishable) continue;
+                // 2026-12-26 Fable 5차 2번: 쳐내거나 베어 무너진 경비는 밀려난 뒤에도 닿게(거리 2.8m · 앞 150°), 체력만 낮은 경비는 예전 그대로
+                float range = g.Broken ? S.finisherRangeBroken : S.finisherRange, ang = g.Broken ? S.finisherAngleBroken : S.finisherAngle;
                 Vector3 d = g.transform.position - transform.position;
                 if (Mathf.Abs(d.y) > S.heightTolerance) continue;
                 d.y = 0f;
                 float m = d.magnitude;
-                if (m > bd || (m > 0.3f && Vector3.Angle(transform.forward, d) > S.finisherAngle)) continue;
+                if (m > bd || m > range || (m > 0.3f && Vector3.Angle(transform.forward, d) > ang)) continue;
                 if (!CombatAnim.Clear(transform, g.transform)) continue;
                 best = g; bd = m;
             }
@@ -206,9 +226,13 @@ namespace ShadowProtocol
             StrikeWeight = w;
         }
 
+        const float PostCombatRadius = 25f, PostCombatSearch = 25f;
+        float combatEndedAt = -999f;
+
         void SetCombat(bool on)
         {
             InCombat = on;
+            if (!on) combatEndedAt = Time.time;
             if (on && tools != null && tools.Dragging != null) tools.ToggleDrag();
             // 2026-12-16 사용자 지시 "칼은 냅두고 왜 주먹으로 싸우는지 이해 안 되니까": 전투에 들어가면 칼을 역수로 뽑아 든다.
             // 베기는 팔·몸을 그어 무력화(쓰러져 못 일어남 = 장부상 무력화), 숨통을 끊는 것은 마무리 찌르기(E)뿐 = 죽임. 전투가 끝나면 칼집에 넣는다.
@@ -223,8 +247,14 @@ namespace ShadowProtocol
                 }
             }
             if (!on) { SetBlocking(false); attackTimer = dodgeTimer = 0f; ReleaseMotion(); player.FaceDirection = null; }
+            // 2026-12-26 Fable 7차 7번 「전투 뒤 탐지가 바로 0%」(19): 전투가 끝나면 PostCombatRadius m 안의 깨어 있는 경비가 싸운 자리를 PostCombatSearch초 뒤진다(수색 단계)
+            if (!on)
+                foreach (var g in GuardAI.All)
+                    if (g != null && !g.IsKnockedOut && g.State != GuardState.Alert && (g.transform.position - transform.position).sqrMagnitude < PostCombatRadius * PostCombatRadius)
+                        g.ReceiveAlarm(transform.position, PostCombatSearch);
             var gm = GameManager.Instance;
-            if (gm != null) gm.ShowBanner(on ? "발각! 칼을 뽑는다  좌클릭 베기 · Space 구르기 · 우클릭 막기 · E 숨통 끊기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
+            // 2026-12-27 Fable 9차 8번 「'칼을 뽑는다' 글과 실제(짧은 칼)가 어긋남 — 등의 긴 칼은 칼집 그대로」: 글을 실제에 맞춘다
+            if (gm != null) gm.ShowBanner(on ? "발각! 단검을 든다  좌클릭 베기 · Space 구르기 · 우클릭 막기 · E 숨통 끊기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
         }
 
         // ---------------- 공격 ----------------
@@ -260,6 +290,20 @@ namespace ShadowProtocol
                 Vector3 td = t.transform.position - transform.position; td.y = 0f;
                 if (td.magnitude <= LungeSeek) lungeDist = Mathf.Clamp(td.magnitude - S.attackStopDistance, lungeDist, LungeMax);
             }
+            else
+            {
+                // 2026-12-26 Fable 6차 1번(42_2 「마무리 직후 적 반대쪽 허공을 벰」): 4m 안에 없으면 8m 안 교전 중인 경비 쪽으로는 돌아서 벤다(내딛기는 그대로)
+                GuardCombat far = null; float fd = 8f * 8f;
+                foreach (var g in GuardCombat.All)
+                {
+                    if (g == null || g.Guard.IsKnockedOut || !g.Engaged) continue;
+                    Vector3 d = g.transform.position - transform.position;
+                    if (Mathf.Abs(d.y) > S.heightTolerance) continue;
+                    d.y = 0f;
+                    if (d.sqrMagnitude < fd) { fd = d.sqrMagnitude; far = g; }
+                }
+                if (far != null) Face(far.transform.position - transform.position);
+            }
             LastLunge = lungeDist;
             anim.SetFloat(CombatAnim.AttackSpeed, S.comboImpactFrame[index] / 30f / Mathf.Max(0.05f, S.comboHitTime[index])); // 칼이 닿는 프레임을 판정 시각에 맞춘다
             anim.SetInt(CombatAnim.AttackIndex, index);
@@ -277,7 +321,7 @@ namespace ShadowProtocol
             {
                 // 지난 프레임에 팔을 다 뻗게 했다 → 손목이 겨냥점에 왔으면 맞힌다
                 hitPending = false; hitDone = true;
-                if (PunchReached()) { DealHit(hitTarget); KeepApart(S.punchStopDistance); } // 맞는 순간 밀려난다
+                if (PunchReached()) { if (DealHit(hitTarget)) KeepApart(S.punchStopDistance); } // 맞는 순간 밀려난다
                 else Whiffs++;
                 hitTarget = null;
             }
@@ -285,7 +329,7 @@ namespace ShadowProtocol
             {
                 hitTarget = FindHitTarget();
                 if (hitTarget == null) { hitDone = true; NoTarget++; LastMissInfo = MissInfo(); } // 닿을 거리·각도에 아무도 없다
-                else if (S.punchHitTolerance <= 0f || pose == null) { hitDone = true; DealHit(hitTarget); KeepApart(S.punchStopDistance); hitTarget = null; } // 확인 없이(예전 방식)
+                else if (S.punchHitTolerance <= 0f || pose == null) { hitDone = true; if (DealHit(hitTarget)) KeepApart(S.punchStopDistance); hitTarget = null; } // 확인 없이(예전 방식)
                 else
                 {
                     hitPending = true;
@@ -359,9 +403,17 @@ namespace ShadowProtocol
             return $"가장 가까운 {n.name} {d.magnitude:0.00}m 각 {Vector3.Angle(transform.forward, d):0}° 높이차 {dy:0.00}";
         }
 
-        void DealHit(GuardCombat best)
+        /// <summary>2026-12-26 Fable 4차 7번 「숨통 끊기 연출을 봤는데 기록은 기절」: E를 누른 뒤 이 시간(초) 안에 무너진 경비에게 베기가 닿으면 베기 대신 숨통 끊기(죽임)</summary>
+        const float FinisherBuffer = 0.6f;
+        float finisherWantUntil;
+        /// <summary>시험 기록용: 베기 대신 숨통 끊기로 바꾼 횟수</summary>
+        public int FinisherRedirects { get; private set; }
+
+        /// <summary>베기가 닿았다. 숨통 끊기로 바뀌었으면 false(밀어내기를 하지 않는다)</summary>
+        bool DealHit(GuardCombat best)
         {
-            if (best == null) return;
+            if (best == null) return false;
+            if (Time.time < finisherWantUntil && best.Finishable && StartFinisher(best)) { finisherWantUntil = 0f; FinisherRedirects++; return false; }
             Landed++;
             // 2026-12-14 타격감: 실제로 닿은 자리에서 피·소리, 맞은 방향으로 젖혀짐, 시간 멈춤
             // 2026-12-16 칼: 칼날이 그은 자리(목·가슴 표면)에서 베인 피가 칼이 지나간 방향으로 길게 뿜어진다
@@ -394,6 +446,7 @@ namespace ShadowProtocol
             ActionDirector.Instance.Impact(down ? S.shakeKill : S.shakeHit);
             SlashFx.Sparks(hitPoint, (-swing.normalized + Vector3.up * 0.3f).normalized, heavy || down); // 2026-12-25 Fable 2차 1번: 맞는 순간 불꽃
             fx.PunchShot(hitPoint, heavy, down); // 가까운 강조 화면(처음 타 · 마지막 타 · 쓰러뜨리는 타만, 간격 제한은 카메라가 한다)
+            return true;
         }
 
         /// <summary>쳐내기: 앞쪽(blockAngle 안) · 닿는 거리(guardAttackRange × 1.4 안)에서 신호가 켜진 경비가 있으면 쳐낸다. 성공하면 true</summary>
@@ -401,6 +454,33 @@ namespace ShadowProtocol
         public int EarlyParries, BlockBreaks; // 시험 기록용
         public string LastHitKind = "";
         public bool BlockBroken => Time.time < blockBrokenUntil;
+        // 2026-12-27 Fable 9차 3번 「막기 유지 거의 무적」: 버티기 게이지. 막는 동안 BlockHoldSeconds초에 걸쳐 비고, 막은 타격마다 BlockHitCost씩 준다.
+        // 비면 막기가 깨져 blockBreakSeconds초 무방비. 손을 떼면 BlockRegenDelay초 뒤 초당 BlockRegen씩 찬다. HUD 체력 아래 막대(GameUI)
+        public const float BlockHoldSeconds = 2f, BlockHitCost = 0.34f, BlockRegen = 0.6f, BlockRegenDelay = 0.35f, BlockAfterBreak = 0.6f;
+        public float BlockStamina01 { get; private set; } = 1f;
+        /// <summary>지금 막기를 쥔 지 몇 초(막지 않으면 0)</summary>
+        public float BlockHeldFor => Blocking ? Time.time - blockStart : 0f;
+        float blockReleasedAt = -99f;
+
+        void BreakBlock(string why)
+        {
+            blockedHits = 0; BlockBreaks++;
+            BlockStamina01 = BlockAfterBreak; // 깨진 시간(blockBreakSeconds)이 지나면 이만큼에서 다시
+            blockBrokenUntil = Time.time + S.blockBreakSeconds;
+            attackLockUntil = Mathf.Max(attackLockUntil, blockBrokenUntil);
+            SetBlocking(false); anim.Fire(CombatAnim.Hit);
+            if (GameManager.Instance != null) GameManager.Instance.ShowBanner($"<color=#FF7060>막기가 깨졌다!</color>  {why}", 1.2f);
+        }
+
+        void UpdateBlockStamina(float dt)
+        {
+            if (Blocking)
+            {
+                BlockStamina01 = Mathf.Max(0f, BlockStamina01 - dt / BlockHoldSeconds);
+                if (BlockStamina01 <= 0f) BreakBlock("너무 오래 버텼다");
+            }
+            else if (!BlockBroken && Time.time - blockReleasedAt > BlockRegenDelay) BlockStamina01 = Mathf.Min(1f, BlockStamina01 + BlockRegen * dt);
+        }
 
         bool TryParry()
         {
@@ -425,7 +505,9 @@ namespace ShadowProtocol
             ActionDirector.Instance.Impact(S.shakeParry);
             ActionDirector.Instance.HitStop(S.hitStopParry, S.hitStopScale);
             ActionDirector.Instance.SlowMo(S.parrySlowScale, S.hitStopParry + S.parrySlowSeconds); // 멈춘 뒤 0.5배속 0.15초
-            if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<color=#FFE070>쳐냈다!</color>  <color=#FF7060>[E] 숨통 끊기</color>", 1.2f);
+            // 2026-12-27 Fable 9차 3번 「쳐내기 성공을 못 봄」: 글을 크게 · 오래, 불꽃 두 번(경비 쪽 · 칼끼리 부딪힌 자리), 느린 화면은 설정(parrySlowScale · parrySlowSeconds)
+            SlashFx.Sparks(Vector3.Lerp(at, transform.position + Vector3.up * 1.3f, 0.5f), Vector3.up + (best.transform.position - transform.position).normalized * 0.3f, true);
+            if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<size=40><color=#FFE070>쳐냈다!</color></size>  <color=#FF7060>[E] 숨통 끊기</color>", 1.6f);
             return true;
         }
 
@@ -478,6 +560,7 @@ namespace ShadowProtocol
             }
             if (on != Blocking)
             {
+                if (!on) blockReleasedAt = Time.time;
                 Blocking = on;
                 player.SpeedMultiplier = on ? S.blockMoveScale : 1f;
                 player.BlockRun = on;
@@ -489,30 +572,54 @@ namespace ShadowProtocol
             player.FaceDirection = t != null ? t.transform.position - transform.position : (Vector3?)null;
         }
 
+        /// <summary>찌르기 연출 중 맞음: 피해만 finisherDamageScale배로 받고 동작 · 경직 · 피 튀김은 없다. 연출 중에는 쓰러지지 않는다(1은 남김)</summary>
+        void TakedownHurt(float damage)
+        {
+            if (HurtSafe) return;
+            hurtSafeUntil = Time.time + S.hurtInvulnerable;
+            HitsTaken++; LastHitKind = "찌르는 중 맞음";
+            damage = Mathf.Min(CapHit(damage * S.finisherDamageScale), Mathf.Max(0f, Health - 1f));
+            Health -= damage;
+            lastHurt = Time.time;
+            ActionDirector.Instance.Impact(S.shakeHurt * 0.5f);
+            if (GameManager.Instance != null) GameManager.Instance.RegisterCombatDamage(damage);
+        }
+
         /// <summary>경비의 타격. 구르기 무적이면 무시, 앞을 막고 있으면 줄이고, 막은 직후면 반격(경비가 크게 비틀거림).</summary>
-        public void TakeHit(GuardCombat from, float damage)
+        /// <summary>마지막으로 맞은 곳(쏜 · 친 경비 자리)과 때(Time.time) — HUD 피격 방향 표시</summary>
+        public Vector3 LastHurtFrom { get; private set; }
+        public float LastHurtAt { get; private set; } = -99f;
+
+        /// <summary>2026-12-27 10차: 기본 조작 연습 단계를 다시 할 때 · 끝날 때 체력을 가득</summary>
+        public void TutorialHeal() { Health = S.playerHealth; }
+
+        public void TakeHit(GuardCombat from, float damage, bool heavy = false)
         {
             if (Health <= 0f || Invulnerable) return;
-            if (tools != null && tools.InTakedown) return; // 찌르는 연출 중에는 맞지 않는다(조작이 잠겨 있다)
+            if (tools != null && tools.InTakedown) { TakedownHurt(damage); return; } // 2026-12-26 Fable 8차 1번: 찌르는 연출 중 무적 → 받는 피해 50%(동작은 끊지 않는다)
             if (HurtSafe) return; // 2026-12-15: 방금 맞았다 → 연타로 몰아 맞지 않게 잠깐 무적
             hurtSafeUntil = Time.time + S.hurtInvulnerable; // 막기 · 반격 성공도 포함(여럿이 한꺼번에 칠 때)
             Vector3 d = from.transform.position - transform.position;
             d.y = 0f;
             HitsTaken++;
-            if (Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
+            LastHurtFrom = from.transform.position; LastHurtAt = Time.time;
+            if (heavy && Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
+            {   // 2026-12-27 Fable 9차 3번: 강공격은 막기를 깬다(피해는 막은 것과 못 막은 것의 중간)
+                VarcoSound.PlayAt("block_clang", transform.position + Vector3.up * 1.2f, 1f, 0.8f, 18f, 0.06f);
+                damage *= 0.5f;
+                LastHitKind = $"강공격에 막기 깨짐({from.name})";
+                BreakBlock("강공격은 구르기로 피하라");
+            }
+            else if (Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
             {
                 VarcoSound.PlayAt("block_clang", transform.position + Vector3.up * 1.2f, 0.9f, 1.5f, 16f, 0.06f);
                 // 2026-12-25 Fable 2차 3번: 예전 「막기를 누른 직후 맞으면 반격」은 쳐내기(타격 직전 판정 창 안 우클릭, TryParry)로 바뀌었다. 여기서는 피해만 줄인다
                 damage *= S.blockDamageScale;
                 LastHitKind = $"막음({from.name})";
-                if (++blockedHits >= S.blockBreakHits)
-                {   // 확정 수치: 막기를 누르고만 있으면 3대에 자세가 깨져 1.0초 무방비
-                    blockedHits = 0; BlockBreaks++;
-                    blockBrokenUntil = Time.time + S.blockBreakSeconds;
-                    attackLockUntil = Mathf.Max(attackLockUntil, blockBrokenUntil);
-                    SetBlocking(false); anim.Fire(CombatAnim.Hit);
-                    if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<color=#FF7060>막기가 깨졌다!</color>", 1f);
-                }
+                // 2026-12-27 9차 3번: 「3대에 깨짐」 → 버티기 게이지(막은 타격마다 BlockHitCost, 쥐고 있는 동안에도 준다)
+                ++blockedHits;
+                BlockStamina01 = Mathf.Max(0f, BlockStamina01 - BlockHitCost);
+                if (BlockStamina01 <= 0f) BreakBlock("버티기가 바닥났다");
             }
             else
             {
@@ -522,11 +629,12 @@ namespace ShadowProtocol
                 Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
                 BloodFx.Hit(transform.position + Vector3.up * 1.25f + away * 0.12f, away + Vector3.up * 0.45f);
             }
+            damage = CapHit(damage);
             Health = Mathf.Max(0f, Health - damage);
             lastHurt = Time.time;
             ActionDirector.Instance.Impact(S.shakeHurt);
             // 2026-12-14: 맞은 쪽(주인공)도 반응 — 때린 경비 반대쪽으로 머리·상체가 움찔, 막지 못했으면 짧게 멈춤
-            bool guarded = Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle;
+            bool guarded = !heavy && Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle;
             if (pose != null) pose.HitKick(-d, guarded ? S.playerKickBlocked : S.playerKick);
             if (!guarded) ActionDirector.Instance.HitStop(S.hitStopHurt, S.hitStopScale);
             var gm = GameManager.Instance;
@@ -542,13 +650,18 @@ namespace ShadowProtocol
         public bool TakeShot(GuardCombat from, float damage, Vector3 fromPos)
         {
             if (Health <= 0f || Invulnerable || HurtSafe) return false;
-            if (tools != null && tools.InTakedown) return false;
+            // 2026-12-27 Fable 9차 4번 「경비가 6m에서 다가오지 않는데 체력 100→88→64, 전투 아니오」(완주판 118~119): 권총이었다 → 총에 맞으면 전투로 들어가고(칼을 뽑는다) 맞은 쪽을 화면에 가리킨다
+            LastHurtFrom = fromPos; LastHurtAt = Time.time;
+            lastEngaged = Time.time; if (!InCombat) SetCombat(true);
+            if (GameManager.Instance != null && !(tools != null && tools.InTakedown)) GameManager.Instance.ShowBanner($"<color=#FF6050>총에 맞았다!</color>  {(from != null && from.Guard != null && !string.IsNullOrEmpty(from.Guard.callSign) ? from.Guard.callSign : "경비")} 쪽 — 몸을 숨겨라", 1.6f);
+            if (tools != null && tools.InTakedown) { TakedownHurt(damage); return true; } // 2026-12-26 Fable 8차 1번: 연출 중 피해 50%
             hurtSafeUntil = Time.time + S.hurtInvulnerable;
             HitsTaken++; LastHitKind = $"총({from.name})";
             Vector3 d = fromPos - transform.position; d.y = 0f;
             Vector3 away = d.sqrMagnitude > 0.0001f ? -d.normalized : -transform.forward;
             CancelAttack(); anim.Fire(CombatAnim.Hit); attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.hitStun);
             BloodFx.Hit(transform.position + Vector3.up * 1.25f + away * 0.12f, away + Vector3.up * 0.3f);
+            damage = CapHit(damage);
             Health = Mathf.Max(0f, Health - damage);
             lastHurt = Time.time;
             ActionDirector.Instance.Impact(S.shakeHurt);

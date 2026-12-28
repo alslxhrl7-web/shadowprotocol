@@ -105,7 +105,8 @@ namespace ShadowProtocol
             {
                 Aiming = false; ShowArc(false); UpdatePendingThrow();
                 // 2026-12-25 Fable 블라인드 평가 5번: 비틀거리는 경비가 있으면 「[E] 숨통 끊기」를 크게(머리 위 표시와 함께)
-                Prompt = combat.FinisherTarget != null ? FinisherPrompt : null;
+                // 2026-12-26 Fable 6차 8번 「[E] 숨통 끊기가 위 · 발밑 두 곳에 뜨고 위쪽은 붉은 삼각과 겹침」(23_3, 40_2): 글은 화면 아래 시간 막대(GameUI) 하나만
+                Prompt = null;
                 return;
             }
 
@@ -480,8 +481,10 @@ namespace ShadowProtocol
             }
             else { g.FallDelay = TakedownDashTime + 0.06f; g.Crumple = !g.IsKnockedOut; g.Kill(); StartCoroutine(TakedownRoutine(g)); }
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
-            if (GameManager.Instance != null) GameManager.Instance.RegisterKnockout();
-            KillLedger.Kill(); // 2026-12-14: 칼 = 죽임(등 뒤 E·공중 암살). 위에서 g.Kill()로 죽은 경비 표시(IsDead)
+            // 2026-12-27 10차: 기본 조작 연습(TutorialStage.Active) 중 암살은 본편 죽인 수 · 등급 · 도전 과제 · 결말에 넣지 않는다
+            // 2026-12-27 1차 실행판 글 1/7_2 「암살 때 죽임 1이 칼 닿기 전에 올라감」: 세는 것은 칼이 들어가는 순간(AssassinRoutine · TakedownRoutine의 타격)으로 미룬다.
+            // 판정(g.Kill, 경비 IsDead)은 예전처럼 바로. 연출이 끊겨도 InTakedown이 풀릴 때 남은 것을 센다(FlushKillCount)
+            if (!TutorialStage.Active) { pendingKnockouts++; pendingKills++; } // 2026-12-14: 칼 = 죽임(등 뒤 E·공중 암살)
             Debug.Log($"[ShadowProtocol] 제압: {g.name} ({g.transform.position.x:0.0}, {g.transform.position.z:0.0})");
             TakedownTarget = null;
             return true;
@@ -532,8 +535,7 @@ namespace ShadowProtocol
             g.Kill();
             StartCoroutine(clip ? GroundAssassinRoutine(g, side) : TakedownRoutine(g, side));
             NoiseSystem.Emit(g.transform.position, takedownNoise, g.gameObject);
-            KillLedger.Kill();
-            if (GameManager.Instance != null) GameManager.Instance.RegisterCombatKnockout(); // 전투로 쓰러뜨린 수(감점)는 그대로 센다
+            if (!TutorialStage.Active) { pendingKills++; pendingCombatKnockouts++; } // 2026-12-27 10차: 연습 중 마무리 찌르기는 세지 않는다. 전투로 쓰러뜨린 수(감점)도 센다 — 둘 다 칼이 들어가는 순간에(FlushKillCount)
             Debug.Log($"[ShadowProtocol] 마무리 찌르기: {g.name} ({g.transform.position.x:0.0}, {g.transform.position.z:0.0})");
             return true;
         }
@@ -567,7 +569,47 @@ namespace ShadowProtocol
             g.FallDelay += t; // 다가간 만큼 쓰러짐을 늦춘다(찌르는 순간에 맞춤)
             yield return StartCoroutine(GroundAssassinRoutine(g));
         }
-        public bool InTakedown { get; private set; }
+        bool inTakedown;
+        public bool InTakedown
+        {
+            get => inTakedown;
+            private set { bool was = inTakedown; inTakedown = value; if (was && !value) { FlushKillCount(); AfterTakedown(); } }
+        }
+
+        // 2026-12-27: 죽임 · 쓰러뜨린 수는 칼이 들어가는 순간에 센다(TryTakedown · CombatFinisher가 쌓고, 타격 순간 또는 연출이 끝날 때 센다)
+        int pendingKills, pendingKnockouts, pendingCombatKnockouts;
+        void FlushKillCount()
+        {
+            var gm = GameManager.Instance;
+            for (; pendingKnockouts > 0; pendingKnockouts--) if (gm != null) gm.RegisterKnockout();
+            for (; pendingCombatKnockouts > 0; pendingCombatKnockouts--) if (gm != null) gm.RegisterCombatKnockout();
+            for (; pendingKills > 0; pendingKills--) KillLedger.Kill();
+        }
+
+        /// <summary>
+        /// 2026-12-26 Fable 6차 1번 「숨통 끊기 직후 카메라가 주인공 앞에 남고(41 · 42_2 · 43_2), 적 반대쪽 허공을 벰(42_2)」:
+        /// 끝나는 순간 12m 안 가장 가까운 경보 경비 쪽으로 몸을 돌리고, 카메라를 0.3초 안에 그 등 뒤로 돌린다.
+        /// </summary>
+        void AfterTakedown()
+        {
+            if (!GameManager.GameplayActive) return;
+            GuardAI best = null; float bd = 12f * 12f;
+            foreach (var o in GuardAI.All)
+            {
+                if (o == null || o.IsKnockedOut || o.State != GuardState.Alert) continue;
+                Vector3 d = o.transform.position - transform.position;
+                if (Mathf.Abs(d.y) > 2f) continue;
+                d.y = 0f;
+                if (d.sqrMagnitude < bd) { bd = d.sqrMagnitude; best = o; }
+            }
+            if (best != null)
+            {
+                Vector3 d = best.transform.position - transform.position; d.y = 0f;
+                if (d.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
+            }
+            if (best != null || PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat)
+                ThirdPersonCamera.RecenterBehind(transform.eulerAngles.y, 0.3f);
+        }
 
         /// <summary>
         /// 암살 연출(어쌔신 크리드 참고): 슬로모션·측면 클로즈업 속에서 경비 등 뒤로 짧게 돌진 →
@@ -603,6 +645,7 @@ namespace ShadowProtocol
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
             ActionDirector.Instance.Impact(CombatSettings.Current.shakeStab);
+            FlushKillCount(); // 칼이 들어간 순간에 죽임 수를 올린다
             ActionDirector.Instance.HitStop(CombatSettings.Current.stabHitStop, CombatSettings.Current.hitStopScale);
 
             yield return new WaitForSeconds(0.22f);
@@ -921,6 +964,7 @@ namespace ShadowProtocol
             if (am != null && g != null) am.PlayAt(am.knockout, g.transform.position + Vector3.up, 1f, 1.5f, 14f);
             if (g != null) VarcoSound.PlayAtDelayed("body_fall", g.transform.position, 0.7f, 0.7f, 1f, 10f);
             ActionDirector.Instance.Impact(hop > 0f ? 0.7f : CS.shakeStab); // 2026-12-25 3차 2번: 공중 1.3 → 0.7
+            FlushKillCount(); // 칼이 들어간 순간(칼끝 맞춤 뒤, 피와 같은 프레임)에 죽임 수를 올린다
             // 상처 자리: 칼끝(몸통 밖이면 몸통 표면으로 당김). 칼이 없으면 오른손
             Vector3 wound = Vector3.zero;
             bool haveWound = false;
@@ -1011,13 +1055,14 @@ namespace ShadowProtocol
             if (hop > 0f) rest = Mathf.Max(0.2f, rest * AirRestScale);
             if (backStab && woundBone != null)
             {
-                // 칼을 뺄 때(클립 30프레임쯤) 상처에서 한 번 더 조금 흐른다
-                yield return new WaitForSeconds(rest * 0.72f);
+                // 칼을 뺄 때(클립 WithdrawFrame) 상처에서 한 번 더 조금 흐른다. 2026-12-27 10차: 예전 0.72(46프레임 클립의 30)는 새 클립(69프레임)에서 44(눕히는 중)였다
+                const float withdraw01 = (ShadowProtocolStandStabTiming.WithdrawFrame - ShadowProtocolStandStabTiming.ImpactFrame) / (ShadowProtocolStandStabTiming.ExitFrame - ShadowProtocolStandStabTiming.ImpactFrame);
+                yield return new WaitForSeconds(rest * withdraw01);
                 if (woundBone != null) BloodFx.Hit(woundBone.TransformPoint(haveFlank ? flankLocal : woundLocal), backStabOut * 0.7f + transform.forward * 0.1f - Vector3.up * 0.15f); // 5차: 주인공 쪽(뒤)이 아니라 옆구리 바깥 · 아래로
                 // 빠져나온 칼날에 피가 묻어 있다(칼을 집어넣을 때 지운다)
                 if (stabProps != null && stabProps.Shown && stabProps.KnifeTip(out Vector3 coatTip, out Vector3 coatDir))
                     BloodFx.Coat(stabProps.transform, coatTip, coatDir, Mathf.Clamp(stabProps.BladeLength * 0.7f, 0.05f, 0.16f));
-                rest *= 0.28f;
+                rest *= 1f - withdraw01;
             }
             yield return new WaitForSeconds(rest);
             if (backStab) ActionDirector.Instance.CloseStab = false;
@@ -1157,9 +1202,15 @@ namespace ShadowProtocol
             if (dragPose != null) dragAdj = Mathf.Clamp(dragAdj + Vector3.Dot(dragPose.dragNeckErr, dir) * (8f * Time.deltaTime), -0.4f, 0.4f);
             Vector3 rootT = hipsT - rotT * hipsLocal + dir * dragAdj;
             rootT.y = floorY;
-            if (Physics.Raycast(rootT + Vector3.up * 1f, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore)
-                && !hit.collider.transform.IsChildOf(transform) && !hit.collider.transform.IsChildOf(gt))
-                rootT.y = hit.point.y;
+            // 2026-12-27 죽은 경비 공중에 뜸: 예전엔 1m 위에서 쏜 첫 맞은 점이라 탁자 · 상자 윗면(1m 아래)을 바닥으로 잡아 끌린 몸이 그 위에 떴고,
+            // 맞은 것이 주인공 · 다른 몸이면 바닥을 못 찾았다 → 주인공 바닥 0.6m 위(문턱 · 계단 한 칸은 넘고 탁자 윗면 아래)에서 쏴 인물을 뺀 가장 높은 곳
+            float bestY = float.NegativeInfinity;
+            foreach (var hit in Physics.RaycastAll(rootT + Vector3.up * 0.6f, Vector3.down, 2.1f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.collider.transform.IsChildOf(transform) || hit.collider.transform.IsChildOf(gt) || hit.collider.GetComponentInParent<GuardAI>() != null) continue;
+                if (hit.point.y > bestY) bestY = hit.point.y;
+            }
+            if (bestY > float.NegativeInfinity) rootT.y = bestY;
             // 따라오는 빠르기: 10/s는 걷는 동안(0.94m/s) 몸이 약 9cm 뒤처져 목이 잡는 점보다 11cm 낮게 끌렸다(끌기 3차) → 25/s
             float k = 1f - Mathf.Exp(-25f * Time.deltaTime);
             gt.rotation = Quaternion.Slerp(gt.rotation, rotT, k);

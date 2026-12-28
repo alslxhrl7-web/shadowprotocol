@@ -110,9 +110,52 @@ namespace ShadowProtocol
         public bool Finishable => Engaged && !guard.IsKnockedOut && (Health01 <= S.finisherHealth01 || Broken);
         public int HitsToKnockout => Mathf.Max(1, Armored ? S.hitsToKnockoutArmored : S.hitsToKnockoutNormal);
         /// <summary>쳐내기 신호(번쩍)가 켜져 있나: 예고 동작의 마지막 parrySignalLead초</summary>
-        public bool ParrySignal => phase == Phase.Windup && timer <= SignalLead;
+        public bool ParrySignal => phase == Phase.Windup && !heavy && timer <= SignalLead;
         /// <summary>지금 우클릭하면 쳐내지는가: 타격 직전 판정 창(곤봉 0.35초 · 그 밖 0.25초) 안</summary>
-        public bool ParryOpen => phase == Phase.Windup && timer <= ParryWindowNow && timer > 0f;
+        public bool ParryOpen => phase == Phase.Windup && !heavy && timer <= ParryWindowNow && timer > 0f;
+
+        // ---------------- 2026-12-27 Fable 9차 3번 「막기 0.7초 → 베기 4번 → E 하나로 16명 모두 처치」: 막기를 깨는 강공격 ----------------
+        // 가끔(주인공이 막기를 오래 쥐고 있으면 더 자주) 강공격: 내려치기 HeavyLead초 전부터 머리 위가 빨갛게 번쩍이고 「!!!」. 쳐내기 · 막기가 안 되고(막고 있으면 막기가 깨진다) 구르기로만 피한다
+        public const float HeavyLead = 0.55f, HeavyChance = 0.15f, HeavyChanceBlocking = 0.45f, HeavyMinGap = 4f, HeavyDamageScale = 1.2f;
+        bool heavy, heavyShown; int swingsThisFight;
+        static float lastHeavyAt = -99f;
+        public static int HeavyAttacks, HeavyHits; // 시험 기록용
+        /// <summary>강공격 예고 중인가(머리 위 빨간 「!!!」)</summary>
+        public bool HeavyWindup => heavy && phase == Phase.Windup;
+        public bool HeavySignal => HeavyWindup && timer <= HeavyLead;
+        /// <summary>교전 경비가 둘 이상이면 공격 간격을 이만큼 늘린다(무방비면 3초에 60 깎이던 것)</summary>
+        public const float MultiGapExtra = 0.4f;
+        static int EngagedCount() { int n = 0; foreach (var g in All) if (g.Engaged && !g.guard.IsKnockedOut) n++; return n; }
+
+        // ---------------- 2026-12-27 1차 실행판 확인(글 3/25) 「막기 0.3초 → E → 베기 2번 하나로 다 이기는 만능 수법」: 경비가 같은 수를 읽는다 ----------------
+        // 쳐내기를 당할 때마다 경비 무리 전체의 「읽기」가 1 오르고 ReadDecaySeconds초에 1씩 내려간다(다른 방법으로 싸우면 저절로 풀린다).
+        // 읽기 ReadFrom 이상이면 ① 예고 시작이 0~ReadJitter초 들쭉날쭉해지고(정해진 박자로 미리 막는 것이 빗나간다 — 「!!」 신호는 그대로라 보고 누르면 된다)
+        // ② 쳐내기 창보다 먼저 막기를 들고 있으면 ReadFeintChance 확률로 빨간 「!!!」 강공격으로 바꾼다(막기 뒤 바로 강공격 → 구르기로 피해야 한다).
+        // 어려워지기만 하지 않게: 강공격을 구르기로 피하면(헛침) 그 경비가 크게 비틀거려 「[E] 숨통 끊기」 틈이 난다(쳐내기와 같은 보상, 읽기와 상관없이).
+        public const float ReadFrom = 2f, ReadDecaySeconds = 15f, ReadJitter = 0.3f, ReadFeintChance = 0.6f;
+        static float readValue, readAt;
+        /// <summary>경비 무리가 주인공의 쳐내기를 읽은 정도(최근 쳐내기 수, 시간에 따라 줄어든다)</summary>
+        public static float Read
+        {
+            get
+            {
+                if (readAt > Time.time) { readAt = Time.time; readValue = 0f; } // 장면을 다시 불러온 뒤
+                return Mathf.Max(0f, readValue - (Time.time - readAt) / ReadDecaySeconds);
+            }
+        }
+        static void ReadAdd(float v) { readValue = Read + v; readAt = Time.time; }
+        public static int ReadFeints, HeavyWhiffs; // 시험 기록용
+        bool feinted;
+
+        bool PickHeavy(PlayerCombat p)
+        {
+            if (lastHeavyAt > Time.time) lastHeavyAt = -99f; // 장면을 다시 불러온 뒤
+            if (swingsThisFight < 1 || Time.time - lastHeavyAt < HeavyMinGap || Time.time - engagedAt < 2.5f) return false;
+            float chance = p.Blocking && p.BlockHeldFor > 0.5f ? HeavyChanceBlocking : HeavyChance;
+            if (Random.value >= chance) return false;
+            lastHeavyAt = Time.time; HeavyAttacks++;
+            return true;
+        }
         bool HasBaton { get { if (!batonLooked) { batonLooked = true; baton = GetComponent<GuardBatonSwing>() != null; } return baton; } }
         bool batonLooked, baton;
         float SignalLead => HasBaton ? S.parrySignalLead : S.parrySignalLeadOther;
@@ -127,12 +170,14 @@ namespace ShadowProtocol
         {
             if (guard.IsKnockedOut) return;
             ParryCount++;
+            ReadAdd(1f);
             pendingBreak = false;
             brokenUntil = Time.time + S.parryStagger;
             Stagger(S.parryStagger);
             var p = PlayerCombat.Instance;
             if (p != null) { Vector3 away = transform.position - p.transform.position; away.y = 0f; if (away.sqrMagnitude > 1e-4f) stepBack += away.normalized * S.guardHitStepHeavy; }
-            nextAnyAttack = Mathf.Max(nextAnyAttack, Time.time + S.parryStagger * 0.5f);
+            // 2026-12-26 Fable 5차 2번 「쳐냈다! [E] 뒤 늦게 누르면 실패하고 맞음」: 무너진 동안(숨통 끊을 틈)은 다른 경비도 치지 않는다(예전엔 절반 1초)
+            nextAnyAttack = Mathf.Max(nextAnyAttack, brokenUntil);
         }
 
         // ---------------- 2026-12-25 Fable 블라인드 평가 5번: 자세 무너짐 ----------------
@@ -186,7 +231,7 @@ namespace ShadowProtocol
             phase = Phase.Ready;
             poiseDamage = 0f;
             breakHits = landedHits = 0; brokenUntil = 0f;
-            hitsSinceSwing = 0; armoredSwing = pendingBreak = false; engagedAt = Time.time;
+            hitsSinceSwing = 0; armoredSwing = pendingBreak = false; engagedAt = Time.time; heavy = false; swingsThisFight = 0;
             // 2026-12-25 Fable 3차 6번 「발각 직후 1초쯤 경비가 무기를 뽑는 틈」: 첫 공격 예고는 guardDrawTime 뒤부터(첫 타격까지 + guardWindup)
             nextAttack = Time.time + Mathf.Max(S.guardFirstAttackDelay, S.guardDrawTime);
             JoinNearby(S.joinRadius, true);
@@ -204,9 +249,58 @@ namespace ShadowProtocol
                     g.JoinCombat(p.transform.position);
         }
 
+        /// <summary>2026-12-26 Fable 7차 4번 「경비끼리 0.8m 이상」(59, 61_2에서 5명 겹침): 교전 중인 경비는 깨어 있는 다른 경비와 MinGuardGap m 안이면
+        /// 서로 반씩 비켜 선다(초당 PushSpeed m까지, NavMesh 위에서만). 제자리(GuardAI 무리 배치)가 있어도 몸끼리 맞닿는 순간을 막는다.</summary>
+        public const float MinGuardGap = 0.8f;
+        const float BrokenGrace = 0.4f;
+        const float PushSpeed = 2.5f;
+        /// <summary>시험 기록용: 교전 중 가장 가까웠던 경비끼리 거리(m)</summary>
+        public static float MinGapSeen = 99f;
+        void KeepApart(float dt)
+        {
+            if (!agent.enabled || !agent.isOnNavMesh) return;
+            Vector3 push = Vector3.zero;
+            foreach (var o in All)
+            {
+                if (o == this || o == null || o.guard.IsKnockedOut) continue;
+                Vector3 d = transform.position - o.transform.position; d.y = 0f;
+                float m = d.magnitude;
+                if (Mathf.Abs(transform.position.y - o.transform.position.y) > 1.5f || m >= MinGuardGap) continue;
+                if (Engaged || o.Engaged) MinGapSeen = Mathf.Min(MinGapSeen, m);
+                Vector3 dir = m > 0.01f ? d / m : Quaternion.Euler(0f, (Mathf.Abs(name.GetHashCode()) % 8) * 45f, 0f) * Vector3.forward;
+                push += dir * ((MinGuardGap - m) * 0.5f);
+            }
+            if (push.sqrMagnitude < 1e-6f) return;
+            // 2026-12-27 Fable 9차 2번 「문 · 복도에서 2~4명이 한 점에 포개짐」(본판/밤1/48 · 64_3): 문틀처럼 옆이 막힌 곳에서는 서로 미는 방향이 벽이라
+            // NavMesh가 막아 그대로 겹쳐 있었다 → 막히면 주인공 반대쪽(뒤로 물러서기) · 좌우 90°로 다시 시도한다
+            {
+                Vector3 want = Vector3.ClampMagnitude(push, PushSpeed * dt);
+                if (NavMesh.Raycast(transform.position, transform.position + want, out NavMeshHit nh, NavMesh.AllAreas) && nh.distance < want.magnitude * 0.4f)
+                {
+                    var pcp = PlayerCombat.Instance;
+                    Vector3 back = pcp != null ? transform.position - pcp.transform.position : -transform.forward; back.y = 0f;
+                    Vector3[] tries = { back, Quaternion.Euler(0f, 90f, 0f) * push, Quaternion.Euler(0f, -90f, 0f) * push };
+                    foreach (var t in tries)
+                    {
+                        if (t.sqrMagnitude < 1e-6f) continue;
+                        Vector3 w = t.normalized * want.magnitude;
+                        if (!NavMesh.Raycast(transform.position, transform.position + w, out NavMeshHit th, NavMesh.AllAreas) || th.distance >= w.magnitude * 0.6f) { push = w; break; }
+                    }
+                }
+            }
+            // 2026-12-26 Fable 8차 10번 「7차 KeepApart가 왜 안 먹는지」(52_2 · 54_2: 두 경비가 0.1m): 몸은 GuardLocomotion이 agent.updatePosition = false로 직접 옮긴다 —
+            // agent.Move는 에이전트 자리만 바꾸고 몸(transform)은 그대로였고, 같은 프레임 LateUpdate가 에이전트 자리를 몸 기준으로 덮어썼다 → 맞아서 물러설 때(ApplyKnock)처럼 몸을 직접 옮긴다
+            Vector3 from = transform.position;
+            agent.nextPosition = from + Vector3.ClampMagnitude(push, PushSpeed * dt); // NavMesh 안에서만
+            transform.position = agent.nextPosition;
+            if (drv != null) drv.IgnoreMove(transform.position - from);
+        }
+
         void Update()
         {
-            if (!Engaged) return;
+            // 7차 4번 시험(밤 2, 경비 4명 0.56~0.76m): 교전 전 다가오는 경계 경비끼리도 겹쳤다 → 경계(Alert) 경비는 모두 비켜 선다
+            // 2026-12-27 Fable 9차 2번: 문 · 복도에서는 경계 전(수색 · 의심 · 순찰)에도 포개졌다 → 깨어 있는 경비는 모두 비켜 선다
+            if (!Engaged) { if (guard != null && !guard.IsKnockedOut && GameManager.GameplayActive) KeepApart(Time.deltaTime); return; }
             var p = PlayerCombat.Instance;
             if (guard.IsKnockedOut || guard.State != GuardState.Alert || p == null) { Disengage(); return; }
             if (!GameManager.GameplayActive) return;
@@ -221,6 +315,7 @@ namespace ShadowProtocol
                 agent.isStopped = phase != Phase.Ready || dist <= S.guardAttackRange * S.guardHoldRangeScale;
                 if (agent.isStopped && loco != null) loco.Halt();
             }
+            KeepApart(Time.deltaTime);
             if (phase != Phase.Stagger && dist > 0.05f)
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(to / dist), 1f - Mathf.Exp(-S.guardTurnRate * Time.deltaTime));
 
@@ -234,11 +329,31 @@ namespace ShadowProtocol
                     {
                         phase = Phase.Windup; signalShown = false;
                         timer = S.guardWindup;
+                        if (Read >= ReadFrom) timer += Random.value * ReadJitter; // 읽기 ①: 박자를 흔든다
                         poiseDamage = 0f;
+                        heavy = PickHeavy(p); heavyShown = false; feinted = false;
                         anim.Fire(CombatAnim.GuardAttack);
                     }
                     break;
                 case Phase.Windup:
+                    // 읽기 ②: 쳐내기 창이 열리기 전에 막기를 들고 있으면 막기를 깨는 강공격으로 바꾼다(빨간 「!!!」가 HeavyLead초 넘게 남게)
+                    if (!heavy && !feinted && !armoredSwing && Read >= ReadFrom && p.Blocking && timer > ParryWindowNow + 0.05f && !signalShown)
+                    {
+                        feinted = true;
+                        if (Random.value < ReadFeintChance)
+                        {
+                            heavy = true; heavyShown = false; ReadFeints++; HeavyAttacks++; lastHeavyAt = Time.time;
+                            timer = Mathf.Max(timer, HeavyLead + 0.15f);
+                        }
+                    }
+                    if (heavy && !heavyShown && timer <= HeavyLead) // 강공격 신호: 빨간 번쩍 + 낮은 소리(구르기)
+                    {
+                        heavyShown = true; signalShown = true;
+                        Vector3 sp = headBone != null ? headBone.position + Vector3.up * 0.15f : transform.position + Vector3.up * 1.9f;
+                        SlashFx.Flash(sp, new Color(1f, 0.25f, 0.18f));
+                        VarcoSound.PlayAt("block_clang", sp, 0.6f, 0.75f, 16f, 0f);
+                        if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<color=#FF5040>강공격!</color>  막을 수 없다 — <color=#9FC>Space</color> 구르기", 0.9f);
+                    }
                     if (!signalShown && timer <= SignalLead) // 쳐내기 신호: 번쩍 + 소리
                     {
                         signalShown = true;
@@ -248,14 +363,21 @@ namespace ShadowProtocol
                     }
                     if (timer <= 0f)
                     {
-                        lastStriker = this; Strike(p, to, dist); phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay);
-                        hitsSinceSwing = 0; armoredSwing = false;
+                        bool wasHeavy = heavy;
+                        lastStriker = this; bool reached = Strike(p, to, dist); bool whiff = p.Dodging || (!reached && dist <= S.guardAttackRange * 2f); /* 헛침: 구르는 중이거나 바로 앞에서 빗나감(멀리 물러난 것은 아니다) */ phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay) + (EngagedCount() >= 2 ? MultiGapExtra : 0f);
+                        hitsSinceSwing = 0; armoredSwing = false; heavy = false; swingsThisFight++;
                         if (pendingBreak) { pendingBreak = false; landedHits = 0; Breaks++; brokenUntil = Time.time + S.parryStagger; Stagger(S.parryStagger); }
+                        else if (wasHeavy && whiff)
+                        {   // 강공격을 구르기로 피했다 → 헛친 경비가 크게 비틀거린다(쳐내기와 같은 「[E] 숨통 끊기」 틈)
+                            HeavyWhiffs++; landedHits = 0; brokenUntil = Time.time + S.parryStagger; Stagger(S.parryStagger);
+                            nextAnyAttack = Mathf.Max(nextAnyAttack, brokenUntil);
+                            if (GameManager.Instance != null) GameManager.Instance.ShowBanner("<size=36><color=#FFE070>헛쳤다!</color></size>  <color=#FF7060>[E] 숨통 끊기</color>", 1.4f);
+                        }
                     }
                     break;
                 default: // 회복·비틀거림
                     if (timer > 0f) break;
-                    nextAttack = Time.time + (phase == Phase.Stagger ? S.guardAttackIntervalAfterStagger : S.guardAttackInterval);
+                    nextAttack = Time.time + (phase == Phase.Stagger ? S.guardAttackIntervalAfterStagger : S.guardAttackInterval) + (EngagedCount() >= 2 ? MultiGapExtra : 0f);
                     phase = Phase.Ready;
                     break;
             }
@@ -263,11 +385,13 @@ namespace ShadowProtocol
 
         public static int BatonHits;
 
-        void Strike(PlayerCombat p, Vector3 to, float dist)
+        /// <summary>내려친다. 주인공에게 닿는 자리였으면 true(피했으면 · 벽 너머면 false)</summary>
+        bool Strike(PlayerCombat p, Vector3 to, float dist)
         {
-            if (dist > S.guardAttackRange * S.guardHitReachScale || Vector3.Angle(transform.forward, to) > S.guardHitAngle) return; // 피했다
-            if (Mathf.Abs(p.transform.position.y - transform.position.y) > S.heightTolerance || !CombatAnim.Clear(transform, p.transform)) return; // 높이 차·벽 너머
-            float before = p.Health; p.TakeHit(this, S.guardDamage); if (p.Health < before) BatonHits++; // 시험 기록용: 실제로 체력이 깎인 봉만 센다
+            if (dist > S.guardAttackRange * S.guardHitReachScale || Vector3.Angle(transform.forward, to) > S.guardHitAngle) return false; // 피했다
+            if (Mathf.Abs(p.transform.position.y - transform.position.y) > S.heightTolerance || !CombatAnim.Clear(transform, p.transform)) return false; // 높이 차·벽 너머
+            float before = p.Health; p.TakeHit(this, heavy ? S.guardDamage * HeavyDamageScale : S.guardDamage, heavy); if (p.Health < before) { BatonHits++; if (heavy) HeavyHits++; } // 시험 기록용: 실제로 체력이 깎인 봉만 센다
+            return true;
         }
 
         /// <summary>전투 중인 경비가 crowdFrom명 이상인가(2026-12-15): 1~2명은 한 명씩 넉넉한 간격으로, 3명부터는 둘이 함께 짧은 간격으로 친다</summary>
@@ -291,6 +415,11 @@ namespace ShadowProtocol
             }
             return false;
         }
+
+        /// <summary>2026-12-26 Fable 4차 1번: 권총도 봉과 같은 차례를 지킨다 — 다른 경비가 예고 중이거나 직전 타격 뒤 차례 간격 안이면 쏘지 않는다</summary>
+        public static bool TurnFree => Time.time >= nextAnyAttack && CountWindingUp() == 0;
+        /// <summary>권총이 쏜 뒤: 봉 경비도 anyHitGap 동안 예고에 들어가지 않는다</summary>
+        public static void TookTurn() => nextAnyAttack = Mathf.Max(nextAnyAttack, Time.time + S.anyHitGap);
 
         static int CountWindingUp()
         {
@@ -317,7 +446,8 @@ namespace ShadowProtocol
             // 2026-12-25 Fable 2차 2번 · 확정 수치: 칼 한 대 = 정해진 몫. HitsToKnockout대째에 비틀거리며 [E] 숨통 끊기(체력 막대는 빈다), 비틀거리는 중 한 대 더 베면 기절
             bool wasBroken = Broken;
             Health = Mathf.Max(1f, Health - S.guardHealth / HitsToKnockout);
-            bool down = wasBroken;
+            // 2026-12-26 Fable 8차 10번 「[E] 숨통 끊기 안내 뒤 0.1초에 E가 안 먹힘」(24 → 25_2): 무너진 직후 미리 눌러 둔 베기가 먼저 닿아 기절로 끝났다 → 무너진 뒤 BrokenGrace초는 베어도 기절하지 않는다(E 몫)
+            bool down = wasBroken && Time.time > brokenUntil - S.parryStagger + BrokenGrace;
             bool breakNow = !down && ++landedHits >= HitsToKnockout;
             // 맞은 방향으로 머리·상체가 젖혀진다. 얼굴을 맞으면 고개도 옆으로 돌아간다(오른 주먹에 왼뺨을 맞음)
             if (pose != null)
@@ -334,17 +464,18 @@ namespace ShadowProtocol
                 Health = 0f;
                 guard.FallDelay = 0f;
                 guard.KnockOut(); // 기존 쓰러짐(HitFall)
-                KillLedger.KnockOut(); // 전투 베기 = 무력화(숨통은 끊지 않음). 죽임은 마무리 찌르기(E)만
+                if (!TutorialStage.Active) KillLedger.KnockOut(); // 전투 베기 = 무력화(숨통은 끊지 않음). 죽임은 마무리 찌르기(E)만. 2026-12-27 10차: 연습 중에는 세지 않는다
                 Intimidate(transform.position, false);
-                if (GameManager.Instance != null) GameManager.Instance.RegisterCombatKnockout();
+                if (GameManager.Instance != null && !TutorialStage.Active) GameManager.Instance.RegisterCombatKnockout();
                 Disengage();
                 return true;
             }
+            if (wasBroken) return false; // 8차: 무너진 직후(BrokenGrace) 벤 것은 피해 표시만 — 비틀거림 시간을 줄이지 않는다
             // 2026-12-25 Fable 2차 1번 「맞은 경비 0.4초 비틀 + 한 걸음 밀려남」: 예고 중이어도 끊고 비틀거리며 한 걸음 밀려난다
             breakHits++;
             if (ArmoredSwing) { if (breakNow) pendingBreak = true; return false; } // 반격 휘두르는 중: 끊기지 않는다(무너짐은 휘두른 뒤)
             stepBack += away * S.guardHitPush;
-            if (!breakNow && !Broken && ++hitsSinceSwing >= S.guardCounterAfterHits && CountWindingUp() == 0 && Time.time >= engagedAt + S.guardDrawTime) // 반격도 무기를 뽑은 뒤
+            if (!breakNow && !Broken && ++hitsSinceSwing >= S.guardCounterAfterHits && CountWindingUp() == 0 && Time.time >= engagedAt + S.guardCounterDrawTime) // 반격은 무기 뽑는 틈보다 짧게(5차: 2.5초로 같이 묶으니 「전투 선공」 반격 없음)
             {
                 phase = Phase.Windup; signalShown = false; timer = S.guardWindup; poiseDamage = 0f;
                 armoredSwing = true; CounterSwings++;
@@ -392,7 +523,7 @@ namespace ShadowProtocol
             if (guard.IsKnockedOut) return;
             phase = Phase.Stagger;
             timer = seconds;
-            armoredSwing = false;
+            armoredSwing = false; heavy = false;
             anim.Fire(CombatAnim.GuardHit);
         }
 

@@ -55,6 +55,8 @@ namespace ShadowProtocol
         public float playerFadeMinAlpha = 0.2f;
         [Tooltip("이보다 가까우면 아예 숨긴다(카메라 근평면이 몸을 잘라 반쪽만 보이는 모습 방지)")]
         public float playerHideDistance = 0.42f;
+        [Tooltip("2026-12-26 Fable 4차 8번 「통로에서 뒤돌면 얼굴이 화면을 가득 채움」: 이 거리(m) 안이면 가장 흐리게(playerFadeMinAlpha)")]
+        public float playerFullFadeDistance = 0.8f;
         [Tooltip("내려다보는 각도 최대(도): 마우스 pitch · 들어 올린 카메라의 고도 · 최종 화면 방향 모두")]
         public float maxLookDown = 55f;
         [Tooltip("주인공 몸 가운데가 들어와야 할 화면 가로 범위(가운데 0 기준 ±, 화면 반폭 = 1). 0.22 = 가로 0.39~0.61(몸 폭까지 가운데 1/3 안)")]
@@ -120,6 +122,9 @@ namespace ShadowProtocol
         static readonly float[] sideCandidates = { 1.1f, 0f, 0.3f, -0.3f, -0.6f, -1.1f };
         Vector3 smoothPivot;
         Camera cam;
+        const float CombatPlayerMinAlpha = 0.6f;
+        // 2026-12-27 Fable 9차 5번 「카메라-주인공 0.6m 미만이면 주인공 반투명」: 전투 중에도 이 거리 안이면 이만큼 흐린다
+        const float CombatCloseFade = 0.6f, CombatCloseAlpha = 0.35f;
         readonly List<Renderer> playerRenderers = new List<Renderer>();
         CameraFadeable playerFade;
         bool playerHidden;
@@ -195,6 +200,17 @@ namespace ShadowProtocol
             LateUpdate();
         }
 
+        float recenterYaw, recenterUntil = -99f, recenterVel;
+        /// <summary>2026-12-26 Fable 6차 1번: 카메라를 방위 az(도) 쪽을 보는 주인공 등 뒤로 seconds 안에 돌린다(거리는 3m 이하로).</summary>
+        public static void RecenterBehind(float az, float seconds = 0.3f)
+        {
+            var c = active;
+            if (c == null || c.IsTopDown) return;
+            c.recenterYaw = az; c.recenterVel = 0f;
+            c.recenterUntil = Time.unscaledTime + seconds + 0.15f;
+            c.targetDist = Mathf.Clamp(c.targetDist, 2.5f, 3f);
+        }
+
         public const float OverShoulder = 0.62f, BackedRaise = 0.35f, WallShoulder = 0.3f, WallMaxLookDown = 35f;
         float wallHug;
         public float WallHug => wallHug;
@@ -268,6 +284,13 @@ namespace ShadowProtocol
                 float wheel = Input.GetAxis("Mouse ScrollWheel");
                 if (Mathf.Abs(wheel) > 0.0001f)
                     targetDist = Mathf.Clamp(targetDist - Mathf.Sign(wheel) * zoomStep, minDistance, maxDistance);
+            }
+            if (Time.unscaledTime < recenterUntil)
+            {
+                // 2026-12-26 Fable 6차 1번: 발각 · 숨통 끊기 직후 0.3초 안에 주인공 등 뒤 어깨 너머(2.5~3m, 눈높이 약 1.6m)로
+                float rdt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+                yaw = Mathf.SmoothDampAngle(yaw, recenterYaw, ref recenterVel, 0.08f, Mathf.Infinity, rdt);
+                pitch = Mathf.MoveTowards(pitch, 10f, 150f * rdt);
             }
             pitch = Mathf.Clamp(pitch, minPitch, Mathf.Min(maxPitch, maxLookDown));
 
@@ -429,9 +452,11 @@ namespace ShadowProtocol
                 if (look.sqrMagnitude > 0.01f)
                     finalRot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), Mathf.Clamp01(raise / maxRaise));
             }
+            pos = CloseRescue(pos, ref finalRot, dt, aiming);
             finalRot = FrameGuard(pos, finalRot, aiming);
             if (handheld) ApplyHandheld(dt, aiming, ref pos, ref finalRot);
             ApplyCombat(udt, aiming, ref pos, ref finalRot);
+            if (combatW > 0.01f && shotWeight < 0.5f && !aiming) { HeroBackOff(ref pos); finalRot = CombatFrameGuard(pos, finalRot); }
             ApplyShake(udt, ref finalRot);
             ApplyShot(udt, ref pos, ref finalRot);
             transform.SetPositionAndRotation(pos, finalRot);
@@ -442,14 +467,16 @@ namespace ShadowProtocol
 
             UpdateFades(smoothPivot, pos);
             HideNearProps(pos);
+            HideBlockingGuards(pos);
 
             // 2026-12-21: 거리를 피벗(머리) 한 점이 아니라 몸 전체(발 위 0.3m ~ 피벗)에서 잰다 — 내려다볼 때 머리에선 멀어도 어깨 · 등에 붙어 있었다.
             // 1.2m 안이면 몸 전체를 고르게 흐리고(재질은 CameraFadeable의 깊이 선행 복사본: 안쪽 면이 비치지 않는다), 0.42m 안이면 숨긴다.
             Vector3 feetP = player.transform.position;
             float camToBody = DistanceToSegment(pos, feetP + Vector3.up * 0.3f, smoothPivot);
-            bool staged = combatW >= 0.5f || shotWeight >= 0.5f; // 전투 가까운 화면 · 연출 화면은 일부러 가까이 간 것이므로 흐리지 않는다
+            // 2026-12-26 Fable 7차 2번 「좁은 복도 전투에서 주인공 등 · 뒤통수가 화면 절반」(96_1, 96_3): 전투 화면은 이제 어깨 너머 4m라 일부러 가까이 간 화면이 아니다 → 벽에 밀려 1.2m 안이면 평소처럼 흐린다
+            bool staged = shotWeight >= 0.5f; // 연출 화면은 일부러 가까이 간 것이므로 흐리지 않는다
             if (playerFade != null && camToBody < playerFadeStart && !staged)
-                playerFade.SetTarget(Mathf.Lerp(playerFadeMinAlpha, 1f, Mathf.InverseLerp(playerHideDistance, playerFadeStart, camToBody)));
+                playerFade.SetTarget(Mathf.Lerp(combatW > 0.5f ? (camToBody < CombatCloseFade ? CombatCloseAlpha : Mathf.Max(playerFadeMinAlpha, CombatPlayerMinAlpha)) : playerFadeMinAlpha, 1f, Mathf.InverseLerp(Mathf.Max(playerHideDistance, playerFullFadeDistance), playerFadeStart, camToBody))); // 8차 5번(68): 전투 중에는 주인공을 거의 투명하게 하지 않는다
             ShowPlayer(camToBody > playerHideDistance || shotWeight > 0.01f || combatW > 0.5f); // 2026-12-16 시작 얼굴 비추기: 연출 화면은 일부러 가까이 간 것
         }
 
@@ -625,10 +652,14 @@ namespace ShadowProtocol
 
         /// <summary>전투 가까운 화면이 섞인 정도(0 = 평소 3인칭, 1 = 다 들어감)</summary>
         public float CombatWeight => combatW;
+        /// <summary>연출 화면(암살 · 상호작용 클로즈업 등)이 반 넘게 들어와 있나(GameUI가 아래 조작 안내를 숨긴다)</summary>
+        public static bool InStagedShot => active != null && active.shotWeight > 0.3f;
         /// <summary>주먹 강조 화면이 섞인 정도(0~1)</summary>
         public float PunchShotWeight => punchW;
 
-        float combatW, combatOrbit, combatPitch, combatSqueeze = 1f;
+        float combatW, combatOrbit, combatPitch, combatSqueeze = 1f, combatFacePush, combatFacePushVel;
+        /// <summary>전투 화면 카메라가 들어가지 않는 주인공 정면 범위(도, 한쪽)</summary>
+        const float FaceCone = 75f;
         float foeAz, foeAzVel, foeDist, foeDistVel, combatRel, combatRelVel, combatScale = 1f, combatScaleVel, combatLen, combatBadTime, combatBetterTime;
         int combatCand = -1;
         bool combatLive;
@@ -696,7 +727,12 @@ namespace ShadowProtocol
                 bool fresh = combatW <= 0.02f; // 새로 들어가는 중: 부드럽게 돌릴 이전 값이 없다
                 Vector3 toG = foePos - feet; toG.y = 0f;
                 float gd = toG.magnitude;
-                float wantAz = gd > 0.15f ? Mathf.Atan2(toG.x, toG.z) * Mathf.Rad2Deg : (fresh ? player.transform.eulerAngles.y : foeAz);
+                // 2026-12-26 Fable 5차 7번 「전투 시작 때 카메라가 주인공 정면으로 돌아 얼굴이 화면을 가림」: 경비 쪽이 아니라 주인공이 보는 쪽을 기준으로 —
+                // 경비가 뒤 · 옆에 있어도 카메라는 늘 주인공 등 뒤 어깨 너머(주인공이 경비를 향해 돌면 따라 돈다)
+                float wantAz = player.transform.eulerAngles.y;
+                // 2026-12-26 Fable 8차 5번 「적이 안 보이는 채 맞음」(85, 86_1) · 「구르기 뒤 주인공이 화면 밖」(21_3, 85_2): 어깨 너머(142°) 자리는 이제 상대 쪽 기준이어도
+                // 얼굴이 화면을 덮지 않는다 → 가장 가까운 상대 쪽을 기준으로(구르기로 돌아 들어가도 따라 도는 속도는 아래에서 제한)
+                if (gd > 0.3f) wantAz = Mathf.Atan2(toG.x, toG.z) * Mathf.Rad2Deg;
                 if (fresh)
                 {
                     foeAz = wantAz; foeDist = gd; foeAzVel = foeDistVel = 0f;
@@ -714,7 +750,8 @@ namespace ShadowProtocol
                 // 자리 고르기: 쓰던 자리가 combatCamSwitchDelay 넘게 가릴 때만 옮긴다
                 float free = combatCand >= 0 ? CombatCandidate(combatCand, S, F, angle) : -1f;
                 combatBadTime = free < 0f ? combatBadTime + udt : 0f;
-                if (combatCand < 0 || combatBadTime >= S.combatCamSwitchDelay)
+                // 2026-12-27 1차 실행판 확인 1/47_1: 쓰던 자리가 벽에 1.2m 안까지 눌렸으면 기다리지 않고 바로 옮긴다(기다리는 0.12초 + 옮기는 0.28초 동안 카메라가 주인공 몸에 붙어 주인공이 화면 밖이었다)
+                if (combatCand < 0 || combatBadTime >= S.combatCamSwitchDelay || (combatBadTime > 0f && combatLen < 1.2f))
                 {
                     int pick = -1;
                     for (int i = 0; i < candSign.Length && pick < 0; i++)
@@ -739,19 +776,36 @@ namespace ShadowProtocol
                         combatRel = Mathf.SmoothDampAngle(combatRel, wantRel, ref combatRelVel, S.combatCamSwitchTime, Mathf.Infinity, udt);
                         combatScale = Mathf.SmoothDamp(combatScale, candScale[combatCand], ref combatScaleVel, S.combatCamSwitchTime, Mathf.Infinity, udt);
                     }
-                    Vector3 v = CombatOffset(S, foeAz + combatRel + combatOrbit, combatScale);
+                    // 2026-12-27 1차 실행판 확인 1/47_2 「구른 뒤 정면으로 넘어감」: 상대에게서 등을 돌린 채 구르면 「상대 → 주인공 → 카메라」 어깨 너머 자리가
+                    // 주인공 얼굴 앞이 됐다 → 카메라 자리가 주인공이 보는 쪽 ±FaceCone° 안이면 옆으로 밀어낸다(마우스로 크게 돌린 동안은 두고, 미는 양은 부드럽게)
+                    {
+                        float camAz = foeAz + combatRel + combatOrbit;
+                        float rel = Mathf.DeltaAngle(player.transform.eulerAngles.y, camAz);
+                        float wantPush = 0f;
+                        if (Mathf.Abs(combatOrbit) < 30f && Mathf.Abs(rel) < FaceCone)
+                        {
+                            float side = Mathf.Abs(rel) < 10f && Mathf.Abs(combatFacePush) > 1f ? Mathf.Sign(combatFacePush) : (rel >= 0f ? 1f : -1f);
+                            wantPush = side * FaceCone - rel;
+                        }
+                        if (fresh) { combatFacePush = wantPush; combatFacePushVel = 0f; }
+                        else combatFacePush = Mathf.SmoothDamp(combatFacePush, wantPush, ref combatFacePushVel, 0.2f, Mathf.Infinity, udt);
+                    }
+                    Vector3 v = CombatOffset(S, foeAz + combatRel + combatOrbit + combatFacePush, combatScale);
                     float len = v.magnitude;
                     Vector3 dir = v / len;
                     // 벽은 항상 실제 자리에서 다시 잰다: 막히면 바로 당기고, 풀리면 천천히 물러난다(평소 화면과 같은 규칙)
                     float fr = CastDistance(F, dir, len);
                     combatLen = fresh || fr < combatLen ? fr : Mathf.Lerp(combatLen, fr, 1f - Mathf.Exp(-6f * udt));
                     combatOff = dir * Mathf.Max(combatLen, 0.3f);
-                    combatLookOff = Quaternion.Euler(0f, foeAz, 0f) * Vector3.forward * (Mathf.Min(foeDist, 2.2f) * S.combatCamLookToFoe);
+                    float foeDir = gd > 0.15f ? Mathf.Atan2(toG.x, toG.z) * Mathf.Rad2Deg : foeAz;
+                    float lookAz = Mathf.Abs(Mathf.DeltaAngle(foeAz, foeDir)) < 90f ? foeDir : foeAz; // 경비가 앞쪽이면 경비 쪽을, 뒤면 주인공 앞을 본다
+                    combatLookOff = Quaternion.Euler(0f, lookAz, 0f) * Vector3.forward * (Mathf.Min(foeDist, 2.2f) * S.combatCamLookToFoe);
                 }
             }
             combatLive = on;
             // 옮겨 가는 길이 벽에 눌려 얼굴 앞까지 당겨지면 그동안은 평소 화면 쪽으로 물러난다
-            combatSqueeze = Mathf.MoveTowards(combatSqueeze, Mathf.InverseLerp(0.55f, 0.95f, combatLen), udt * 6f);
+            // 2026-12-27 1차 실행판 확인 1/47_1: 눌릴 때는 바로(초당 30) 물러나고 풀릴 때만 천천히(초당 6) 돌아온다(예전엔 둘 다 초당 6이라 0.17초 동안 몸에 붙어 있었다)
+            { float sq = Mathf.InverseLerp(0.55f, 0.95f, combatLen); combatSqueeze = Mathf.MoveTowards(combatSqueeze, sq, udt * (sq < combatSqueeze ? 30f : 6f)); }
 
             combatW = Mathf.MoveTowards(combatW, on ? 1f : 0f, udt / Mathf.Max(0.05f, on ? S.combatCamBlendIn : S.combatCamBlendOut));
             if (combatW <= 0f) { punchW = 0f; punchUntil = 0f; combatCand = -1; return; }
@@ -760,6 +814,18 @@ namespace ShadowProtocol
             Vector3 cPos = F + combatOff;
             Vector3 lookDir = F + combatLookOff - cPos;
             Quaternion cRot = lookDir.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(lookDir, Vector3.up) : rot;
+            // 8차 5번(21_3, 85_2): 주인공(가슴)이 화면 가장자리 밖으로 나가면 그만큼 주인공 쪽으로 돌린다
+            if (cam != null)
+            {
+                Vector3 toHero = F - cPos;
+                float hl = toHero.magnitude;
+                if (hl > 0.3f)
+                {
+                    float halfV = cam.fieldOfView * 0.5f, halfH = Mathf.Atan(Mathf.Tan(halfV * Mathf.Deg2Rad) * cam.aspect) * Mathf.Rad2Deg;
+                    float limit = Mathf.Min(halfV, halfH) * 0.7f, off = Vector3.Angle(cRot * Vector3.forward, toHero / hl);
+                    if (off > limit) cRot = Quaternion.Slerp(cRot, Quaternion.LookRotation(toHero, Vector3.up), (off - limit) / off);
+                }
+            }
 
             // 주먹 강조: 탈(머리)과 맞은 자리의 가운데로, 지금 화면 방향 그대로 밀고 들어간다
             float pWant = on && Time.unscaledTime < punchUntil ? 1f : 0f;
@@ -994,6 +1060,101 @@ namespace ShadowProtocol
             return Quaternion.Euler(p, y, 0f);
         }
 
+        /// <summary>
+        /// 2026-12-26 Fable 6차 1번 「벽 구석 · 구르기 · 뛰어넘기에서 주인공이 화면에서 사라짐」(75, 76_1, 77_1, 22_3): 전투 화면이 자리를 덮어쓴 뒤에도
+        /// 주인공 가슴이 화면 안(가로 ±0.6, 세로 −0.55~0.35)에 들게 고개만 돌린다. 몸이 카메라 옆 · 뒤면 몸 쪽을 본다.
+        /// </summary>
+        Quaternion CombatFrameGuard(Vector3 pos, Quaternion rot)
+        {
+            if (cam == null || player == null) return rot;
+            Vector3 body = player.transform.position + Vector3.up * (player.IsCrouching ? 0.7f : 1.05f);
+            Vector3 lc = Quaternion.Inverse(rot) * (body - pos);
+            if (lc.z <= 0.25f)
+            {
+                Vector3 to = body - pos;
+                return to.sqrMagnitude > 0.01f ? Quaternion.Slerp(rot, Quaternion.LookRotation(to, Vector3.up), 0.85f) : rot;
+            }
+            Vector3 e = rot.eulerAngles;
+            float p = Mathf.DeltaAngle(0f, e.x), y = e.y;
+            float tanV = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), tanH = tanV * Mathf.Max(0.5f, cam.aspect);
+            float nx = lc.x / (lc.z * tanH), ny = lc.y / (lc.z * tanV);
+            // 2026-12-27 Fable 9차 5번 「주인공은 화면 가운데 30% 안」(밤3/6_1 복도에서 화면 아래로 빠짐): 가로 ±0.6 · 세로 −0.55~0.35 → 가로 · 세로 ±0.3
+            float cx = Mathf.Clamp(nx, -HeroFrame, HeroFrame), cy = Mathf.Clamp(ny, -HeroFrame, HeroFrame);
+            y += (Mathf.Atan(nx * tanH) - Mathf.Atan(cx * tanH)) * Mathf.Rad2Deg;
+            p -= (Mathf.Atan(ny * tanV) - Mathf.Atan(cy * tanV)) * Mathf.Rad2Deg;
+            return Quaternion.Euler(Mathf.Clamp(p, -60f, 70f), y, e.z);
+        }
+
+        /// <summary>전투 화면에서 주인공 가슴을 둘 화면 범위(가운데 기준 ±, 1 = 화면 끝)</summary>
+        public const float HeroFrame = 0.3f;
+        /// <summary>시험 기록용: 전투 화면에서 주인공에게서 물려 세운 횟수</summary>
+        public static int HeroBackOffs;
+
+        /// <summary>
+        /// 2026-12-27 Fable 9차 5번 「벽 등지면 주인공을 지나침」(밤1_다시/13_1) · 「구른 뒤 사라짐」(37_4): 전투 화면이 벽에 밀려 주인공 몸 0.9m 안으로 붙거나
+        /// 주인공을 지나쳐 앞에 서면, 몸(가슴)에서 카메라 쪽(지나쳤으면 상대 반대쪽)으로 벽이 허락하는 만큼(최대 1.4m) 물려 세운다. 못 물리면 그대로(가까우면 아래에서 흐린다)
+        /// </summary>
+        void HeroBackOff(ref Vector3 pos)
+        {
+            if (player == null) return;
+            Vector3 body = player.transform.position + Vector3.up * (player.IsCrouching ? 0.75f : 1.15f);
+            Vector3 d = pos - body;
+            Vector3 flat = new Vector3(d.x, 0f, d.z);
+            Vector3 toFoe = foePos - player.transform.position; toFoe.y = 0f;
+            bool passed = toFoe.sqrMagnitude > 0.04f && Vector3.Dot(flat, toFoe) > 0f && flat.magnitude < 1.2f; // 카메라가 주인공과 상대 사이(주인공을 지나침)
+            if (d.magnitude >= 0.9f && !passed) return;
+            Vector3 dir = passed || flat.sqrMagnitude < 0.01f ? -toFoe.normalized : flat.normalized;
+            if (dir.sqrMagnitude < 0.01f) dir = -player.transform.forward;
+            dir = (dir + Vector3.up * 0.45f).normalized;
+            float free = CastDistance(body, dir, 1.4f, 0.15f);
+            if (free < Mathf.Max(0.6f, passed ? 0.6f : d.magnitude + 0.1f)) return;
+            pos = body + dir * free;
+            HeroBackOffs++;
+        }
+
+        // ---------------- 2026-12-27 1차 실행판 확인 3/13_1 「벽을 등지면 주인공이 완전히 안 보임」(셋째 밤 (5.1, 13.4), 서쪽을 볼 때) ----------------
+        // 등 뒤가 평평한 벽이면 어깨 너머 자리(WallShoulder 0.3m)가 몸에서 0.42m 안으로 붙어 주인공을 통째로 숨겼다(ShowPlayer).
+        // 카메라가 몸에서 RescueStart m 안이면 피벗 둘레(등 뒤 비스듬히 · 옆 · 머리 위)에서 RescueNeed m 넘게 빈 자리를 찾아 그리로 비켜 서고,
+        // 주인공 앞쪽(보는 쪽 1.5m)을 본다. 빈 자리가 없으면 예전 그대로(가까우면 흐리고 아주 가까우면 숨김).
+        const float RescueStart = 0.75f, RescueRadius = 1.2f, RescueNeed = 0.85f;
+        // (등 뒤에서 좌우로 돈 각°, 위로 드는 정도): 앞쪽 것부터 쓴다. 마지막 셋은 머리 위 쪽(천장이 높을 때만)
+        static readonly Vector2[] rescueDirs = { new Vector2(35f, 0.25f), new Vector2(-35f, 0.25f), new Vector2(60f, 0.25f), new Vector2(-60f, 0.25f), new Vector2(85f, 0.3f), new Vector2(-85f, 0.3f), new Vector2(40f, 1.5f), new Vector2(-40f, 1.5f), new Vector2(0f, 2.5f) };
+        float rescueW; int rescuePick = -1; Vector3 rescueOff;
+        /// <summary>시험 기록용: 벽에 붙은 카메라를 옆 · 위로 비켜 세운 프레임 수</summary>
+        public static int CloseRescues;
+
+        Vector3 CloseRescue(Vector3 pos, ref Quaternion rot, float dt, bool aiming)
+        {
+            if (aiming || player == null || shotWeight > 0.01f) { rescueW = 0f; rescuePick = -1; return pos; }
+            Vector3 feetP = player.transform.position;
+            bool need = DistanceToSegment(pos, feetP + Vector3.up * 0.3f, smoothPivot) < RescueStart;
+            if (need)
+            {
+                int best = -1;
+                for (int k = -1; k < rescueDirs.Length && best < 0; k++)
+                {
+                    int i = k < 0 ? rescuePick : k; // 쓰던 자리를 먼저(좌우로 튀지 않게)
+                    if (i < 0 || (k >= 0 && i == rescuePick)) continue;
+                    Vector3 dir = (Quaternion.Euler(0f, yaw + 180f + rescueDirs[i].x, 0f) * Vector3.forward + Vector3.up * rescueDirs[i].y).normalized;
+                    float free = CastDistance(smoothPivot, dir, RescueRadius);
+                    if (free < RescueNeed) continue;
+                    best = i; rescueOff = dir * free;
+                }
+                if (best >= 0) rescuePick = best; else need = false;
+            }
+            rescueW = Mathf.MoveTowards(rescueW, need ? 1f : 0f, Mathf.Max(0f, dt) * (need ? 8f : 2.5f));
+            if (rescueW <= 0.001f) { rescuePick = -1; return pos; }
+            CloseRescues++;
+            float w = Mathf.SmoothStep(0f, 1f, rescueW);
+            Vector3 np = Vector3.Lerp(pos, smoothPivot + rescueOff, w);
+            // 섞이는 중간 자리가 벽 속이면 피벗 쪽으로 당긴다
+            Vector3 t = np - smoothPivot; float tl = t.magnitude;
+            if (tl > 0.1f) { float f = CastDistance(smoothPivot, t / tl, tl, 0.12f); if (f < tl - 0.02f) np = smoothPivot + t / tl * Mathf.Max(f, 0.05f); }
+            Vector3 look = smoothPivot + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward * 1.5f - np;
+            if (look.sqrMagnitude > 0.01f) rot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), w);
+            return np;
+        }
+
         static float DistanceToSegment(Vector3 q, Vector3 a, Vector3 b)
         {
             Vector3 ab = b - a;
@@ -1021,10 +1182,27 @@ namespace ShadowProtocol
         {
             nearNow.Clear();
             // 연출 화면(상호작용 · 암살 클로즈업) · 전투 가까운 화면은 일부러 고른 자리라 숨기지 않는다(목표 사물함이 사라졌다)
-            if (player != null && nearPropRadius > 0f && shotWeight < 0.01f && combatW < 0.5f)
+            // 2026-12-26 Fable 7차 2번 「구르기 뒤 소품이 화면 가림」(28): 전투 화면(어깨 너머 4m)도 숨긴다
+            if (player != null && nearPropRadius > 0f && shotWeight < 0.01f)
             {
                 Vector3 feetP = player.transform.position;
                 float bodyD = DistanceToSegment(camPos, feetP + Vector3.up * 0.3f, feetP + Vector3.up * Mathf.Max(0.6f, pivotHeight));
+                // 2026-12-27 Fable 9차 5번 「문짝이 주인공을 가림」(완주판 96_1): 카메라 → 주인공 가슴 · 머리 선에 걸린 작은 물체(문짝 · 상자, 가장 긴 변 LosHideMaxSize 이하)는 그림자만 남긴다
+                foreach (float hy in new[] { 0.9f, 1.45f })
+                {
+                    Vector3 tgt = feetP + Vector3.up * (player.IsCrouching ? hy * 0.65f : hy), ray = tgt - camPos;
+                    float rl = ray.magnitude;
+                    if (rl < 0.3f) continue;
+                    int nh = Physics.RaycastNonAlloc(camPos, ray / rl, losHits, rl - 0.25f, ~0, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < nh; i++)
+                    {
+                        var c = losHits[i].collider;
+                        if (c == null || IsIgnored(c) || c.GetComponentInParent<CameraFadeable>() != null) continue;
+                        Vector3 ce = c.bounds.size;
+                        if (Mathf.Max(ce.x, Mathf.Max(ce.y, ce.z)) > LosHideMaxSize) continue; // 벽 · 큰 구조물은 숨기지 않는다(카메라 충돌이 맡는다)
+                        foreach (var r in NearPropRenderers(c)) if (r != null && r.enabled) { Vector3 re = r.bounds.size; if (Mathf.Max(re.x, Mathf.Max(re.y, re.z)) <= LosHideMaxSize) nearNow.Add(r); }
+                    }
+                }
                 float limit = bodyD - 0.4f;
                 if (limit > 0.05f)
                 {
@@ -1038,6 +1216,19 @@ namespace ShadowProtocol
                         float lim = Mathf.Min(nearPropRadius, limit);
                         foreach (var r in rs)
                             if (r != null && r.enabled && !IsSlab(r.bounds) && NearEnough(r, camPos, lim)) nearNow.Add(r);
+                    }
+                    // 2026-12-27 1차 실행판 확인 3/17_2 「배전반 앞에서 상자 흰 판이 카메라를 가로질러 주인공을 가림」: 배경 교체 모델(배전반 상자 · 문짝 등)은 충돌체를 지워
+                    // 위 검사에 잡히지 않았다 → 충돌체 없는 작은 렌더러는 처음에 2m 칸으로 모아 두고 같은 규칙(카메라에서 가깝고 주인공보다 0.4m 넘게 앞)으로 숨긴다
+                    {
+                        float limC = Mathf.Min(nearPropRadius, limit);
+                        EnsureLooseProps();
+                        int x0 = Mathf.FloorToInt((camPos.x - limC - nearPropHysteresis) / LooseCell), x1 = Mathf.FloorToInt((camPos.x + limC + nearPropHysteresis) / LooseCell);
+                        int z0 = Mathf.FloorToInt((camPos.z - limC - nearPropHysteresis) / LooseCell), z1 = Mathf.FloorToInt((camPos.z + limC + nearPropHysteresis) / LooseCell);
+                        for (int gx = x0; gx <= x1; gx++)
+                            for (int gz = z0; gz <= z1; gz++)
+                                if (looseProps.TryGetValue(new Vector2Int(gx, gz), out var lst))
+                                    foreach (var r in lst)
+                                        if (r != null && r.enabled && r.gameObject.activeInHierarchy && NearEnough(r, camPos, limC)) nearNow.Add(r);
                     }
                     // 카메라 통과 소품(CameraFadeable: 책상 · 선반 · 사물함 등)은 콜라이더 검사에서 빠지므로 범위로 따로 본다(2026-12-21 경비실 책상 램프 · 모니터)
                     float limF = Mathf.Min(nearPropRadius, limit), lim2f = (limF + nearPropHysteresis) * (limF + nearPropHysteresis);
@@ -1063,6 +1254,33 @@ namespace ShadowProtocol
             }
         }
 
+        // 충돌체 없는 작은 정적 렌더러(2m 칸별). 장면이 바뀌면 다시 모은다
+        const float LooseCell = 2f, LooseMaxSize = 1.6f;
+        readonly Dictionary<Vector2Int, List<Renderer>> looseProps = new Dictionary<Vector2Int, List<Renderer>>();
+        UnityEngine.SceneManagement.Scene loosePropsScene;
+        void EnsureLooseProps()
+        {
+            var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (sc == loosePropsScene) return;
+            loosePropsScene = sc;
+            looseProps.Clear();
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || !r.enabled || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly) continue;
+                Bounds b = r.bounds;
+                Vector3 e = b.size;
+                if (Mathf.Max(e.x, Mathf.Max(e.y, e.z)) > LooseMaxSize || IsSlab(b) || b.max.y < 0.15f) continue; // 큰 것 · 벽판 · 바닥 장식은 두고
+                if (r.GetComponentInParent<Collider>() != null || r.GetComponentInChildren<Collider>() != null) continue; // 충돌체가 있으면 위 검사가 맡는다
+                if (r.GetComponentInParent<PlayerController>() != null || r.GetComponentInParent<GuardAI>() != null || r.GetComponentInParent<CameraFadeable>() != null) continue;
+                if (r.GetComponentInParent<Canvas>() != null) continue;
+                var key = new Vector2Int(Mathf.FloorToInt(b.center.x / LooseCell), Mathf.FloorToInt(b.center.z / LooseCell));
+                if (!looseProps.TryGetValue(key, out var lst)) looseProps[key] = lst = new List<Renderer>();
+                lst.Add(r);
+            }
+        }
+
+        const float LosHideMaxSize = 2.4f;
+        readonly RaycastHit[] losHits = new RaycastHit[16];
         [Tooltip("한 번 숨긴 소품은 이만큼(m) 더 멀어져야 다시 보인다(경계에서 깜빡이지 않게)")]
         public float nearPropHysteresis = 0.3f;
 
@@ -1085,6 +1303,42 @@ namespace ShadowProtocol
             if (nearHidden.Count == 0) return;
             foreach (var kv in nearHidden) if (kv.Key != null) kv.Key.shadowCastingMode = kv.Value;
             nearHidden.Clear();
+        }
+
+        // 2026-12-26 Fable 6차 1번 「적이 카메라와 주인공 사이에 서면 화면을 가림」(사진 39, 83_2): 그 경비는 그림자만 남기고 숨긴다
+        readonly System.Collections.Generic.Dictionary<GuardAI, Renderer[]> guardRenderers = new System.Collections.Generic.Dictionary<GuardAI, Renderer[]>();
+        readonly System.Collections.Generic.Dictionary<Renderer, UnityEngine.Rendering.ShadowCastingMode> guardShadowModes = new System.Collections.Generic.Dictionary<Renderer, UnityEngine.Rendering.ShadowCastingMode>();
+        readonly System.Collections.Generic.HashSet<GuardAI> hiddenGuards = new System.Collections.Generic.HashSet<GuardAI>();
+        void HideBlockingGuards(Vector3 camPos)
+        {
+            Vector3 chest = player.transform.position + Vector3.up * 1.2f;
+            float camToPlayer = Vector3.Distance(camPos, chest);
+            bool allow = shotWeight < 0.5f;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null) continue;
+                bool hide = false;
+                if (allow && !g.IsKnockedOut)
+                {
+                    Vector3 gp = g.transform.position;
+                    float toCam = Vector3.Distance(gp + Vector3.up * 1.2f, camPos);
+                    // 카메라 쪽에 있고(주인공보다 가깝게), 카메라 → 주인공 선에 몸통(반지름 약 0.45m)이 걸리면
+                    if (toCam < camToPlayer && toCam < 3f)
+                    {
+                        float gap = Mathf.Min(DistanceToSegment(gp + Vector3.up * 1.0f, camPos, chest), DistanceToSegment(gp + Vector3.up * 1.6f, camPos, chest));
+                        hide = gap < 0.45f || toCam < 0.7f;
+                    }
+                }
+                if (hide == hiddenGuards.Contains(g)) continue;
+                if (!guardRenderers.TryGetValue(g, out var rs)) { rs = g.GetComponentsInChildren<Renderer>(); guardRenderers[g] = rs; }
+                foreach (var r in rs)
+                {
+                    if (r == null) continue;
+                    if (hide) { guardShadowModes[r] = r.shadowCastingMode; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly; }
+                    else if (guardShadowModes.TryGetValue(r, out var m)) { r.shadowCastingMode = m; guardShadowModes.Remove(r); }
+                }
+                if (hide) hiddenGuards.Add(g); else hiddenGuards.Remove(g);
+            }
         }
 
         void OnDestroy() { RestoreNearProps(); }

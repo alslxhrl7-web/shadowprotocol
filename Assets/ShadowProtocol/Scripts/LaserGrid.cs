@@ -28,6 +28,7 @@ namespace ShadowProtocol
 
         public int Step { get; private set; }
         public int Trips { get; private set; }
+        public const float BlinkLead = 0.6f, BlinkRate = 8f;
         float timer, cooldown;
         int lastStep = -1;
 
@@ -71,6 +72,14 @@ namespace ShadowProtocol
                 Step++;
             }
             if (Step != lastStep) Apply();
+            // 2026-12-27 Fable 9차 7번 「레이저 박자가 눈에 안 보임」(완주판 185): 다음에 꺼질 줄이 꺼지기 BlinkLead초 전부터 깜빡인다
+            {
+                int next = order[(Step + 1) % order.Length];
+                bool blinking = TimeToNextStep <= BlinkLead && next != OffBeam;
+                bool show = !blinking || Mathf.Repeat(Time.time * BlinkRate, 1f) < 0.5f;
+                if (beams[next].visuals != null) foreach (var r in beams[next].visuals) if (r != null && r.enabled != show) r.enabled = show;
+                if (beams[next].glow != null && beams[next].glow.enabled != show) beams[next].glow.enabled = show;
+            }
 
             cooldown -= dt;
             if (player == null || cooldown > 0f) return;
@@ -134,7 +143,8 @@ namespace ShadowProtocol
                 g.ReceiveAlarm(p);
                 n++;
             }
-            if (GuardDirector.Instance != null) GuardDirector.Instance.RaiseAlarm(p, $"[무전] 보안 시스템: 서버실 레이저 감지! 경비 {n}명 출동");
+            // 2026-12-27 Fable 9차 7번 「경비가 없을 때 '경비 0명 출동'」(187_1)
+            if (GuardDirector.Instance != null) GuardDirector.Instance.RaiseAlarm(p, n > 0 ? $"[무전] 보안 시스템: 서버실 레이저 감지! 경비 {n}명 출동" : "[무전] 보안 시스템: 서버실 레이저 감지! (응답하는 경비 없음 — 경보는 기록됨)");
             Debug.Log($"[ShadowProtocol] 레이저 {beam + 1}번에 닿음 → 경보 ({n}명 수색)");
         }
     }

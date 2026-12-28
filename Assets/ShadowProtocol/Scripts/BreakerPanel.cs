@@ -26,7 +26,7 @@ namespace ShadowProtocol
 
         protected override void OnEnable() { base.OnEnable(); GameManager.PlayBegan += Scramble; } // 씨앗은 타이틀에서 밤을 고를 때 새로 만들어진다(LaserGrid와 같음)
         protected override void OnDisable() { base.OnDisable(); GameManager.PlayBegan -= Scramble; }
-        void Start() => UpdateLamp();
+        void Start() { radius = Mathf.Max(radius, 2f); UpdateLamp(); } // 2026-12-27 Fable 9차 7번 「배전반 앞 [E] 안내가 처음에 안 뜸」(170): 1.5 → 2m
 
         void Scramble()
         {

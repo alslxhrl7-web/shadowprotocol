@@ -17,6 +17,9 @@ namespace ShadowProtocol.Chapters
         public bool Busy { get; private set; }
         /// <summary>목표 동작 중: 화면 왼쪽 도움말을 걷는다(기록지를 가렸다)</summary>
         public static bool AnyBusy { get; private set; }
+        /// <summary>2026-12-26 Fable 8차 5번 「클로즈업에 강조 상자가 화면을 덮음」(69) · 「목표 E 때 카메라가 상자 안에 파묻힘」(27_2): 동작 중과 끝난 뒤 이 시각까지는 목표 빛(StealthSkills.GoalGlowAt)을 그리지 않는다</summary>
+        public static float GlowQuietUntil;
+        const float CamMinFromGoal = 1.3f;
         Vector3 camPos, camLook;
         public float Progress => Busy ? Mathf.Clamp01(t / duration) : 0f;
 
@@ -34,7 +37,7 @@ namespace ShadowProtocol.Chapters
             var go = new GameObject("ChapterObjective");
             go.transform.position = p;
             var o = go.AddComponent<ChapterObjective>();
-            o.photo = photo; o.radius = 1.15f; o.duration = photo ? 1.7f : 3.2f;
+            o.photo = photo; o.radius = photo ? 1.6f : 1.15f; // 2026-12-27 Fable 9차 7번 「첫째 밤 기록판 앞 [E] 안내가 처음에 안 뜸」: 1.15 → 1.6m o.duration = photo ? 1.7f : 3.2f;
             o.puzzleId = photo ? "CraneLog" : "KeyMould"; o.puzzleLabel = photo ? "크레인 7 기록판" : "사무동 열쇠";
             var pre = Resources.Load<GameObject>(Dir + (photo ? "NP_LogBoard" : "NP_KeyBox"));
             o.look = photo ? BoardPos : KeyBoxPos;
@@ -67,6 +70,13 @@ namespace ShadowProtocol.Chapters
             // 등 뒤에서는 몸이 소품을 가린다 → 왼쪽 어깨 위에서 손과 소품을 함께 본다
             Vector3 f = look - startPos; f.y = 0f; f.Normalize(); Vector3 left = Vector3.Cross(f, Vector3.up), h = startPos + Vector3.up * 1.42f;
             camPos = h + left * 0.44f + f * (photo ? -0.22f : 0.06f) + Vector3.up * 0.24f; camLook = Vector3.Lerp(h + f * 0.45f, look, 0.6f) + Vector3.up * (photo ? 0.07f : 0f); // 위쪽 안내 띠가 이름판을 덮지 않게
+            // 8차 5번(27_2): 카메라가 목표물에서 CamMinFromGoal m 안이면 그만큼 뒤로(벽에 막히면 막히기 직전까지)
+            Vector3 away = camPos - look; float ad = away.magnitude;
+            if (ad < CamMinFromGoal && ad > 0.01f)
+            {
+                Vector3 want = look + away / ad * CamMinFromGoal;
+                camPos = Physics.Linecast(camPos, want, out var wh, ~0, QueryTriggerInteraction.Ignore) ? wh.point - (want - camPos).normalized * 0.15f : want;
+            }
             Frame();
         }
 
@@ -79,6 +89,7 @@ namespace ShadowProtocol.Chapters
         void Stop()
         {
             Busy = AnyBusy = false;
+            GlowQuietUntil = Time.time + 1.5f;
             if (reach != null) reach.End();
             if (held != null) Destroy(held, 0.35f);
             held = null;
@@ -117,8 +128,16 @@ namespace ShadowProtocol.Chapters
             if (!photo) Card(false);
             Stop();
             gm.ChapterGoalReached(ChapterRunner.GoalBanner);
+            // 8차 5번 「촬영 뒤 기록판이 회색 민짜 상자로 떠서 주인공을 가림」(28_1): 끝난 목표물은 카메라가 돌아온 뒤(0.6초) 숨긴다
+            if (prop != null) { var pp = prop; StartCoroutine(HideLater(pp)); }
             GuardDirector.Say("<color=#FF9EC8>마더</color>  " + (photo ? "두 시 십사 분. 서명란이 비어 있네. ……됐어, 돌아와." : "본만 떴지? 그래. 내일 밤, 사무동 문은 네가 연다."), 5f);
             Debug.Log($"[Chapter] 목표 완료: {puzzleLabel}");
+        }
+
+        System.Collections.IEnumerator HideLater(GameObject go)
+        {
+            yield return new WaitForSeconds(0.6f);
+            if (go != null) go.SetActive(false);
         }
 
         void Card(bool flash)

@@ -31,6 +31,11 @@ namespace ShadowProtocol.Chapters
             foreach (var g in spawned) if (g != null) Object.Destroy(g);
             spawned.Clear();
             if (quayBound != null) quayBound.enabled = true; // 첫째 밤 현문 사다리 발치에서 나눠 둔 부두 끝 벽을 되돌린다(첫째 밤이면 다시 나눈다)
+            GateLeafSolid();
+            ScreenGlowTame();
+            OfficeCornerFill();
+            DoorJambBevels(); // 2026-12-28 1차 실행판 확인 3/40_1 「경비실 문짝 모서리에서 제자리걸음」
+            GuardRoomCabinetFill(); // 2026-12-28 같은 확인 3/39~42 서류함 구석
             switch (night)
             {
                 case ChapterId.Night1Yard:
@@ -41,7 +46,8 @@ namespace ShadowProtocol.Chapters
                     // 같은 날 걸어서 시험: 문(-46, -4.4) 앞만 맴돌면 피해서 지나갈 틈이 2분 동안 없었다 → 남쪽 오토바이 쪽까지 크게 돌아 문이 비는 때를 만든다
                     // 2026-12-23: 야드 순찰 경비를 출입문 안쪽으로(예전 고리는 기록판 쪽에서 원래 야드 경비와 겹치고 문 앞이 비었다)
                     Reroute("Guard_West", new Vector3(-50f, 0f, -15f), new Vector3(-56.5f, 0f, -8f), new Vector3(-52f, 0f, 0f), new Vector3(-46f, 0f, -2f));
-                    Reroute("Guard_Center", new Vector3(-33f, 0f, -1f), new Vector3(-34f, 0f, -10f), new Vector3(-39f, 0f, -10f), new Vector3(-39f, 0f, 6f));
+                    // 2026-12-26 Fable 5차 9번 「출입문 안쪽 경비가 목표로 가는 길목 3m 옆에 서 있어 3번 중 3번 걸림」: 첫 대기점 (-33, -1)은 문 → 기록판 길(z -4.4)에서 3.4m → (-32, 2.5)로 6.9m 비킨다(문 앞을 가로지르는 순찰은 그대로)
+                    Reroute("Guard_Center", new Vector3(-32f, 0f, 2.5f), new Vector3(-34f, 0f, -10f), new Vector3(-39f, 0f, -10f), new Vector3(-39f, 0f, 6f));
                     Rename("Guard_West", "부두 경비"); Rename("Guard_Center", "야드 순찰 경비"); // 홀 경비 둘이 이 밤엔 밖을 돈다
                     // 2026-12-25 Fable 블라인드 평가 1번 「첫 암살을 반드시 성공하게: 첫째 밤 시작 지점에서 15m 안에 등을 돌리고 서 있는 경비 한 명」:
                     // 닫힌 창고 안에 있던 금고 경비를 현문 사다리 발치 부두에 세운다(시작 자리에서 약 9m, 바다 · 사다리 쪽 남남서를 본다 → 시작 자리에서 다가가면 등 뒤)
@@ -54,6 +60,8 @@ namespace ShadowProtocol.Chapters
                     PierPocket();
                     // 2026-12-25 Fable 2차 버그 「야드 출입문 앞 밝은 공터에 경비 3명이 겹쳐 숨을 곳이 없음」: 문 바깥 두 곳 · 안쪽 한 곳에 짐 더미(1.3m, 앉으면 가려짐). 순찰점과 겹치지 않는 자리
                     foreach (var (p, yaw) in GateCover) Cover("Pier_Tarp", p, yaw);
+                    // 2026-12-27 10차 「경비 추격」: 문에서 경비 길이 끊겨 쫓던 경비가 문 앞에서 멈췄다 → 문 양쪽 길을 재고 끊겼으면 잇는다(로그 「울타리 문 길 검사」)
+                    GuardPursuit.EnsureGateLink();
                     if (!fromCheckpoint) MovePlayer(Night1Start, 180f);
                     break;
                 case ChapterId.Night2Hall:
@@ -120,6 +128,33 @@ namespace ShadowProtocol.Chapters
             Vector3 up = rot * Vector3.up, right = rot * Vector3.right;
             // 판: 윗면이 사다리 윗면(두께 0.08의 위)과 맞게. 아래 끝은 부두 바닥까지 이어 턱이 없게
             Box(root.transform, "Ramp", (a + b) * 0.5f + up * (0.04f - 0.12f), rot, new Vector3(1.0f, 0.24f, d.magnitude + 0.6f));
+            // 2026-12-27 Fable 9차 1번 「부두 서쪽 끝 추락」(본판/밤1/20·21·24): 사다리 발치를 비운 틈(z 3.1~7.6)에는 판 밑에 바닥도 벽도 없어
+            // (-60.2, 0, 6.3)에서 서쪽으로 걸으면 판 밑을 지나 바다로 끝없이 떨어졌다 → 안벽 끝(x -60.7~-59.9)에 판 밑면보다 6cm 낮은 계단식 벽(0.5m 토막)
+            {
+                Vector3 p0 = a + up * -0.2f; // 판 밑면이 지나는 점(판 두께 0.24, 중심이 윗면 아래 0.08)
+                float Under(float x, float z) => p0.y - (up.x * (x - p0.x) + up.z * (z - p0.z)) / up.y;
+                // 같은 날 사람플레이 재시험: 안벽 끝 폭(x -60.7~)만 막았더니 판 아래 끝(-60.4, 3.8)에서 발치 바닥(z 3.4까지)과 첫 토막(z 3.6부터) 사이,
+                // 판 서쪽 반 밑으로 판 밑면에 눌려 미끄러져 떨어졌다 → 판 폭 전체(서쪽 가장자리 + 0.15)부터 안벽(x -59.9)까지, z 2.6~7.6을 끊김 없이 채운다
+                for (float z = 2.6f; z < 7.6f - 0.01f; z += 0.5f)
+                {
+                    float z1 = Mathf.Min(z + 0.5f, 7.6f);
+                    float cx = Mathf.Lerp(a.x, b.x, Mathf.InverseLerp(a.z, b.z, z)), cx1 = Mathf.Lerp(a.x, b.x, Mathf.InverseLerp(a.z, b.z, z1));
+                    float xw = Mathf.Min(cx, cx1) - 0.65f, xe = -59.9f;
+                    // 그 토막에서 밑면이 가장 낮은 높이(네 모서리 중 최소)
+                    float under = Mathf.Min(Mathf.Min(Under(xw, z), Under(xe, z)), Mathf.Min(Under(xw, z1), Under(xe, z1)));
+                    float top = Mathf.Max(under - 0.06f, 0f);
+                    Box(root.transform, "QuayUnderRamp", new Vector3((xw + xe) * 0.5f, (top - 1f) * 0.5f, (z + z1) * 0.5f), Quaternion.identity, new Vector3(xe - xw, top + 1f, z1 - z));
+                }
+                // 같은 날 재시험(위치 기록): 발치 바닥 → 판 아래 끝 턱(y 0.2)에 올라 서쪽으로 미끄러지며 서쪽 난간 밑 · 발치 막이(z 3.1까지) 끝 사이로 빠져
+                // (-61.44, 3.43)에서 바다로 떨어졌다 → 판 서쪽 가장자리 바깥에 바닥 아래부터 판 위 1.3m까지 두께 0.4m 막이를 끊김 없이(z 2.6~7.6)
+                for (float z = 2.6f; z < 7.6f - 0.01f; z += 0.5f)
+                {
+                    float z1 = Mathf.Min(z + 0.5f, 7.6f);
+                    float edge = Mathf.Min(Mathf.Lerp(a.x, b.x, Mathf.InverseLerp(a.z, b.z, z)), Mathf.Lerp(a.x, b.x, Mathf.InverseLerp(a.z, b.z, z1))) - 0.52f;
+                    float wTop = Mathf.Max(Under(edge, z1) + 0.3f, 0f) + 1.3f;
+                    Box(root.transform, "QuayRampWestGuard", new Vector3(edge - 0.22f, (wTop - 1f) * 0.5f, (z + z1) * 0.5f), Quaternion.identity, new Vector3(0.4f, wTop + 1f, z1 - z));
+                }
+            }
             foreach (float s in new[] { -1f, 1f })
                 Box(root.transform, "RampSide", (a + b) * 0.5f + right * (0.52f * s) + up * 0.45f, rot, new Vector3(0.06f, 0.9f, d.magnitude));
             // 꼭대기: 갑판 끝(배 옆 x -61.6)에서 배 안쪽 3m, 사다리 끝 z 앞뒤 3m — 사람이 서서 내려다볼 자리
@@ -191,27 +226,178 @@ namespace ShadowProtocol.Chapters
             spawned.Add(go);
         }
 
+        /// <summary>2026-12-27 Fable 9차 8번(완주판 밤3/184_1) 「서버실에서 주인공이 하얗게 날아감」: 서버실 벽 화면(ArgosScreen)의 번짐 점광원이
+        /// 1300cd · 화면 앞 0.6m · 키 1.75m라, 그 앞을 지나는 주인공 머리에 0.5m 안에서 수천 lux가 떨어졌다(같은 방 천장등은 260) → 벽 · 바닥에 조금 번지는 정도로</summary>
+        public const float ScreenGlowCandela = 25f;
+        /// <summary>
+        /// 2026-12-27 1차 실행판 확인 3/32_2 「셋째 밤 사무실 (-6.4~-4.7, 15.0) 구석에서 걸으면 갇힘」: 칸막이 Partition_Room_1(x -7.25~-6.75) · 복도 칸막이 Partition_Corr_2(z 14.0~14.5) ·
+        /// 사무실 상자 Crate_OfficeCover(x -6.2~-5.3, z 15.35~16.25) 사이에 몸(반지름 0.35)이 들어가면 나갈 틈이 동쪽 약 5cm · 북쪽 0.55m뿐이라 걸음으로는 못 나왔다(달리면 관성으로 빠짐)
+        /// → 그 구석(칸막이 동쪽 면 ~ 상자 서쪽 면, 복도 칸막이 북쪽 면 ~ 상자 남쪽 면)을 보이지 않는 상자로 메운다. 상자가 다른 자리로 옮겨졌으면 놓지 않는다
+        /// </summary>
+        static void OfficeCornerFill()
+        {
+            var crate = GameObject.Find("Crate_OfficeCover");
+            var c = crate != null ? crate.GetComponentInChildren<Collider>() : null;
+            if (c == null) return;
+            Bounds cb = c.bounds;
+            const float wallE = -6.75f, corrN = 14.5f;
+            float gapX = cb.min.x - wallE, gapZ = cb.min.z - corrN;
+            if (gapX <= 0.05f || gapX > 1.0f || gapZ <= 0.05f || gapZ > 1.2f) return; // 상자가 옮겨졌거나 틈이 몸보다 넓음(갇히지 않음)
+            var root = new GameObject("Night_OfficeCornerFill");
+            spawned.Add(root);
+            Box(root.transform, "OfficeCornerFill", new Vector3((wallE + cb.min.x) * 0.5f, 1.25f, (corrN + cb.min.z) * 0.5f), Quaternion.identity, new Vector3(gapX - 0.02f, 2.5f, gapZ - 0.02f));
+        }
+
+        // ---------------- 2026-12-28 1차 실행판 확인 3/40_1 「경비실 문짝 모서리에서 제자리걸음」 고침(감독 세션 방법 A) ----------------
+        /// <summary>
+        /// 원인(진단 2026-12-28, 1차 3/40_2 · 42_2): 칸막이 문(폭 1.8m)을 지나려면 몸(반지름 0.35) 중심이 가운데 1.1m 안에 있어야 하는데,
+        /// 문설주 모서리(벽 끝)보다 바깥에서 문 쪽으로 누르면 모서리가 몸을 벽 쪽(문 반대쪽)으로 밀어 제자리걸음을 했다((-10.2, 14.9)에서 남쪽을 눌러 동쪽으로 미끄러짐).
+        /// → 칸막이 문 3곳(경비실 · 사무실 · 창고) 양쪽 문설주의 방 쪽 · 복도 쪽에 보이지 않는 마름모(정사각 상자를 45° 돌려 반을 벽에 묻음)를 세운다.
+        ///   문 쪽 비스듬한 면이 몸을 문 안으로 미끄러뜨리고, 벽을 따라 걸어오면 반대쪽 비스듬한 면을 타고 넘어가 쐐기 틈이 생기지 않는다(얇은 판 한 장이면 판과 벽 사이에 끼었다).
+        /// 높이 1.3m: 뛰어넘기 최대 1.25m(ParkourController.maxVaultHeight)보다 높아 저절로 넘지 않고, 발 IK(CharacterProceduralPose.GroundY) · 끌기 바닥 검사(PlayerTools.UpdateDrag)가
+        /// 발 위 0.6m(막이 안)에서 쏘므로 윗면을 바닥으로 잡지 않는다. 카메라는 CameraFadeable(cameraPassThrough)로 통과. 경비 길찾기(NavMesh)에는 넣지 않는다.
+        /// 이름은 Bound_로 시작하지 않는다(GuardAI.SeeThrough가 철망으로 보아 시야를 절반으로 줄인다)
+        /// </summary>
+        public const float JambBevelHeight = 1.3f, JambBevelRoom = 0.75f, JambBevelCorridor = 0.6f;
+        static readonly (float a, float b)[] PartitionDoors = { (-12.2f, -10.4f), (-4.2f, -2.4f), (1.8f, 3.6f) }; // 경비실 · 사무실 · 창고(ShadowProtocolLevelLayout 칸막이, z 14.0~14.5)
+        public static int JambBevelsPlaced; // 시험 기록용
+
+        static void DoorJambBevels()
+        {
+            var root = new GameObject("Night_DoorJambBevels");
+            spawned.Add(root);
+            var fade = root.AddComponent<CameraFadeable>();
+            fade.slots = new CameraFadeable.Slot[0]; // 렌더러 없음(LateUpdate가 slots를 돈다)
+            fade.cameraPassThrough = true;
+            JambBevelsPlaced = 0;
+            foreach (var (a, b) in PartitionDoors)
+                foreach (int jamb in new[] { -1, 1 })     // -1 서쪽 문설주(벽은 x < a), +1 동쪽 문설주(벽은 x > b)
+                    foreach (int side in new[] { 1, -1 }) // +1 방 쪽 면(z 14.5), -1 복도 쪽 면(z 14.0)
+                    {
+                        float x = jamb < 0 ? a : b, z = 14.25f + side * 0.25f;
+                        // 복도(폭 2m)는 0.6(튀어나옴 0.42 → z 13.2로 걷는 몸에 안 닿음). 사무실 서쪽 방 쪽은 0.75면 사무실 상자(Crate_OfficeCover) 모서리와 0.63m(몸보다 좁음) 틈이 생겨 0.6
+                        float s = side < 0 || (a == -4.2f && jamb < 0) ? JambBevelCorridor : JambBevelRoom;
+                        // 벽 끝이 그 자리에 있고 문 쪽이 비어 있을 때만(배치가 바뀌었으면 놓지 않는다)
+                        if (!SolidAt(new Vector3(x + jamb * 0.1f, 1f, 14.25f)) || SolidAt(new Vector3(x - jamb * 0.1f, 1f, 14.25f))) { Debug.Log($"[NightLayout] 문설주 막이 건너뜀 ({x}, {z})"); continue; }
+                        float h = s * 0.70710678f; // 마름모가 벽 면에서 튀어나온 깊이 = 벽 면 위 너비의 절반
+                        Box(root.transform, "JambBevel", new Vector3(x + jamb * h, JambBevelHeight * 0.5f, z), Quaternion.Euler(0f, 45f, 0f), new Vector3(s, JambBevelHeight, s));
+                        JambBevelsPlaced++;
+                    }
+            Physics.SyncTransforms();
+            Debug.Log($"[NightLayout] 문설주 비스듬 막이 {JambBevelsPlaced}개");
+        }
+
+        /// <summary>
+        /// 같은 날 1차 3/39~42: 경비실 서류함(FilingCabinet, 남동 구석) 남쪽 면과 복도 칸막이 방 쪽 면(z 14.5) 사이 틈(0.56m)이 몸(0.7m)보다 좁은 막다른 구석이라
+        /// (-8.1, 14.9)에서 동쪽으로 누르면 서류함 모서리에 걸려 섰다 → 서류함 서쪽 면에 맞춰 서류함 높이(1.32m, 뛰어넘기 최대보다 높음)로 메운다. 서류함이 옮겨졌으면 놓지 않는다
+        /// </summary>
+        static void GuardRoomCabinetFill()
+        {
+            var cab = GameObject.Find("ScenePolish/Interior/Props/GuardRoom/FilingCabinet");
+            var c = cab != null ? cab.GetComponentInChildren<Collider>() : null;
+            if (c == null) return;
+            Bounds cb = c.bounds;
+            const float roomE = -7.25f, corrN = 14.5f; // Partition_Room_1 서쪽 면, Partition_Corr_2 방 쪽 면
+            float gapZ = cb.min.z - corrN, gapE = roomE - cb.max.x;
+            if (gapZ <= 0.05f || gapZ >= 0.7f || gapE < -0.01f || gapE > 0.1f || cb.max.y < 1.26f) return; // 옮겨졌거나 틈이 몸보다 넓음 · 낮아서 메우면 뛰어넘기에 걸림
+            var root = new GameObject("Night_GuardRoomCabinetFill");
+            spawned.Add(root);
+            var fade = root.AddComponent<CameraFadeable>();
+            fade.slots = new CameraFadeable.Slot[0];
+            fade.cameraPassThrough = true;
+            float w = roomE - 0.01f - cb.min.x, d = gapZ - 0.02f, top = cb.max.y;
+            Box(root.transform, "CabinetCornerFill", new Vector3(cb.min.x + w * 0.5f, top * 0.5f, corrN + 0.01f + d * 0.5f), Quaternion.identity, new Vector3(w, top, d));
+            Physics.SyncTransforms();
+        }
+
+        static readonly Collider[] solidBuf = new Collider[8];
+        /// <summary>그 점에 인물이 아닌 단단한 충돌체가 있나</summary>
+        static bool SolidAt(Vector3 p)
+        {
+            int n = Physics.OverlapSphereNonAlloc(p, 0.05f, solidBuf, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+                if (solidBuf[i].GetComponentInParent<GuardAI>() == null && solidBuf[i].GetComponentInParent<PlayerController>() == null) return true;
+            return false;
+        }
+
+        static void ScreenGlowTame()
+        {
+            var g = GameObject.Find("ArgosScreen/ScreenGlow");
+            var l = g != null ? g.GetComponent<Light>() : null;
+            if (l == null) return;
+            l.lightUnit = UnityEngine.Rendering.LightUnit.Candela;
+            l.intensity = Mathf.Min(l.intensity, ScreenGlowCandela);
+        }
+
+        /// <summary>2026-12-27 Fable 9차 8번 「문짝 옆 (-41.4, -2.8) 걸림」(밤1_다시/29~30): 야드 출입문의 열어 둔 철문 문짝(GateLeaf, 경첩 (-40.4, -2.97)에서 서쪽으로 2.8m)에
+        /// 충돌체가 없어 주인공이 문짝을 뚫고 들어간 뒤, 문 북쪽의 보이지 않는 경계벽(Bound_W_N, z -2.91부터) 모서리에 걸려 섰다 → 문짝을 단단하게(보이는 대로 막는다).
+        /// 경비 길찾기에도 장애물로 판다(문 통로 z -5.83 ~ -3.08은 그대로 열림)</summary>
+        static void GateLeafSolid()
+        {
+            var leaf = GameObject.Find("ScenePolish/Pier/Gate/GateLeaf");
+            if (leaf == null || leaf.GetComponent<BoxCollider>() != null) return;
+            var rs = leaf.GetComponentsInChildren<Renderer>();
+            if (rs.Length == 0) return;
+            // 문짝 자체 좌표로 막대들의 범위를 잰다(문짝은 y축으로만 돌아 있다)
+            var inv = leaf.transform.worldToLocalMatrix;
+            Vector3 mn = Vector3.positiveInfinity, mx = Vector3.negativeInfinity;
+            foreach (var r in rs)
+            {
+                var b = r.bounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    var c = inv.MultiplyPoint3x4(new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z));
+                    mn = Vector3.Min(mn, c); mx = Vector3.Max(mx, c);
+                }
+            }
+            float len = mx.x - mn.x;
+            var box = leaf.AddComponent<BoxCollider>();
+            box.center = new Vector3((mn.x + mx.x) * 0.5f, 1.1f, 0f);
+            box.size = new Vector3(len, 2.2f, 0.12f);
+            var ob = leaf.AddComponent<NavMeshObstacle>();
+            ob.shape = NavMeshObstacleShape.Box;
+            ob.center = box.center;
+            ob.size = new Vector3(len, 2.2f, 0.3f);
+            ob.carving = true;
+            Physics.SyncTransforms();
+        }
+
         /// <summary>9번 「첫째 밤 시작 지점 왼쪽 앞 컨테이너 사이 막다른 구석은 막거나 길로 연다」(자리는 조사 시험 통행 지도로 정함)</summary>
         static void PierPocket()
         {
             // 조사(2026-12-25 「액션 조사」 통행 지도): 시작 자리(-52,14)에서 남동쪽 앞, 컨테이너 12 · 13(z 2.8~5.6, x -54.3~-48.1) 북쪽 면과
             // 컨테이너 9 · 11(x -48.7~-46.3, z 6~12) 서쪽 면이 0.55m 틈으로 엇갈려 길처럼 보이지만 못 지나가는 꺾인 구석(-49,5.8)이 된다
             // → 길로 연다: 9 · 11 더미를 북쪽으로 0.9m 옮겨 1.35m 통로를 만든다(그 동쪽 컨테이너 10 아래 빈 바닥 → 울타리 옆 길로 이어진다)
-            if (pocketOpened) return;
+            // 2026-12-27 Fable 9차 8번 「컨테이너 틈 (-49.0, 5.8) 걸림」(밤1_다시/17~21): 예전엔 static bool로 「한 번 열었음」을 기억해,
+            // 밤을 다시 시작하면(장면을 새로 불러와 컨테이너가 원래 자리로 돌아와도) 두 번째 판부터 열지 않아 틈이 0.55m로 남았다 → 옮긴 물체(장면마다 새 물체)로 기억한다
             int moved = 0;
+            pocketMoved.RemoveWhere(o => o == null); // 지난 판 장면의 (부서진) 컨테이너
             foreach (var n in new[] { "PierContainer_9", "PierContainer_11" })
             {
                 var go = GameObject.Find(n);
-                if (go == null) continue;
+                if (go == null || !pocketMoved.Add(go)) continue;
                 go.transform.position += new Vector3(0f, 0f, PocketShift);
                 moved++;
             }
-            pocketOpened = moved > 0;
-            if (moved > 0) Physics.SyncTransforms();
+            // 2026-12-27 1차 실행판 확인 1/2 「컨테이너 틈 동쪽 입구 (-47.8, 5.4)에서 서쪽으로 못 들어감(z 5.8이면 됨)」: 틈 남쪽 벽인 컨테이너 12의 동쪽 끝면
+            // (x -48.17, z 2.98~5.42)이 틈(z 5.42~6.87) 바로 옆에서 정면으로 막아, 틈보다 몇 cm 남쪽을 겨누면 끝면에 붙어 제자리걸음을 했다
+            // → 끝면 북동 모서리에서 동남쪽으로 45° 비스듬한 보이지 않는 막이(1m): 그 높이로 서쪽을 누르면 막이를 따라 틈으로 미끄러져 들어간다
+            var c12 = GameObject.Find("PierContainer_12");
+            var c12c = c12 != null ? c12.GetComponent<BoxCollider>() : null;
+            if (c12c != null)
+            {
+                var b = c12c.bounds;
+                var root = new GameObject("Night1_PierGapFunnel");
+                spawned.Add(root);
+                Vector3 a = new Vector3(b.max.x + 0.02f, 0f, b.max.z + 0.03f), e = new Vector3(b.max.x + 0.72f, 0f, b.max.z - 0.67f);
+                Vector3 dir = e - a;
+                Box(root.transform, "GapFunnel", (a + e) * 0.5f + Vector3.up * 1.3f, Quaternion.LookRotation(dir.normalized, Vector3.up), new Vector3(0.1f, 2.6f, dir.magnitude));
+                Physics.SyncTransforms();
+            }
             Debug.Log($"[ShadowProtocol] 첫째 밤 막다른 구석 열기: 컨테이너 {moved}개를 북쪽으로 {PocketShift}m");
         }
         public const float PocketShift = 0.9f;
-        static bool pocketOpened;
+        static readonly HashSet<GameObject> pocketMoved = new HashSet<GameObject>();
 
         /// <summary>
         /// 부두 끝 보이지 않는 벽(Bound_Pier_Quay, x -60.7~-59.9, 높이 3m)이 현문 사다리 아래쪽을 막았다(조사 충돌체 목록).
@@ -233,6 +419,9 @@ namespace ShadowProtocol.Chapters
             Box(root, "QuayBound_Foot", new Vector3(-60.95f, 0.6f, GangwayBottom.z - 0.7f), Quaternion.identity, new Vector3(0.3f, 1.2f, 1.6f));
             // 부두 바닥(x ≥ -60)과 사다리 발치(x -60.15) 사이 바닥 없는 틈을 메운다
             Box(root, "QuayFootFloor", new Vector3(-60.4f, -0.15f, GangwayBottom.z - 0.6f), Quaternion.identity, new Vector3(1.0f, 0.3f, 2.0f));
+            // 2026-12-27 1차 실행판 확인 1/20 「경사판 발치 틈 (-60.4, 0, 2.0)에서 잘 못 나옴 · 전투 카메라가 정면에 바짝 붙음」: 서쪽 QuayBound_Foot(x -60.8)과
+            // 남쪽 QuayBound_S(z 1.6) 사이 폭 0.9m × 길이 1m의 막다른 구석이었다 → 메운다(사다리 발치는 동쪽 부두 바닥 · z 2.5~3.4로 그대로 오른다)
+            Box(root, "QuayFootPocketFill", new Vector3(-60.375f, w.center.y, z0 + 0.45f), Quaternion.identity, new Vector3(0.85f, w.size.y, 0.9f));
         }
         static BoxCollider quayBound;
 

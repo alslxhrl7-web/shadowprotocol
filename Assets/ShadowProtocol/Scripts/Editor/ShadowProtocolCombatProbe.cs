@@ -58,6 +58,7 @@ namespace ShadowProtocol.EditorTools
             guards.Clear();
             step = Step.Setup; frame = stepFrame = maxEngaged = 0; holding = false;
             log = new StringBuilder($"시나리오 {m}\n");
+            CharacterProceduralPose.ResetCombatWristStats();
             Running = true;
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
@@ -67,6 +68,7 @@ namespace ShadowProtocol.EditorTools
         static void Stop(string why)
         {
             log.AppendLine($"F{frame} 끝: {why} (맞은 횟수 {(combat != null ? combat.HitsTaken : 0)}, 최대 동시 전투 경비 {maxEngaged})");
+            log.AppendLine(CharacterProceduralPose.CombatWristReport()); // 2026-12-26 주인공 손목 세 축 한계 기록
             if (player != null) { player.UseVirtualInput = false; player.VirtualMoveIsWorld = false; } // 조작을 돌려준다
             Running = false;
             EditorApplication.update -= Tick;

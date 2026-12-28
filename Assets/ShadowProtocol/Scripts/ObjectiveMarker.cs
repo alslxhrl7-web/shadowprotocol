@@ -18,7 +18,7 @@ namespace ShadowProtocol
             public bool viaDoor;
             public float distance;
 
-            public string Line(Vector3 from) => $"{Bearing(from, point)}쪽 {where} · {distance:0}m";
+            public string Line(Vector3 from) => $"{Bearing(from, point)} {where} · {distance:0}m";
         }
 
         enum Area { Pier, Yard, Hall, Corridor, SecurityRoom, Office, Storage, Vault }
@@ -114,12 +114,24 @@ namespace ShadowProtocol
             return info;
         }
 
-        static readonly string[] bearings = { "북", "북동", "동", "남동", "남", "남서", "서", "북서" };
+        // 2026-12-26 Fable 7차 9번 「방향 글자(동 · 남서…)가 나침반 없이 쓸모없고 자주 바뀜」: 카메라 기준 앞 · 오른쪽 · 뒤 · 왼쪽 네 칸.
+        // 칸 경계(±45° · ±135°)에서 왔다 갔다 하지 않게 지금 칸을 BearingHold° 더 넘어야 바꾼다.
+        static readonly string[] bearings = { "앞", "오른쪽", "뒤", "왼쪽" };
+        const float BearingHold = 12f;
+        static int lastBearing = -1;
 
         static string Bearing(Vector3 from, Vector3 to)
         {
-            int i = Mathf.RoundToInt(Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg / 45f);
-            return bearings[(i + 8) % 8];
+            var cam = Camera.main;
+            Vector3 f = cam != null ? cam.transform.forward : Vector3.forward;
+            f.y = 0f;
+            if (f.sqrMagnitude < 1e-4f) f = Vector3.forward;
+            Vector3 d = to - from; d.y = 0f;
+            float a = Vector3.SignedAngle(f, d, Vector3.up); // 오른쪽 +
+            int i = (Mathf.RoundToInt(a / 90f) + 4) % 4;
+            if (lastBearing >= 0 && i != lastBearing && Mathf.Abs(Mathf.DeltaAngle(a, lastBearing * 90f)) < 45f + BearingHold) i = lastBearing;
+            lastBearing = i;
+            return bearings[i];
         }
     }
 }

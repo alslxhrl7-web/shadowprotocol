@@ -26,6 +26,7 @@ namespace ShadowProtocol.Chapters
         public int[] detections = new int[4];
         public float[] bestTime = new float[4];
         public List<GuardFateRecord> roster = new List<GuardFateRecord>();
+        public int[] guards = new int[4];        // 밤별 근무한 경비 수(2026-12-27 결말의 「전원」 판정용, 밤을 깰 때 적는다. 0 = 이 칸이 없던 옛 저장)
         public int interludeSeen;                // 본 밤 사이 장면 중 가장 늦은 밤(1·2). 이어 하기로 들어오면 못 본 장면을 띄운다
 
         public int TotalKills { get { int s = 0; for (int i = 1; i < 4; i++) s += kills[i]; return s; } }
@@ -149,6 +150,7 @@ namespace ShadowProtocol.Chapters
             FromMenu = true;
             CheckpointData.Clear(); PlayerBehaviorLog.Reset(); // 지휘가 배운 것은 그 밤 안에서만(재시도 때) 쓴다: 앞 밤의 기록이 남아 새 밤 첫 시도부터 경비 자리가 바뀌고, 껐다 켜면 또 달랐다(2026-12-24)
             PuzzleState.NewRun(); Session.TutorialShown.Clear(); // 새로 잡은 사람에게 도움말을 처음부터
+            OpeningCinematic.Arm(); // 2026-12-27 오프닝: 새 작전의 브리핑이 열릴 때 한 번 재생(Story/OpeningCinematic.cs)
             Debug.Log("[Chapter] 새 작전(작전 개시 때 저장을 새로 만듦)");
         }
 
@@ -156,7 +158,7 @@ namespace ShadowProtocol.Chapters
 
         public static void ContinueCampaign()
         {
-            pendingNew = false;
+            pendingNew = false; OpeningCinematic.Disarm(); // 이어 하기에는 오프닝 없음
             Active = (ChapterId)Mathf.Clamp(Data.next, 1, 3);
             Campaign = true;
             FromMenu = true;
@@ -170,7 +172,7 @@ namespace ShadowProtocol.Chapters
         public static void PlayNight(ChapterId id)
         {
             if ((int)id == Data.next) { ContinueCampaign(); return; } // 이어 하기와 같다(못 본 밤 사이 장면까지)
-            pendingNew = false;
+            pendingNew = false; OpeningCinematic.Disarm(); // 밤 고르기(연습 판)에는 오프닝 없음
             Active = id;
             Campaign = false;
             FromMenu = true;
@@ -236,6 +238,8 @@ namespace ShadowProtocol.Chapters
                 Data.kills[n] = KillLedger.Kills;
                 Data.knockouts[n] = KillLedger.Knockouts;
                 Data.detections[n] = gm.Detections;
+                if (Data.guards == null || Data.guards.Length < 4) Data.guards = new int[4];
+                Data.guards[n] = GuardsOnDuty;
                 GuardRoster.Record(Active);
                 Data.next = Mathf.Max(Data.next, n + 1);
             }
@@ -252,6 +256,30 @@ namespace ShadowProtocol.Chapters
                 int s = KillLedger.Kills;
                 if (!Campaign) return s;
                 for (int i = 1; i < (int)Active; i++) s += Data.kills[i];
+                return s;
+            }
+        }
+
+        /// <summary>지금 장면에 나와 있는 경비 수(쓰러진 경비도 센다, 조작 연습 상대는 뺀다). 조작 연습 중에는 실제 경비가 꺼져 있어 0일 수 있다 → TutorialStage.Active가 아닐 때 읽을 것</summary>
+        public static int GuardsOnDuty
+        {
+            get
+            {
+                int n = 0;
+                foreach (var g in GuardAI.All) if (g != null && !g.gameObject.name.StartsWith("TutorialDummy")) n++;
+                return n;
+            }
+        }
+
+        /// <summary>사흘 동안 근무한 경비 수의 합(이번 밤 포함). 밤마다 빈 자리를 용역이 메우므로 밤별 수를 더한다. 결말의 「전원」은 죽인 수가 이 수에 닿았을 때만 쓴다</summary>
+        public static int CampaignGuardsIncludingNow
+        {
+            get
+            {
+                int now = GuardsOnDuty, s = now;
+                if (!Campaign) return s;
+                for (int i = 1; i < (int)Active; i++)
+                    s += Data.guards != null && i < Data.guards.Length && Data.guards[i] > 0 ? Data.guards[i] : now; // 옛 저장(수가 없음)은 오늘 밤 수로 어림한다
                 return s;
             }
         }
@@ -296,6 +324,7 @@ namespace ShadowProtocol.Chapters
                 var d = JsonUtility.FromJson<CampaignData>(File.ReadAllText(p));
                 if (d == null || d.kills == null || d.kills.Length < 4) return null;
                 if (d.roster == null) d.roster = new List<GuardFateRecord>();
+                if (d.guards == null || d.guards.Length < 4) d.guards = new int[4];
                 return d;
             }
             catch { return null; }

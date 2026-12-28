@@ -96,8 +96,8 @@ namespace ShadowProtocol.EditorTools
             mesh.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
             var mr = mesh.AddComponent<MeshRenderer>();
             // 2026-12-13: 하회탈 칼 소품은 재질 칸 2개(0 날, 1 손잡이) — 몸 아틀라스 UV가 아니라 따로 만든 금속·옻칠 재질
-            if (mf.sharedMesh.subMeshCount >= 2) mr.sharedMaterials = new[] { PlainMat(ModelDir + "ghost7_knife_blade.mat", new Color(0.60f, 0.62f, 0.64f), 1f, 0.80f),
-                                                                              PlainMat(ModelDir + "ghost7_knife_grip.mat", new Color(0.035f, 0.033f, 0.03f), 0f, 0.55f) };
+            if (mf.sharedMesh.subMeshCount >= 2) mr.sharedMaterials = new[] { PlainMat(ModelDir + "ghost7_knife_blade.mat", Color.white, 1f, 0.70f),
+                                                                              PlainMat(ModelDir + "ghost7_knife_grip.mat", Color.white, 0f, 0.40f) };
             else mr.sharedMaterial = mat;
             PrefabUtility.SaveAsPrefabAsset(root, PropPrefabPath(name));
             Object.DestroyImmediate(root);

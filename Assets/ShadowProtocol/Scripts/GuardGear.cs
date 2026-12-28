@@ -808,12 +808,27 @@ namespace ShadowProtocol
             hand.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(a, want), w) * hand.rotation;
         }
 
+        // 2026-12-26 Fable 8차 97_1 「봉이 손에서 떨어져 떠 보임」: 숨통 끊기는 느린 화면(시간 배율 0.35)인데 쓰러짐 판정과 동시에 봉을 놓아,
+        // 아직 서 있는 경비의 편 손 옆에 봉이 1초 넘게 떠 있었다(기록: 손-봉 8cm → 72cm, 손가락 80~95도 펴짐).
+        // → 쓰러짐 판정 뒤에도 DropHold초(게임 시간) 동안은 쥔 채로 두고, 그 전에라도 손이 처음 높이의 DropHandFall배 아래로 내려가면(몸이 무너짐) 놓는다.
+        //   허리 고리에 꽂혀 있던 봉(권총 겨눔 중)은 예전처럼 바로 떨어진다.
+        public static float DropHold = 0.45f, DropHandFall = 0.62f;
+        float koT = -1f, koHandY;
+        bool ReadyToDrop()
+        {
+            if (stow > 0.5f || hand == null) return true;
+            float y = hand.position.y - transform.position.y;
+            if (koT < 0f) { koT = 0f; koHandY = y; }
+            koT += Time.deltaTime;
+            return koT >= DropHold || y < koHandY * DropHandFall;
+        }
+
         // ---------------- 매 프레임 ----------------
         void LateUpdate()
         {
             bool down = guard != null && guard.IsKnockedOut;
             if (baton != null && !Mathf.Approximately(appliedSlide, BatonSlide)) ApplySlide();
-            if (down && baton != null && !dropped) DropBaton();
+            if (down && baton != null && !dropped && ReadyToDrop()) DropBaton();
             if (dropped) FallBaton();
             else if (baton != null && baton.activeInHierarchy) CarryBaton(down);
             // 오른손 손가락을 봉을 쥔 각도로(애니메이션·절차 자세가 정한 손가락 위에 덮어쓴다). 봉을 놓친 뒤에는 덮어쓰지 않는다

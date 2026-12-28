@@ -15,6 +15,9 @@ namespace ShadowProtocol
     public class GuardPistol : MonoBehaviour
     {
         public static float MinRange = 5f, MaxRange = 16f, AimTime = 0.8f, Cooldown = 2.2f, Damage = 12f;
+        static readonly System.Collections.Generic.List<GuardPistol> All = new System.Collections.Generic.List<GuardPistol>();
+        void OnEnable() { All.Add(this); }
+        void OnDisable() { All.Remove(this); }
 
         GuardAI guard; GuardCombat combat; NavMeshAgent agent; Animator anim;
         GuardGear gear; Transform upperArm, lowerArm, hand, chest, head; Quaternion chestSet, chestBase; readonly System.Collections.Generic.List<Light> keys = new System.Collections.Generic.List<Light>();
@@ -117,7 +120,7 @@ namespace ShadowProtocol
             foreach (var r in body.GetComponentsInChildren<Renderer>()) { r.gameObject.layer = gun.layer; r.renderingLayerMask = GunLightLayer; }
             muzzle = new GameObject("Muzzle").transform; muzzle.SetParent(body.transform, false); muzzle.localPosition = MuzzlePos;
             flash = muzzle.gameObject.AddComponent<Light>();
-            flash.type = LightType.Point; flash.color = new Color(1f, 0.78f, 0.45f); flash.range = 6f; flash.intensity = 0f; flash.shadows = LightShadows.None;
+            flash.type = LightType.Point; flash.color = new Color(1f, 0.78f, 0.45f); flash.range = 3.5f; flash.intensity = 0f; flash.shadows = LightShadows.None;
             // 섬광은 기본(0) + 2 레이어를 비춰 발사 순간 총도 번쩍이게(검토 9 · 11차)
             flash.renderingLayerMask = 1 | GunLightLayerInt;
             var fhd = flash.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
@@ -141,6 +144,7 @@ namespace ShadowProtocol
             GunInfo = "콤팩트 9mm 모델(손 · 권총집 같은 모델)";
         }
         static Material tracerMat; static GameObject pistolPrefab;
+        const float MuzzleFlashIntensity = 5000f;
         const float GunKeyCandela = 2.5f; // 자동 노출이라 밝은 곳에선 거의 검게(밝은 배경에 실루엣), 어두운 곳에선 짙은 회색 면이 드러남(사진으로 1.2 · 4 · 30 · 350cd 비교)
         const uint GunLightLayer = 1u << 2; const int GunLightLayerInt = 1 << 2; // 조명 레이어 2: 총 전용(다른 곳에서 안 씀)
 
@@ -157,7 +161,18 @@ namespace ShadowProtocol
             // 2026-12-25 Fable 평가 「경보 100%인데 4m 앞 경비가 20초 안 다가옴」: 겨누는 중 유지 거리 3.5m 때문에 4m 앞에서 서서 겨누기만 했다
             // → 유지는 4.5m까지, 그리고 6초 넘게 겨눴는데 8m 안이면 총을 넣고 3초 동안 다가온다(근접전으로)
             if (Time.time < closeInUntil) return false;
-            if (aim > 6f && d < 8f) { closeInUntil = Time.time + 3f; return false; }
+            // 2026-12-26 Fable 4차 9번 「경보 100%인데 10m 경비가 10초 넘게 안 다가옴」: 8m 밖이면 4초만 겨누고 다가온다(8m 안은 예전대로 6초)
+            if (aim > (d < 8f ? 6f : 4f)) { closeInUntil = Time.time + 3f; return false; }
+            // 2026-12-27 Fable 9차 2번 「경비 2명이 문틀에 겹쳐 들어오지 않고 멀리서 총만 쏨」(본판/밤1/48): 1.5m 안에 먼저 겨눈 동료가 있으면 나는 총을 넣고 다가온다(한 무리에 총은 하나)
+            if (aim <= 0f)
+                foreach (var o in All)
+                {
+                    if (o == this || o == null || o.aim <= 0f || o.guard == null || o.guard.IsKnockedOut) continue;
+                    Vector3 od = o.transform.position - transform.position; od.y = 0f;
+                    if (od.sqrMagnitude < 1.5f * 1.5f) return false;
+                }
+            // 2026-12-27 1차 실행판 확인 1/39_3 · 1/42_4: 철망 너머로 보이는데 걸어서 닿지 못하면(GuardAI.AcrossBarrier) 가까워도 쏜다
+            if (guard.AcrossBarrier) return d <= MaxRange;
             return d >= (aim > 0f ? MinRange - 0.5f : MinRange) && d <= MaxRange; // 겨누는 중이면 조금 가까워져도 유지
         }
 
@@ -176,12 +191,13 @@ namespace ShadowProtocol
             if (f.sqrMagnitude > 0.01f) transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(f), 360f * Time.deltaTime);
             if (agent != null && agent.isOnNavMesh) agent.isStopped = true;
             aim += Time.deltaTime;
-            if (aim >= AimTime && Time.time >= nextShot) Fire(target);
+            if (aim >= AimTime && Time.time >= nextShot && GuardCombat.TurnFree) Fire(target); // 2026-12-26 Fable 4차 1번: 봉 경비와 차례를 나눈다
         }
 
         void Fire(Vector3 target)
         {
             nextShot = Time.time + Cooldown;
+            GuardCombat.TookTurn();
             Shots++;
             var pc = PlayerCombat.Instance;
             Vector3 from = muzzle.position;
@@ -191,11 +207,11 @@ namespace ShadowProtocol
             if (pl != null && pl.IsCrouching) chance *= 0.6f;
             if (pl != null && pl.IsRunning) chance *= 0.7f;
             // 사이에 벽이 있으면 맞지 않는다
-            bool clear = !Physics.Linecast(from, target, ~0, QueryTriggerInteraction.Ignore) || LineHitsPlayer(from, target, pc);
+            bool clear = ShotClear(from, target, pc, transform);
             bool hit = clear && Random.value < chance;
             Vector3 end = hit ? target : target + Random.insideUnitSphere * 0.9f + (target - from).normalized * 3f;
             tracer.SetPosition(0, from); tracer.SetPosition(1, end); tracer.enabled = true;
-            flash.intensity = 60000f; flashT = 0.06f; kick = 1f;
+            flash.intensity = MuzzleFlashIntensity; flashT = 0.06f; kick = 1f; // 2026-12-27 1차 실행판 확인 3/24_2 「총구 섬광이 화면 가운데를 크게 하얗게 덮음」: 60000 · 6m → 5000 · 3.5m(방 하나를 하얗게 날리지 않고 총 둘레만 번쩍)
             PlayShot(from);
             NoiseSystem.Emit(transform.position, 25f, gameObject);
             if (hit && pc.TakeShot(combat, Damage, transform.position)) { Hits++; HitsBy++; } // 무적 · 연출 중이라 무시된 탄은 세지 않는다(2026-12-18 검토)
@@ -212,6 +228,23 @@ namespace ShadowProtocol
             if (wait > 0f) VarcoSound.PlayAtDelayed("pistol_shot", from, wait, 1f, 4f, 60f);
             else VarcoSound.PlayAt("pistol_shot", from, 1f, 4f, 60f, 0.03f);
             VarcoSound.PlayAtDelayed("shell_drop", from + Vector3.down * 1.2f, wait + Random.Range(0.45f, 0.6f), 0.35f, 1f, 9f);
+        }
+
+        /// <summary>쏜 탄이 주인공까지 가는가: 벽에 막히면 안 맞는다. 철망 자리의 보이지 않는 경계벽(이름 Bound_)은 탄이 지나간다(2026-12-27 1차 실행판 확인 1/39_3)</summary>
+        static bool ShotClear(Vector3 a, Vector3 b, PlayerCombat pc, Transform shooter)
+        {
+            Vector3 d = b - a; float len = d.magnitude;
+            if (len < 0.01f) return true;
+            var hs = Physics.RaycastAll(a, d / len, len, ~0, QueryTriggerInteraction.Ignore);
+            System.Array.Sort(hs, (x, y) => x.distance.CompareTo(y.distance));
+            foreach (var h in hs)
+            {
+                if (h.collider == null) continue;
+                if (h.collider.transform.IsChildOf(pc.transform.root)) return true; // 먼저 주인공에 닿음
+                if (h.collider.name.StartsWith("Bound_") || h.collider.transform.IsChildOf(shooter)) continue; // 철망 경계 · 쏜 경비 자신
+                return false;
+            }
+            return true;
         }
 
         static bool LineHitsPlayer(Vector3 a, Vector3 b, PlayerCombat pc)

@@ -30,6 +30,25 @@ namespace ShadowProtocol
             return mat;
         }
 
+        static Material softMat;
+        /// <summary>궤적 전용: 폭 방향(텍스처 V)으로 가장자리가 투명한 무늬를 입힌 재질(번쩍 · 불꽃용 Mat()은 그대로)</summary>
+        static Material SoftMat()
+        {
+            if (softMat != null) return softMat;
+            var b = Mat();
+            if (b == null) return null;
+            var tex = new Texture2D(4, 32, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "SlashSoft" };
+            for (int y = 0; y < 32; y++)
+            {
+                float v = Mathf.Abs(y / 31f * 2f - 1f); // 0 = 가운데, 1 = 가장자리
+                float a = Mathf.Pow(Mathf.Clamp01(1f - v), 2.2f);
+                for (int x = 0; x < 4; x++) tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+            tex.Apply();
+            softMat = new Material(b) { name = "SlashFxSoft", mainTexture = tex };
+            return softMat;
+        }
+
         /// <summary>주인공 칼끝을 따라가는 궤적을 단다(PlayerCombat.Start)</summary>
         public static void Attach(PlayerCombat pc, StabProps props)
         {
@@ -38,13 +57,15 @@ namespace ShadowProtocol
             var fx = go.AddComponent<SlashFx>();
             fx.pc = pc; fx.props = props;
             var t = fx.trail = go.AddComponent<TrailRenderer>();
-            t.sharedMaterial = Mat();
-            t.time = 0.16f;
+            // 2026-12-26 Fable 6차 5번 「칼 궤적이 납작한 흰 다각형」(7_1, 43_2): 가장자리가 흐린 얇은 띠(폭 방향 투명 → 가운데 → 투명 무늬), 0.12초 안에 사라진다
+            t.sharedMaterial = SoftMat();
+            t.textureMode = LineTextureMode.Stretch;
+            t.time = 0.12f;
             t.minVertexDistance = 0.015f;
-            t.widthCurve = new AnimationCurve(new Keyframe(0f, 0.11f), new Keyframe(0.35f, 0.07f), new Keyframe(1f, 0f));
+            t.widthCurve = new AnimationCurve(new Keyframe(0f, 0.05f), new Keyframe(0.35f, 0.032f), new Keyframe(1f, 0f));
             var g = new Gradient();
-            g.SetKeys(new[] { new GradientColorKey(new Color(1f, 1f, 1f), 0f), new GradientColorKey(new Color(0.65f, 0.85f, 1f), 0.4f), new GradientColorKey(new Color(0.4f, 0.6f, 1f), 1f) },
-                      new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.55f, 0.4f), new GradientAlphaKey(0f, 1f) });
+            g.SetKeys(new[] { new GradientColorKey(new Color(0.85f, 0.92f, 1f), 0f), new GradientColorKey(new Color(0.6f, 0.75f, 0.95f), 0.4f), new GradientColorKey(new Color(0.4f, 0.55f, 0.85f), 1f) },
+                      new[] { new GradientAlphaKey(0.6f, 0f), new GradientAlphaKey(0.3f, 0.4f), new GradientAlphaKey(0f, 1f) });
             t.colorGradient = g;
             t.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             t.receiveShadows = false;
@@ -128,12 +149,15 @@ namespace ShadowProtocol
                 Vector3 v = (dir + Random.insideUnitSphere * 0.75f).normalized * Random.Range(2.5f, big ? 6.5f : 5f);
                 Color c = Color.Lerp(new Color(1f, 0.95f, 0.6f), new Color(1f, 0.55f, 0.15f), Random.value);
                 if (big) { c *= FlashGlow; c.a = 1f; }
-                h.Add(at, v, Random.Range(0.12f, big ? 0.3f : 0.22f), c, Random.Range(0.05f, 0.11f), big ? 0.022f : 0.016f);
+                // 2026-12-26 Fable 7차 1번 「보통 베기는 맞은 표시가 거의 안 보임」(18_3, 29_3, 57_1): 보통 타 불꽃 수명 0.12~0.22 → 0.2~0.34초, 굵기 0.016 → 0.022m
+                h.Add(at, v, big ? Random.Range(0.12f, 0.3f) : Random.Range(0.2f, 0.34f), c, Random.Range(0.05f, 0.11f), 0.022f);
             }
         }
 
         /// <summary>쳐내기 신호: 경비 머리 위에서 노란 별이 번쩍(약 0.25초)</summary>
-        public static void Flash(Vector3 at)
+        public static void Flash(Vector3 at) => Flash(at, new Color(1f, 0.93f, 0.35f));
+        /// <summary>2026-12-27 Fable 9차 3번: 색을 고르는 번쩍(강공격 예고는 빨강)</summary>
+        public static void Flash(Vector3 at, Color color)
         {
             var h = Host(); if (h == null) return;
             Flashes++;
@@ -143,7 +167,7 @@ namespace ShadowProtocol
                 Vector3 d = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f);
                 var cam = Camera.main;
                 if (cam != null) d = cam.transform.rotation * d; // 화면을 향한 별
-                h.Add(at, d * 1.6f, 0.26f, new Color(1f, 0.93f, 0.35f) * FlashGlow, i % 2 == 0 ? 0.16f : 0.1f, i % 2 == 0 ? 0.03f : 0.02f); // 2026-12-25 Fable 3차 8번 「번짐 절반 이하」: 길이 · 굵기 절반(넓이 1/4), 밝기 × FlashGlow
+                h.Add(at, d * 1.6f, 0.26f, color * FlashGlow, i % 2 == 0 ? 0.16f : 0.1f, i % 2 == 0 ? 0.03f : 0.02f); // 2026-12-25 Fable 3차 8번 「번짐 절반 이하」: 길이 · 굵기 절반(넓이 1/4), 밝기 × FlashGlow
             }
         }
 

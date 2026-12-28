@@ -49,13 +49,20 @@ namespace ShadowProtocol
     /// 등 뒤 암살 클립(GHOST-7 "StandStab", 2026-12-03 Blender 제작 ArtSource/.../anim_stand_stab/make_stand_stab.py, 30fps 46프레임):
     /// 0 준비 자세, 8 한 걸음 들어가며 왼손으로 경비 어깨·입을 잡고 오른손을 뒤로 당김, 13 등 가슴 높이로 찌름,
     /// 13~30 찌른 채 누름, 36 놓고 물러남, 46 준비 자세. 경비 중심은 로봇 앞 0.67m(원본 0.37 × 1.804).
+    /// 2026-12-27 10차(사용자 "암살 할때 검하고 모션둘다 별로", make_stand_stab10.py, 69프레임): 꼿꼿이 선 채 팔만 뻗던 동작을 다시 잡음.
+    /// 0 준비(무릎 굽힘) · 6 왼발 내딛기 · 11 디딤, 앞손이 입을 덮음 · 15 당기며 골반을 낮추고 허리를 오른쪽으로 감음 · 18 허리 · 어깨를 돌려 찌름
+    /// · 18~30 찌른 채 멈춤 · 30~35 손목을 비틀어 뺌(WithdrawFrame) · 40~50 무너지는 몸을 따라 무릎을 깊이 굽혀 받쳐 눕힘 · 54 일어서며 나감.
+    /// ExitFrame/ClipFrames = 54/69 = 36/46 — 애니메이터 컨트롤러의 exitTime(0.7826)을 다시 만들지 않아도 맞는다.
+    /// 되돌리기: 이 세 값을 46 / 13 / 36으로, WithdrawFrame을 30으로, 클립은 암살동작_고치기전_2026-12-27/ghost7@StandStab.fbx(메타 lastFrame 46).
     /// </summary>
     public static class ShadowProtocolStandStabTiming
     {
         public const float Fps = 30f;
-        public const float ClipFrames = 46f;
-        public const float ImpactFrame = 13f;
-        public const float ExitFrame = 36f;
+        public const float ClipFrames = 69f;
+        public const float ImpactFrame = 18f;
+        public const float ExitFrame = 54f;
+        /// <summary>칼을 비틀어 빼는 프레임(상처에서 피가 한 번 더 흐르는 순간 · 칼날에 피가 묻는 순간)</summary>
+        public const float WithdrawFrame = 34f;
         public const float Speed = 1f;
         /// <summary>찌르는 순간 경비 중심까지 거리(m)</summary>
         public const float GuardDistance = 0.67f;
