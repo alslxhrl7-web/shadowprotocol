@@ -110,6 +110,10 @@ namespace ShadowProtocol
             bool auto = useVault && !drop && moving && autoVaultWhenRunning && player.IsRunning;
             if (useVault) Prompt = auto ? null : drop ? "[Space] 넘어 내려가기" : "[Space] 뛰어넘기";
             else if (hasLedge) Prompt = LedgePrompt(ledge.move);
+            // 2027-01-01 레벨 디자인 ④(Fable 12차 n3_3 「셋째 밤 사무동 서쪽 마당 한가운데에 [Space] 뛰어 매달려 오르기가 계속 뜸」): 턱은 몸이 향한 쪽(서 있으면 몸 앞)을 재는데,
+            // 카메라가 몸 반대쪽을 보고 있으면 화면에 없는 턱을 알렸다 → 안내는 그 턱이 화면 안에 보일 때만(Space 동작 자체는 그대로)
+            // 같은 날 편집기 재현: 실제로는 주인공 서쪽 0.4m 컨테이너(Container_Y5)였고, 카메라가 그 너머(-25, 2.7, 11.6)에 있어 컨테이너가 카메라 투명 처리(CameraFadeable)로 사라져 「빈 마당」처럼 보였다 → 투명해진 물체의 턱도 알리지 않는다
+            if (Prompt != null && (!OnScreen(useVault ? top : ledge.edge) || (!useVault && FadedByCamera(ledge.col)))) Prompt = null;
             if (!any && ledge.fail != null) lastFail = ledge.fail;
             // 2026-12-26 Fable 6차 9번 「지게차 옆 · 파란 상자 앞에서 못 감, 팔레트 · 상자 올라가기 반응 없음」(37, 39, 85, 55, 56): 막힌 채 0.5초 넘게 밀거나
             // 못 하는 곳에서 Space를 누르면 까닭(너무 높다 · 위가 낮다 · 윗면이 기울었다 …)을 분명히 알린다
@@ -130,6 +134,23 @@ namespace ShadowProtocol
 
             if (player.UseVirtualInput || !Input.GetKeyDown(KeyCode.Space)) return;
             TryAction();
+        }
+
+        /// <summary>④: 그 점이 게임 카메라 화면 안(가장자리 3% 안쪽, 카메라 앞 0.2m 넘게)에 있는가. 카메라가 없으면 true</summary>
+        static bool OnScreen(Vector3 p)
+        {
+            var cam = Camera.main;
+            if (cam == null) return true;
+            Vector3 v = cam.WorldToViewportPoint(p);
+            return v.z > 0.2f && v.x > 0.03f && v.x < 0.97f && v.y > 0.03f && v.y < 0.97f;
+        }
+
+        /// <summary>④: 그 충돌체의 물체가 카메라 가림 때문에 반투명(알파 0.7 미만)인가</summary>
+        static bool FadedByCamera(Collider c)
+        {
+            if (c == null) return false;
+            foreach (var f in CameraFadeable.All) if (f != null && f.Alpha < 0.7f && f.Owns(c)) return true;
+            return false;
         }
 
         /// <summary>Space와 같은 동작(봇·시험용). 실행했으면 true.</summary>

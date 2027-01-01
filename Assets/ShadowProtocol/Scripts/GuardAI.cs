@@ -366,7 +366,7 @@ namespace ShadowProtocol
                 if (timeSinceSeen > 1f) seeSince = Time.time; // 한동안 못 보다 다시 봄 → 조사 단계 시간을 여기서부터 다시 센다
                 timeSinceSeen = 0f;
                 float mult = State == GuardState.Search ? 1.75f : (State == GuardState.Suspicious ? 1.25f : 1f);
-                float rise = suspicionRiseRate * sight * mult;
+                float rise = suspicionRiseRate * sight * mult * TutorialStage.RiseScale(this); // 2027-01-01: 연습 숨기 · 휘파람 단계만 0.35배
                 // 2026-12-25 Fable 블라인드 평가 3번 「발각 전 경고」: 3m 밖에서는 0 → 100%가 최소 1.5초(초당 1/1.5 넘게 오르지 않는다). 예전엔 가까운 정면에서 0.4초 만에 찼다
                 // 기준은 「보기 시작한 거리」: 3.5m에서 보고 의심하며 다가와 3m 안이 되어도 상한은 그대로(시험: 3.5m에서 1.17초였다)
                 if (Suspicion < 0.02f) fillStartDist = lastSightDist;
@@ -395,6 +395,7 @@ namespace ShadowProtocol
                 if (ShouldDecay()) Suspicion -= suspicionDecayRate * dt;
             }
             Suspicion = Mathf.Clamp01(Suspicion);
+            Suspicion = Mathf.Min(Suspicion, TutorialStage.SuspicionCap(this)); // 2027-01-01: 연습 숨기 단계만 80% 상한 · 되돌린 뒤 3초 유예(본편은 1)
             if (warnSince >= 0f && !CanSeePlayer && Suspicion < 0.9f) warnSince = -1f;
 
             WitnessTakedown();
@@ -1165,7 +1166,7 @@ namespace ShadowProtocol
         // 경보 경비가 주인공 RingJoin m 안에 둘 넘게 있으면: 가까운 RingInner명은 안쪽 원(RingNear, 칠 수 있는 거리), 나머지는 바깥 원(RingFar)에서 자세.
         // 각자 지금 방향을 기준으로, 서로 RingMinGap m 넘게 떨어지게 벌리고, 무리 평균 방향 ±RingArc° 안(반원)으로 모은다(사진 69 · 70 여섯이 한 점에 겹침 → 88_2처럼).
         // 2026-12-27 Fable 9차 2번 「전투 때는 1~2명만 붙고 나머지는 1.5~2m 밖에서 둘러싸기」: 바깥 원 2.3 → 2.8m(붙는 원 1.3m에서 1.5m 밖)
-        public const float RingJoin = 7f, RingNear = 1.3f, RingFar = 2.8f, RingMinGap = 1.25f, RingArc = 100f; // 2026-12-26 Fable 7차 4번 「4~5m에서 서 있기만」: 바깥 원 2.9 → 2.3m(둘러싸 조여 온다)
+        public const float RingJoin = 7f, RingNear = 1.3f, RingFar = 2.8f, RingMinGap = 1.6f, RingArc = 100f; // 2026-12-26 Fable 7차 4번 「4~5m에서 서 있기만」: 바깥 원 2.9 → 2.3m(둘러싸 조여 온다)
         public const int RingInner = 2;
         static int ringFrame = -1;
         static readonly Dictionary<GuardAI, Vector3> ringSlots = new Dictionary<GuardAI, Vector3>();
@@ -1192,7 +1193,7 @@ namespace ShadowProtocol
                 if (d.sqrMagnitude < RingJoin * RingJoin) ringList.Add(g);
             }
             int n = ringList.Count;
-            if (n < 3) return; // 둘까지는 예전처럼(차례 규칙 · 반격 시험이 그대로)
+            if (n < 2) return; // 2027-01-01: 둘도 벌린다(Fable 12차 「둘이 앞뒤로 포개짐」). 혼자면 예전처럼
             ringList.Sort((a, b) => FlatSqr(a.transform.position - c).CompareTo(FlatSqr(b.transform.position - c)));
             if (ringAng.Length < n) { ringAng = new float[n]; ringRad = new float[n]; }
             float sx = 0f, sz = 0f;

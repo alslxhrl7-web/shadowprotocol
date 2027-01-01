@@ -18,6 +18,9 @@ namespace ShadowProtocol
         public static float IndirectDiffuse = 1.6f;     // 간접 확산광 배율(기본 1)
         public static float GuardLightCandela = 2.2f;
         public static float GuardLightRange = 3.2f;
+        // 2027-01-01 Fable 12차: 사무동 복도처럼 천장 조명이 있는 실내에서 윤곽 빛이 겹쳐 감독관 팔 · 얼굴이 새하얗고 도포가 번들거렸다 → 천장 아래에서는 윤곽 빛을 줄인다
+        public static float IndoorRimScale = 0.3f;
+        public static float RimScaleAt(Vector3 chest) => Physics.Raycast(chest + Vector3.up * 0.75f, Vector3.up, 3f, ~0, QueryTriggerInteraction.Ignore) ? IndoorRimScale : 1f;
         public static float ContactThickness = 0.4f, ContactOpacity = 0.7f;
         public static int ContactSamples = 16;
 
@@ -153,7 +156,7 @@ namespace ShadowProtocol
         readonly System.Collections.Generic.Dictionary<(Renderer, int), (Color source, Color written)> tints =
             new System.Collections.Generic.Dictionary<(Renderer, int), (Color, Color)>();
         SkinnedMeshRenderer[] skins; float nextSkinScan; MaterialPropertyBlock block;
-        GuardAI guard; Transform chest; Light rim; Camera cam;
+        GuardAI guard; Transform chest; Light rim; Camera cam; float rimScale = 1f;
 
         // 스킨 메시만(몸 · 조끼 등 장비). 손전등 같은 MeshRenderer는 GuardGear가 렌더러 전체 블록으로 발광을 끄므로 건드리지 않는다
         void ApplyFarDim(float camDist)
@@ -227,7 +230,8 @@ namespace ShadowProtocol
             float camDist = cam != null ? Vector3.Distance(cam.transform.position, target) : 0f;
             float far = Mathf.Clamp01((camDist - FarStart) / (FarFull - FarStart));
             if (cam != null) ApplyFarDim(camDist);
-            rim.intensity = (down ? DownCandela : Candela) * (1f + (FarBoost - 1f) * far);
+            rimScale = Mathf.MoveTowards(rimScale, NightReadability.RimScaleAt(target), Time.deltaTime * 2f);
+            rim.intensity = (down ? DownCandela : Candela) * (1f + (FarBoost - 1f) * far) * rimScale;
             rim.range = 5.5f + 1.5f * far;
             rim.enabled = true;
         }

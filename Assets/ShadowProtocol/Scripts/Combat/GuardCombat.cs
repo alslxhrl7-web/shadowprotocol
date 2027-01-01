@@ -290,7 +290,7 @@ namespace ShadowProtocol
 
         /// <summary>2026-12-26 Fable 7차 4번 「경비끼리 0.8m 이상」(59, 61_2에서 5명 겹침): 교전 중인 경비는 깨어 있는 다른 경비와 MinGuardGap m 안이면
         /// 서로 반씩 비켜 선다(초당 PushSpeed m까지, NavMesh 위에서만). 제자리(GuardAI 무리 배치)가 있어도 몸끼리 맞닿는 순간을 막는다.</summary>
-        public const float MinGuardGap = 0.8f;
+        public const float MinGuardGap = 1.2f; // 2027-01-01 Fable 12차: 0.8m로는 두셋이 앞뒤로 포개져 한 덩어리(어깨 폭 0.6m + 장비)
         const float BrokenGrace = 0.4f;
         const float PushSpeed = 2.5f;
         /// <summary>시험 기록용: 교전 중 가장 가까웠던 경비끼리 거리(m)</summary>

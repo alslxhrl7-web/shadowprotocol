@@ -33,6 +33,7 @@ namespace ShadowProtocol.Chapters
             if (quayBound != null) quayBound.enabled = true; // 첫째 밤 현문 사다리 발치에서 나눠 둔 부두 끝 벽을 되돌린다(첫째 밤이면 다시 나눈다)
             GateLeafSolid();
             ScreenGlowTame();
+            YardLampTrim(); // 2027-01-01 레벨 디자인 ④
             OfficeCornerFill();
             DoorJambBevels(); // 2026-12-28 1차 실행판 확인 3/40_1 「경비실 문짝 모서리에서 제자리걸음」
             GuardRoomCabinetFill(); // 2026-12-28 같은 확인 3/39~42 서류함 구석
@@ -46,9 +47,11 @@ namespace ShadowProtocol.Chapters
                     // 2026-12-20: 북쪽 끝 10 → 0. 시작 자리 (-52, 14)에서 6.4m라 가끔 시작 5초 만에 들켜 쓰러졌다(시야 11.6). 
                     // 같은 날 걸어서 시험: 문(-46, -4.4) 앞만 맴돌면 피해서 지나갈 틈이 2분 동안 없었다 → 남쪽 오토바이 쪽까지 크게 돌아 문이 비는 때를 만든다
                     // 2026-12-23: 야드 순찰 경비를 출입문 안쪽으로(예전 고리는 기록판 쪽에서 원래 야드 경비와 겹치고 문 앞이 비었다)
-                    Reroute("Guard_West", new Vector3(-50f, 0f, -15f), new Vector3(-56.5f, 0f, -8f), new Vector3(-52f, 0f, 0f), new Vector3(-46f, 0f, -2f));
+                    // 2027-01-01 레벨 디자인 ①(Fable 12차 「첫 모퉁이(컨테이너 12 옆 -50.6, 5.8) 30m 안 경비 3~4명」): 북쪽 점 (-52, 0)은 첫 모퉁이에서 5.9m → (-52.5, -5)로 11.2m(울타리 문 앞을 가로지르는 (-46, -2)는 그대로 — 뒤 구간 긴장은 남긴다)
+                    Reroute("Guard_West", new Vector3(-50f, 0f, -15f), new Vector3(-56.5f, 0f, -8f), new Vector3(-52.5f, 0f, -5f), new Vector3(-46f, 0f, -2f));
                     // 2026-12-26 Fable 5차 9번 「출입문 안쪽 경비가 목표로 가는 길목 3m 옆에 서 있어 3번 중 3번 걸림」: 첫 대기점 (-33, -1)은 문 → 기록판 길(z -4.4)에서 3.4m → (-32, 2.5)로 6.9m 비킨다(문 앞을 가로지르는 순찰은 그대로)
-                    Reroute("Guard_Center", new Vector3(-32f, 0f, 2.5f), new Vector3(-34f, 0f, -10f), new Vector3(-39f, 0f, -10f), new Vector3(-39f, 0f, 6f));
+                    // 2027-01-01 레벨 디자인 ①②: 북쪽 끝 (-39, 6)은 울타리 너머에서 컨테이너 골목(z 3~6)을 정면으로 내려다봤다(12.1m, 「골목 끝에서 이쪽을 봄」) → (-39, -0.5): 골목에서 비키고 울타리 문 안쪽(-37.6, -4.45)은 그대로 지킨다
+                    Reroute("Guard_Center", new Vector3(-32f, 0f, 2.5f), new Vector3(-34f, 0f, -10f), new Vector3(-39f, 0f, -10f), new Vector3(-39f, 0f, -0.5f));
                     Rename("Guard_West", "부두 경비"); Rename("Guard_Center", "야드 순찰 경비"); // 홀 경비 둘이 이 밤엔 밖을 돈다
                     // 2026-12-25 Fable 블라인드 평가 1번 「첫 암살을 반드시 성공하게: 첫째 밤 시작 지점에서 15m 안에 등을 돌리고 서 있는 경비 한 명」:
                     // 닫힌 창고 안에 있던 금고 경비를 현문 사다리 발치 부두에 세운다(시작 자리에서 약 9m, 바다 · 사다리 쪽 남남서를 본다 → 시작 자리에서 다가가면 등 뒤)
@@ -61,6 +64,8 @@ namespace ShadowProtocol.Chapters
                     PierPocket();
                     // 2026-12-25 Fable 2차 버그 「야드 출입문 앞 밝은 공터에 경비 3명이 겹쳐 숨을 곳이 없음」: 문 바깥 두 곳 · 안쪽 한 곳에 짐 더미(1.3m, 앉으면 가려짐). 순찰점과 겹치지 않는 자리
                     foreach (var (p, yaw) in GateCover) Cover("Pier_Tarp", p, yaw);
+                    // 2027-01-01 레벨 디자인 ②: 첫 모퉁이 동쪽 컨테이너 골목(컨테이너 12 동쪽 끝 x -48.2 ~ 울타리 x -40.4, 컨테이너 10 남쪽 면 z 6.0 아래)이 밝고 가릴 것이 없었다 → 골목 가운데 낮은 짐 더미 하나(1.3m, 앉으면 가려짐)
+                    Cover("Pier_Tarp", AlleyCover, 0f);
                     // 울타리 문 길 잇기(GuardPursuit.EnsureGateLink)는 2026-12-28부터 모든 밤에서 switch 뒤에 부른다
                     if (!fromCheckpoint) MovePlayer(Night1Start, 180f);
                     break;
@@ -68,13 +73,20 @@ namespace ShadowProtocol.Chapters
                     Shutter("Shutter_AnnexWest", new Vector3(-15.35f, 1.25f, 12.9f), new Vector3(0.25f, 2.5f, 2f));
                     // 실내 밤: 야드 경비(원래 x=-19 남북 순찰 — 하역문 밖 시작 지점을 그대로 지나감)를 홀 서쪽 통로로
                     // 2026-12-23: 통로 경비 혼자 76%를 맡고 셋은 길과 먼 동쪽에 있었다 → 하역문 안쪽(감독관) · A 구역 선반(통로 경비) · B 구역 선반과 사무동 문 앞(서쪽 경비) · 복도(사무동 감독관)
-                    Reroute("Guard_Center", new Vector3(-8.8f, 0f, -7.7f), new Vector3(-8.7f, 0f, -5f), new Vector3(-12.5f, 0f, -1.3f), new Vector3(-11.3f, 0f, -6.5f)); // 마지막 점 = 환기구 쪽 구석(x -12보다 서쪽은 캣워크 경사로 위)
+                    // 2027-01-01 레벨 디자인 ⑤⑥ · 재미 개선 5번 「둘째 밤 시작(체크포인트) 6m 안 경비 없음」: 예전 고리 (-12.5, -1.3) · (-11.3, -6.5)는 하역문 안쪽(-15, -1, 체크포인트 「메인 홀」 저장 자리)에서 2.5 · 6.6m였고,
+                    // 그림자 규칙을 막 배운 경사로 기둥 옆(-11.1, -6.7)에서 1.2m로 마주쳤다 → 선반(Shelf_Start x -10.5 ~ -9.5) 동쪽 통로(x -8.8 ~ -7.5)만 돈다. 하역문 안쪽에서 가장 가까운 길이 6.2m
+                    Reroute("Guard_Center", new Vector3(-8.8f, 0f, -7.7f), new Vector3(-8.7f, 0f, -3.2f), new Vector3(-7.7f, 0f, 1.8f), new Vector3(-7.5f, 0f, -3.2f));
                     Reroute("Guard_West", new Vector3(-1.5f, 0f, 8.5f), new Vector3(-1.5f, 0f, -6f), new Vector3(-5.2f, 0f, -6f), new Vector3(-5.2f, 0f, 9f));
                     OfficeBeat(-7.5f);
-                    Reroute("Guard_Yard", new Vector3(-7.7f, 0f, -3f), new Vector3(-7.7f, 0f, 2.4f), new Vector3(-10.4f, 0f, 2.4f), new Vector3(-10.4f, 0f, -2.9f)); // 북쪽 끝 2.4: 더 올리면(3.4도) 선반 A를 북쪽으로 돌아 사무동 문 1.3m 앞을 지나간다
-                    Rename("Guard_Yard", "홀 통로 경비");
+                    // 2027-01-01 레벨 디자인 ⑥ 「그림자 규칙을 배우는 첫 구간은 경비 1명만」: 홀 통로 경비(예전 (-7.7 ~ -10.4, -3 ~ 2.4), 하역문 안쪽에서 4.5m)를 뒤 구간 — 사무동 문(-5.3, 11.5)으로 가는 홀 북쪽 — 으로 옮긴다
+                    Reroute("Guard_Yard", Night2YardRoute);
+                    Rename("Guard_Yard", "홀 북쪽 경비");
                     MoveExtraction(Night2Start);
-                    if (!fromCheckpoint) MovePlayer(Night2Start, 150f);
+                    // 2027-01-01 레벨 디자인 ⑤ 「하역문으로 들어서면 정면이 경사로(Ramp_W x -14 ~ -12)와 서쪽 벽(x -15) 사이 1m 틈 — 막다른 곳처럼 보이고 길잡이가 「뒤 사무동 문」으로 바뀜 · 카메라가 들림」:
+                    // 틈 남쪽은 데크 밑으로 홀(-11.5, -10.2)과 이어지고 가운데(z -7.9)에 바깥 환기구가 있어 환기구 길로는 남긴다 → 하역문 쪽 입구만 상자 두 개(1.9m, 뛰어넘기 1.25m보다 높음)로 막는다
+                    Block("Crate_W2", new Vector3(-14.5f, 0.6f, -3.1f), new Vector3(0.94f, 1.2f, 1.2f));
+                    Block("Crate_W2", new Vector3(-14.5f, 1.55f, -3.05f), new Vector3(0.86f, 0.7f, 1.0f));
+                    if (!fromCheckpoint) MovePlayer(Night2Start, 155f); // 2027-01-01 ⑤: 하역문 가운데(-15.5, -1) 쪽으로(150 → 155°)
                     break;
                 case ChapterId.Night3Vault:
                     // 원래 순찰(-19,-17)→(-19,17)→(-31,17)이 사무동 서쪽 문 앞 시작 지점을 지나간다 → 시작 자리에서 먼 출입문 쪽 고리로(2026-12-20: x=-19에서는 북쪽 끝 3이어도 시작 자리까지 9.9m라 시야 12.8m에 들어 가끔 시작하자마자 들켰다)
@@ -86,7 +98,11 @@ namespace ShadowProtocol.Chapters
                     if (Reroute("Guard_Vault", new Vector3(-32f, 0f, -10f), new Vector3(-32f, 0f, 0f), new Vector3(-39f, 0f, 3f), new Vector3(-39f, 0f, -10f))) Rename("Guard_Vault", "야드 서쪽 경비"); // 캣워크로 옮긴 판에는 이름도 그대로
                     Reroute("Guard_West", new Vector3(-6.5f, 0f, -3f), new Vector3(-10.4f, 0f, -3f), new Vector3(-10.4f, 0f, 6.5f), new Vector3(-6f, 0f, 6f));
                     Reroute("Guard_Center", new Vector3(6.3f, 0f, 3.5f), new Vector3(10f, 0f, -2f), new Vector3(10f, 0f, -9f), new Vector3(3f, 0f, -9f), new Vector3(3f, 0f, 4f));
-                    OfficeBeat(-2f, 4.4f); // 2026-12-30 셋째 밤 봇 2/4 「옆문 키패드에서 감독관에게 들킴」: 창고 점검 10초 안에 사무실 → 키패드 8.4 m + 네 자리 입력이라 오타 한 번이면 숨을 곳 없이 정면으로 보였다 → 약 13초
+                    // 2027-01-01 레벨 디자인 ③ 「키패드 앞(4.9, 12.5, 폭 2m 복도 막다른 끝)에서 가만히 있어도 곧 들킴」: 복도 끝 -2는 키패드에서 6.9m라 창고에서 나와 돌아설 때마다 키패드가 시야(9m) 안이었다
+                    // → 복도 끝을 -6으로(키패드에서 10.9m): 창고에서 나오면 등을 키패드로 두고 서쪽으로 가고, 돌아설 때는 시야 밖에서 돌아선다(창고 점검 시간은 그대로)
+                    OfficeBeat(Night3OfficeCorridorEnd, 4.4f);
+                    SignLamp(); // 같은 ③: 키패드 문 위 「관계자 외 출입 금지」 표지에 약한 조명
+                    // (OfficeBeat 창고 시간 4.4) 2026-12-30 셋째 밤 봇 2/4 「옆문 키패드에서 감독관에게 들킴」: 창고 점검 10초 안에 사무실 → 키패드 8.4 m + 네 자리 입력이라 오타 한 번이면 숨을 곳 없이 정면으로 보였다 → 약 13초
                     if (!fromCheckpoint) MovePlayer(Night3Start, 90f);
                     break;
             }
@@ -195,6 +211,80 @@ namespace ShadowProtocol.Chapters
 
         public static readonly (Vector3, float)[] GateCover = { (new Vector3(-44.0f, 0f, -5.8f), 90f), (new Vector3(-43.4f, 0f, 1.2f), 0f), (new Vector3(-36.2f, 0f, -8.0f), 0f) };
         public static int CoverPlaced; // 시험 기록용
+
+        // ---------------- 2027-01-01 레벨 디자인 6곳(Fable 12차 고침 확인 「레벨 디자인」 표) ----------------
+        /// <summary>②: 첫째 밤 컨테이너 골목 가운데 짐 더미 자리. 울타리 너머 야드(-39, 5)에서 골목 서쪽(-47, 4.2)을 보는 선이 이 더미(앉은 키 아래)를 지난다</summary>
+        public static readonly Vector3 AlleyCover = new Vector3(-45.5f, 0f, 4.3f);
+        /// <summary>⑥: 둘째 밤 홀 북쪽 경비(Guard_Yard) 고리 — 선반 A(x -9.5 ~ -8.5, z -2 ~ 6) 북쪽에서 사무동 문(-5.3, 11.5)으로 가는 길목. 하역문 안쪽(-15, -1)에서 가장 가까운 점 10.2m</summary>
+        public static readonly Vector3[] Night2YardRoute = { new Vector3(-13f, 0f, 9f), new Vector3(-9.8f, 0f, 9.5f), new Vector3(-9.8f, 0f, 7f) };
+        /// <summary>③: 셋째 밤 사무동 감독관 복도 끝 x(예전 -2)</summary>
+        public const float Night3OfficeCorridorEnd = -6f;
+        public static int BlocksPlaced; // 시험 기록용
+
+        /// <summary>⑤: 씬의 상자(src, 축 정렬)를 복제해 크기 size(m)로 늘리고 줄여 가운데가 center에 오게 놓는다. 경비 길찾기에도 판다. 원본이 정적 묶음이면 놓지 않는다</summary>
+        static void Block(string src, Vector3 center, Vector3 size)
+        {
+            var s = GameObject.Find(src);
+            if (s == null) { Debug.Log($"[NightLayout] 막이 원본 {src} 없음"); return; }
+            var rs = s.GetComponentsInChildren<Renderer>();
+            if (rs.Length == 0) return;
+            foreach (var r in rs) if (r.isPartOfStaticBatch) { Debug.Log($"[NightLayout] {src}는 정적 묶음 — 복제 안 함"); return; }
+            Bounds sb = rs[0].bounds; foreach (var r in rs) sb.Encapsulate(r.bounds);
+            var go = Object.Instantiate(s);
+            go.name = src + "_NightBlock";
+            go.transform.rotation = s.transform.rotation;
+            Vector3 k = new Vector3(size.x / Mathf.Max(sb.size.x, 0.01f), size.y / Mathf.Max(sb.size.y, 0.01f), size.z / Mathf.Max(sb.size.z, 0.01f));
+            go.transform.localScale = Vector3.Scale(s.transform.lossyScale, k);
+            go.transform.position = s.transform.position;
+            Physics.SyncTransforms();
+            Bounds b = new Bounds(go.transform.position, Vector3.zero); bool any = false;
+            foreach (var r in go.GetComponentsInChildren<Renderer>()) { if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds); }
+            go.transform.position += center - b.center;
+            if (go.GetComponentInChildren<Collider>() == null) { var bc = go.AddComponent<BoxCollider>(); bc.center = go.transform.InverseTransformPoint(center); bc.size = new Vector3(size.x / go.transform.lossyScale.x, size.y / go.transform.lossyScale.y, size.z / go.transform.lossyScale.z); }
+            var holder = new GameObject(go.name + "_Nav");
+            holder.transform.position = new Vector3(center.x, center.y, center.z);
+            var obs = holder.AddComponent<NavMeshObstacle>();
+            obs.carving = true; obs.shape = NavMeshObstacleShape.Box; obs.size = size + new Vector3(0.1f, 0f, 0.1f);
+            spawned.Add(go); spawned.Add(holder); BlocksPlaced++;
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>
+        /// ④(Fable 12차 n3_3 「사무동 서쪽 문 앞 마당: 바닥이 밝고 그림자도 뚜렷한데 화면에는 노출 어두움」): 바닥을 밝히는 것은 창문이 아니라 야드 가로등(StreetLamps/Lamp, (-17, 5.7, 18.2), 707cd, 퍼짐 100°)이었다.
+        /// 빛 원이 바닥에서 반지름 약 6.8m(5.7 · tan 50°, z 11.4까지)인데 노출 구역 LightZone_YardLamp는 9 × 9m(z 15.1부터)라 보이는 빛과 판정이 어긋났다.
+        /// 구역을 넓히면 셋째 밤 시작 자리(-19, 12.9, 가로등에서 5.7m)가 밝아지므로 → 가로등 퍼짐을 80°(반지름 4.8m)로 줄여 빛 원을 구역에 맞춘다. 주인공 그림자는 달빛(방향광)이라 어디서나 생긴다
+        /// </summary>
+        public const float YardLampSpot = 80f;
+        static void YardLampTrim()
+        {
+            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+            {
+                if (l.type != LightType.Spot || l.transform.parent == null || l.transform.parent.parent == null || l.transform.parent.parent.name != "StreetLamps") continue;
+                Vector3 p = l.transform.position;
+                if (Mathf.Abs(p.x + 17f) > 1f || Mathf.Abs(p.z - 18.2f) > 1f) continue;
+                if (l.spotAngle > YardLampSpot) { l.spotAngle = YardLampSpot; l.innerSpotAngle = Mathf.Min(l.innerSpotAngle, YardLampSpot - 30f); }
+            }
+        }
+
+        /// <summary>③: 셋째 밤 키패드 문(SecurityDoor_Side, 문 면 x 5.44) 위 「관계자 외 출입 금지」 표지를 비추는 약한 작업등(그림자 없음, 안개에 빛줄기 없음). 경비 탐지(LightZone)는 바꾸지 않는다</summary>
+        public const float SignLampCandela = 30f;
+        static void SignLamp()
+        {
+            var door = GameObject.Find("SecurityDoor_Side");
+            if (door == null) return;
+            Vector3 sign = new Vector3(5.44f, 2.0f, door.transform.position.z);
+            var lg = new GameObject("Night3_SignLamp");
+            lg.transform.position = new Vector3(4.55f, 2.6f, sign.z);
+            lg.transform.LookAt(sign);
+            var l = lg.AddComponent<Light>();
+            l.type = LightType.Spot; l.spotAngle = 60f; l.innerSpotAngle = 30f; l.range = 2.6f;
+            l.color = new Color(1f, 0.88f, 0.7f); l.shadows = LightShadows.None;
+            var hd = lg.GetComponent<HDAdditionalLightData>();
+            if (hd == null) hd = lg.AddComponent<HDAdditionalLightData>();
+            hd.affectsVolumetric = false;
+            l.lightUnit = UnityEngine.Rendering.LightUnit.Candela; l.intensity = SignLampCandela;
+            spawned.Add(lg);
+        }
 
         /// <summary>씬의 짐 더미(src)를 복제해 p에 놓는다. 경비 길찾기가 피해 가게 NavMesh를 판다. 원본이 정적 묶음이면(복제하면 묶음 전체가 그려진다) 놓지 않는다</summary>
         static void Cover(string src, Vector3 p, float yaw)

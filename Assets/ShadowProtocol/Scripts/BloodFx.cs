@@ -175,6 +175,23 @@ namespace ShadowProtocol
             if (b != null) b.StainMat();
         }
 
+        /// <summary>2027-01-01: 지금까지 생긴 핏자국(바닥 · 웅덩이 · 옷)과 날던 방울을 모두 지운다(조작 연습이 끝날 때)</summary>
+        public static void ClearMarks()
+        {
+            if (inst == null) return;
+            var b = inst;
+            for (int i = 0; i < MaxDecals; i++) if (b.decals[i] != null) { Destroy(b.decals[i].gameObject); b.decals[i] = null; }
+            for (int i = 0; i < MaxPools; i++) if (b.pools[i] != null) { Destroy(b.pools[i].gameObject); b.pools[i] = null; b.poolFollow[i] = null; b.poolGrow[i] = 0f; }
+            for (int i = 0; i < MaxStains; i++)
+            {
+                if (b.stains[i] != null) { Destroy(b.stains[i].gameObject); b.stains[i] = null; }
+                if (b.stainMeshes[i] != null) { Destroy(b.stainMeshes[i].gameObject); b.stainMeshes[i] = null; }
+            }
+            b.pendingCount = 0; b.spurtCount = 0; b.burstLeft = 0;
+            foreach (var ps in b.GetComponentsInChildren<ParticleSystem>(true)) ps.Clear(true);
+            ClearCoat();
+        }
+
         static BloodFx Get()
         {
             if (!GameSettings.Blood) return null;

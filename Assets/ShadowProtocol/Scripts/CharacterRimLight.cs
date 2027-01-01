@@ -31,7 +31,7 @@ namespace ShadowProtocol
 
         Transform player, chest;
         Light rim, sideL, sideR;
-        Camera cam;
+        Camera cam; float rimScale = 1f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -113,6 +113,8 @@ namespace ShadowProtocol
             Vector3 pos = new Vector3(target.x, player.position.y + height, target.z) + away * back + right * side;
             rim.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(target - pos));
             rim.enabled = Enabled;
+            rimScale = Mathf.MoveTowards(rimScale, NightReadability.RimScaleAt(target), Time.deltaTime * 2f);
+            rim.intensity = candela * rimScale;
             // 옆 윤곽 빛: 카메라에서 볼 때 몸의 좌우, 몸보다 조금 먼 쪽에서 허리~가슴 높이로 비춘다(웅크리면 몸을 따라 낮아진다)
             if (sideL != null && sideR != null)
             {

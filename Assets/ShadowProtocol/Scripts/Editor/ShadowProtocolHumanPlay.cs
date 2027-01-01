@@ -50,8 +50,9 @@ namespace ShadowProtocol.EditorTools
         // ---------------- 시작 · 끝 ----------------
 
         /// <summary>그 밤을 메뉴처럼 처음부터(새 작전 기준) 시작한다. 이미 플레이 중이면 그 판을 타이틀로 돌려 다시 시작</summary>
-        public static string Start(int night)
+        public static string Start(int night, bool tutorial = false)
         {
+            SessionState.SetBool("sp.humanplay.tutorial", tutorial); // 2027-01-01: 「start 1 tutorial」 표시가 편집기에서 빠지던 것
             night = Mathf.Clamp(night, 1, 3);
             Directory.CreateDirectory(OutDir);
             SessionState.SetBool(KOn, true);
@@ -250,7 +251,7 @@ namespace ShadowProtocol.EditorTools
             var p = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             string c = p.Length > 0 ? p[0].ToLowerInvariant() : "";
             string r;
-            if (c == "start") r = Start(p.Length > 1 && int.TryParse(p[1], out int n) ? n : 1);
+            if (c == "start") r = Start(p.Length > 1 && int.TryParse(p[1], out int n) ? n : 1, Array.IndexOf(p, "tutorial") >= 0);
             else if (c == "stop") r = Stop();
             else r = "humanplay 형식: start [밤] / stop";
             ShadowProtocolCommandFile.Log("사람플레이: " + r);
@@ -263,6 +264,7 @@ namespace ShadowProtocol.EditorTools
         {
             int stage = SessionState.GetInt(KSetup, 0);
             int night = SessionState.GetInt(KNight, 1);
+            core.Tutorial = SessionState.GetBool("sp.humanplay.tutorial", false);
             int next = core.SetupStep(stage, night, Path.GetFullPath(Path.Combine(Dir, "save.json")));
             if (next == stage) return;
             if (next == 3)

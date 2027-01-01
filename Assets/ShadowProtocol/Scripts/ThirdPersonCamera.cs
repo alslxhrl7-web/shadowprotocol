@@ -1568,7 +1568,9 @@ namespace ShadowProtocol
                     if (toCam < camToPlayer - (inShot ? 0.6f : 0f) && toCam < 3f)
                     {
                         float gap = Mathf.Min(DistanceToSegment(gp + Vector3.up * 1.0f, camPos, target), DistanceToSegment(gp + Vector3.up * 1.6f, camPos, target));
-                        hide = gap < (inShot ? 0.35f : 0.45f) || toCam < (inShot ? 0.8f : 0.7f);
+                        bool isFoe = combatLive && (gp - foePos).sqrMagnitude < 0.25f;
+                        // 2027-01-01 Fable 12차: 카메라 바로 앞에 크게 선 경비(싸우는 상대 말고)가 화면 절반을 가림 → 0.7 → 1.4m
+                        hide = gap < (inShot ? 0.35f : 0.45f) || toCam < (inShot ? 0.8f : isFoe ? 0.7f : 1.4f);
                     }
                     else if (inShot && toCam < 0.8f) hide = true; // 카메라가 몸 속 · 바로 뒤
                     bool foe = combatLive && (gp - foePos).sqrMagnitude < 0.25f; // 전투 화면이 찍는 상대는 숨기지 않는다

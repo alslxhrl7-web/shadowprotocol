@@ -498,7 +498,7 @@ namespace ShadowProtocol
         {
             if (Blocking)
             {
-                BlockStamina01 = Mathf.Max(0f, BlockStamina01 - dt / BlockHoldSeconds);
+                if (!TutorialStage.Active) BlockStamina01 = Mathf.Max(0f, BlockStamina01 - dt / BlockHoldSeconds); // 2027-01-01: 연습에서는 「누르고 있어 3번」이 되게 약한 타격에는 막기가 깨지지 않는다
                 if (BlockStamina01 <= 0f) BreakBlock("너무 오래 버텼다");
             }
             else if (!BlockBroken && Time.time - blockReleasedAt > BlockRegenDelay) BlockStamina01 = Mathf.Min(1f, BlockStamina01 + BlockRegen * dt);
@@ -639,6 +639,17 @@ namespace ShadowProtocol
         /// <summary>2026-12-27 10차: 기본 조작 연습 단계를 다시 할 때 · 끝날 때 체력을 가득</summary>
         public void TutorialHeal() { Health = S.playerHealth; DodgeStamina01 = 1f; }
 
+        /// <summary>연습이 끝날 때(건너뛰기 포함) 전투를 조용히 끝낸다. 「전투 이탈」 띠 · 주변 경비 수색 없이(2027-01-01: 싸우다 건너뛰면 본편에 남았다)</summary>
+        public void TutorialEndCombat()
+        {
+            lastEngaged = lastHurt = -99f; combatEndedAt = -999f; LastHurtAt = -99f; LastHurtBy = null; FinisherTarget = null; StrikeWeight = 0f;
+            if (!InCombat) return;
+            InCombat = false;
+            CancelAttack();
+            if (props != null && !(tools != null && tools.InTakedown)) props.Show(false);
+            SetBlocking(false); attackTimer = dodgeTimer = 0f; ReleaseMotion(); player.FaceDirection = null;
+        }
+
         public void TakeHit(GuardCombat from, float damage, bool heavy = false)
         {
             if (Health <= 0f || Invulnerable) return;
@@ -664,7 +675,7 @@ namespace ShadowProtocol
                 LastHitKind = $"막음({from.name})";
                 // 2026-12-27 9차 3번: 「3대에 깨짐」 → 버티기 게이지(막은 타격마다 BlockHitCost, 쥐고 있는 동안에도 준다)
                 ++blockedHits;
-                BlockStamina01 = Mathf.Max(0f, BlockStamina01 - BlockHitCost);
+                if (!TutorialStage.Active) BlockStamina01 = Mathf.Max(0f, BlockStamina01 - BlockHitCost);
                 if (BlockStamina01 <= 0f) BreakBlock("버티기가 바닥났다");
             }
             else

@@ -40,7 +40,20 @@ namespace ShadowProtocol
 
         public static bool IsDummy(GuardAI g) => Instance != null && g != null && Instance.dummies.Contains(g);
         /// <summary>암살 · 끌기 단계에서는 연습 상대가 주인공을 보거나 듣지 못한다(등 뒤를 잡는 법만 익히게)</summary>
-        public static bool Blind(GuardAI g) => Active && Instance != null && Instance.blindDummy && IsDummy(g);
+        public static bool Blind(GuardAI g) => Active && Instance != null && Instance.blindDummy && !GuardAI.WhistleNoise && IsDummy(g); // 2027-01-01: 휘파람은 듣는다(「15m 안에 경비 없음」)
+        /// <summary>2027-01-01 감독 · Fable 재미 검수 「3단계 숨기에서 5번 연속 실패(앉아 약 1m/초로 고리까지 4m 가기 전에 막대가 다 참)」: 숨기 · 휘파람 단계의 연습 상대는 의심 막대가 0.35배로 찬다(본편 경비는 그대로)</summary>
+        public static float RiseScale(GuardAI g) => Active && Instance != null && IsDummy(g) ? (Instance.step == Step.Hide ? HideRise : Instance.step == Step.Whistle ? 0.35f : 1f) : 1f;
+        const float HideRise = 1f; // 2027-01-01: 0.35배로는 고리까지 가는 동안 막대가 거의 안 찼다(감독 지시 「30~60%」). 휘파람 단계는 0.35배 그대로
+
+        /// <summary>2027-01-01 사용자 「8도 더하고」: 숨기 단계의 연습 상대 의심 상한. 되돌린 직후 3초는 0(막대가 안 참), 그 뒤 80%</summary>
+        public static float SuspicionCap(GuardAI g) => Active && Instance != null && Instance.step == Step.Hide && IsDummy(g) ? (Time.time < Instance.graceUntil || Instance.AtStart ? 0f : HideCap) : 1f;
+        bool AtStart => player != null && Flat(player.transform.position - origin) < 1.5f; // 서서 안내를 읽는 출발 자리(1.5m 안)는 막대가 차지 않는다
+        const float HideCap = 0.8f, HideGrace = 3f, HideCapFailSeconds = 5f;
+        float graceUntil, capHeld, hideMax, dummyView, faceYaw;
+        const float HideViewDistance = 15f;
+
+        /// <summary>연습 창 아래끝(위에서부터, 1920×1080 기준). 본편 알림 띠는 이 아래에 둔다</summary>
+        public static float PanelBottom => Instance != null && Instance.panel != null && Instance.panel.activeSelf ? 92f + ((RectTransform)Instance.panel.transform).sizeDelta.y : 92f;
 
         /// <summary>타이틀 「조작 연습」: 첫째 밤을 연습 판(저장 안 함)으로 열고 브리핑으로</summary>
         public static void StartPractice()
@@ -185,10 +198,15 @@ namespace ShadowProtocol
                     if (crouchWalked >= 2f) Next();
                     break;
                 case Step.Hide:
-                    if (DummyAlerted()) { Fail("들켰다 — 막대가 다 차면 들킨다. 다시"); return; }
+                    if (DummyAlerted()) { Fail("들켰다 — 다시"); return; }
                     bool inSpot = Flat(p - hideSpot) <= 1.1f && player.IsCrouching;
                     hideHeld = inSpot ? hideHeld + Time.deltaTime : 0f;
-                    if (hideHeld >= 2f) Next();
+                    float sus = dummy != null ? dummy.Suspicion : 0f;
+                    hideMax = Mathf.Max(hideMax, sus);
+                    // 막대가 80%에서 멈추므로 실패 조건: 고리 밖에서 80%인 채 5초
+                    capHeld = !inSpot && sus >= HideCap - 0.01f ? capHeld + Time.deltaTime : 0f;
+                    if (capHeld >= HideCapFailSeconds) { Fail("너무 오래 눈에 띄었다 — 다시"); return; }
+                    if (hideHeld >= 2f) { Debug.Log($"[Tutorial] 숨기 통과: 막대 최대 {hideMax * 100f:0}% · 되돌림 {Retries}번"); Next(); }
                     break;
                 case Step.Whistle:
                     if (DummyAlerted()) { Fail("들켰다 — 다시"); return; }
@@ -288,9 +306,29 @@ namespace ShadowProtocol
             origin = player.transform.position; originYaw = player.transform.eulerAngles.y;
             PlanArea();
             Debug.Log($"[Tutorial] 시작: 출발 ({origin.x:0.0}, {origin.z:0.0}) · 연습 상대 자리 ({post.x:0.0}, {post.z:0.0}) · 숨을 곳 ({hideSpot.x:0.0}, {hideSpot.z:0.0}, 밝기 {LightZone.BrightnessAt(hideSpot):0.00}) · 실제 경비 {hiddenGuards.Count}명 잠시 끔");
+            StartCoroutine(HoldDummy());
             EnterStep(Step.Move);
             yield return Fade(0f, 0.45f);
             phase = Phase.Running;
+        }
+
+        /// <summary>숨기 단계의 연습 상대는 다가오지 않고 제자리에서 보기만 한다. 코루틴은 GuardAI.Update 뒤 · 길 이동 앞에 돌아서, 그 프레임에 잡은 길을 지운다</summary>
+        IEnumerator HoldDummy()
+        {
+            while (Active)
+            {
+                yield return null;
+                if (step != Step.Hide || dummy == null) continue;
+                if (dummy.State != GuardState.Patrol) faceYaw = dummy.transform.eulerAngles.y;
+                if (dummy.State == GuardState.Patrol)
+                {   // 제자리에서 출발 자리 쪽을 좌우 25°로 둘러본다(등만 보이면 막대가 전혀 차지 않았다)
+                    float face = postYaw + 180f + Mathf.Sin(Time.time * 0.8f) * 25f;
+                    faceYaw = Mathf.MoveTowardsAngle(faceYaw, face, 200f * Time.deltaTime); // GuardAI가 초소 방향으로 돌려 놓은 것을 덮어쓰려면 각을 따로 들고 간다
+                    dummy.transform.rotation = Quaternion.Euler(0f, faceYaw, 0f);
+                }
+                var a = dummy.GetComponent<NavMeshAgent>();
+                if (a != null && a.isOnNavMesh && (a.hasPath || a.pathPending)) { a.ResetPath(); a.velocity = Vector3.zero; }
+            }
         }
 
         /// <summary>출발 자리 앞쪽에서 연습 상대 자리(8~11m, 걸어서 닿음)와 그 사이의 가장 어두운 숨을 곳을 고른다</summary>
@@ -298,39 +336,64 @@ namespace ShadowProtocol
         {
             Vector3 fwd = Quaternion.Euler(0f, originYaw, 0f) * Vector3.forward;
             var path = new NavMeshPath();
-            bool found = false;
+            var posts = new List<Vector3>();
             foreach (float dist in new[] { 9f, 10f, 8f, 11f, 7f })
-            {
-                foreach (float ang in new[] { 0f, 20f, -20f, 40f, -40f, 60f, -60f })
+                foreach (float ang in new[] { 0f, 20f, -20f, 40f, -40f, 60f, -60f, 80f, -80f })
                 {
                     Vector3 want = origin + Quaternion.Euler(0f, ang, 0f) * fwd * dist;
                     if (!NavMesh.SamplePosition(want, out NavMeshHit h, 0.6f, NavMesh.AllAreas)) continue;
                     if (Mathf.Abs(h.position.y - origin.y) > 0.6f) continue;
                     if (!NavMesh.CalculatePath(origin, h.position, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete) continue;
                     if (GuardPursuit.PathLength(path) > dist * 1.5f) continue;
-                    post = h.position; found = true; break;
+                    posts.Add(h.position);
                 }
-                if (found) break;
-            }
-            if (!found) post = NavMesh.SamplePosition(origin + fwd * 8f, out NavMeshHit h2, 4f, NavMesh.AllAreas) ? h2.position : origin + fwd * 8f;
-            Vector3 away = post - origin; away.y = 0f;
-            postYaw = away.sqrMagnitude > 0.01f ? Mathf.Atan2(away.x, away.z) * Mathf.Rad2Deg : originYaw; // 연습 상대는 출발 자리 반대쪽을 본다(다가가면 등 뒤)
-            // 숨을 곳: 출발 → 상대 사이 45~70% 지점 둘레 2.5m 안에서 가장 어두운 곳
-            float best = float.MaxValue; hideSpot = Vector3.Lerp(origin, post, 0.55f);
-            foreach (float t in new[] { 0.45f, 0.55f, 0.65f, 0.7f })
+            if (posts.Count == 0) posts.Add(NavMesh.SamplePosition(origin + fwd * 8f, out NavMeshHit h2, 4f, NavMesh.AllAreas) ? h2.position : origin + fwd * 8f);
+            // 숨을 곳: 출발 → 상대 사이 30~50% 지점 둘레에서 「상대 눈에서 가려지는 상자 뒤」·「어두운 곳」을 먼저 고른다(2027-01-01 사용자: 고리가 밝은 바닥 위에 있었다)
+            var tg = template != null ? template.GetComponent<GuardAI>() : null;
+            int mask = tg != null ? (int)tg.sightMask : ~0;
+            Vector3 eye = Vector3.zero;
+            bool Hidden(Vector3 q, float h) => Physics.Linecast(eye, q + Vector3.up * h, out RaycastHit hit, mask, QueryTriggerInteraction.Ignore) && !hit.collider.transform.IsChildOf(player.transform);
+            // 출발에서 3.5~6m 안에서 「가림+어두움 → 어두움 → 가림」 순서로 고른다. 상대는 출발 자리가 보이는 자리만 쓴다(고리까지 가는 동안 막대가 올라야 배운다)
+            float best = float.MaxValue, bestSeen = 0f; int bestTier = 3; Vector3 bestPost = posts[0]; hideSpot = Vector3.Lerp(origin, posts[0], 0.45f);
+            foreach (var at in posts)
             {
-                Vector3 c = Vector3.Lerp(origin, post, t);
-                for (int i = 0; i < 8; i++)
-                    foreach (float r in new[] { 0f, 1.2f, 2.4f })
+                post = at; eye = at + Vector3.up * (tg != null ? tg.eyeHeight : 1.6f);
+                float startSeen = Hidden(origin, 1.0f) ? 0f : 2f; // 서서 안내를 읽는 출발 자리는 안 보이는 쪽을 고른다
+                foreach (float r in new[] { 3.5f, 4.2f, 5f, 6f })
+                    for (int i = 0; i < 24; i++)
                     {
-                        Vector3 q = c + Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward * r;
-                        if (!NavMesh.SamplePosition(q, out NavMeshHit h, 0.5f, NavMesh.AllAreas)) continue;
-                        if (Mathf.Abs(h.position.y - origin.y) > 0.6f || Flat(h.position - post) < 3f) continue;
+                        Vector3 q = origin + Quaternion.Euler(0f, i * 15f, 0f) * Vector3.forward * r;
+                        if (!NavMesh.SamplePosition(q, out NavMeshHit h, 0.4f, NavMesh.AllAreas)) continue;
+                        if (Mathf.Abs(h.position.y - origin.y) > 0.6f || Flat(h.position - at) < 3f) continue;
                         if (!NavMesh.CalculatePath(origin, h.position, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete) continue;
-                        float b = LightZone.BrightnessAt(h.position) + r * 0.02f;
-                        if (b < best) { best = b; hideSpot = h.position; }
+                        if (GuardPursuit.PathLength(path) > r * 1.4f + 0.5f) continue;
+                        bool cover = Hidden(h.position, 0.5f) && Hidden(h.position, 1.1f);
+                        float light = LightZone.BrightnessAt(h.position);
+                        bool dark = light < 0.6f;
+                        int tier = cover && dark ? 0 : dark ? 1 : cover ? 2 : 3;
+                        if (tier == 3) continue;
+                        // 고리까지 가는 길 가운데 「앉은 높이(0.5m)로도 상대에게 보이는」 길이. 2m 안팎이면 막대가 30~60% 오른다(0이면 아무것도 못 배운다)
+                        float seen = 0f; Vector3 face = origin - at; face.y = 0f;
+                        var pc = path.corners;
+                        for (int k = 1; k < pc.Length; k++)
+                        {
+                            float len = Vector3.Distance(pc[k - 1], pc[k]);
+                            for (float d = 0.25f; d < len; d += 0.25f)
+                            {
+                                Vector3 s = Vector3.Lerp(pc[k - 1], pc[k], d / len); Vector3 to = s - at; to.y = 0f;
+                                if (to.magnitude <= 8.5f && Vector3.Angle(face, to) <= 35f && !Hidden(s, 0.5f)) seen += 0.25f;
+                            }
+                        }
+                        if (seen < 1.25f) continue;
+                        float clear = NavMesh.FindClosestEdge(h.position, out NavMeshHit edge, NavMesh.AllAreas) ? Mathf.Min(edge.distance, 0.9f) : 0f; // 고리(반지름 0.9m)가 상자에 덜 파묻히게
+                        float score = tier * 10f + light - clear * 0.5f + Mathf.Abs(r - 4.5f) * 0.1f + Mathf.Abs(Flat(h.position - at) - 5f) * 0.05f + Mathf.Abs(seen - 2.2f) * 1.5f + startSeen;
+                        if (score < best) { best = score; bestSeen = seen; bestTier = tier; bestPost = at; hideSpot = h.position; }
                     }
             }
+            post = bestPost;
+            Vector3 away = post - origin; away.y = 0f;
+            postYaw = away.sqrMagnitude > 0.01f ? Mathf.Atan2(away.x, away.z) * Mathf.Rad2Deg : originYaw; // 연습 상대는 출발 자리 반대쪽을 본다(다가가면 등 뒤)
+            Debug.Log($"[Tutorial] 숨을 곳 그늘 등급 {bestTier}(0 가림+어두움, 1 어두움, 2 가림, 3 없음) · 원래 밝기 {LightZone.BrightnessAt(hideSpot):0.00} · 출발에서 {Flat(hideSpot - origin):0.0}m, 상대와 {Flat(hideSpot - post):0.0}m · 가는 길 중 앉아도 보이는 길이 {bestSeen:0.0}m");
         }
 
         void Skip()
@@ -350,6 +413,7 @@ namespace ShadowProtocol
             foreach (var go in spawned) if (go != null) Destroy(go);
             spawned.Clear();
             yield return null; // 연습 상대가 GuardAI.All에서 빠진 뒤
+            BloodFx.ClearMarks(); // 2027-01-01: 연습에서 생긴 핏자국이 본편 시작 자리에 남지 않게
             // 본편 기록 되돌리기
             int leakKills = KillLedger.Kills - snapKills, leakKnock = KillLedger.Knockouts - snapKnock;
             gm.RestoreRunStats(snapElapsed, snapDet, snapKo, snapCko, snapDamage);
@@ -363,6 +427,10 @@ namespace ShadowProtocol
             foreach (var go in hiddenGuards) { var ga = go != null ? go.GetComponent<GuardAI>() : null; if (ga != null) ga.ResumeAfterPause(); }
             int back = hiddenGuards.Count; hiddenGuards.Clear();
             PlayerCombat.Instance?.TutorialHeal();
+            PlayerCombat.Instance?.TutorialEndCombat(); // 2027-01-01: 싸우다 건너뛰면 본편에 「전투 이탈」 띠 · 경계 경비가 남았다
+            GuardDirector.Instance?.TutorialClearAlarm();
+            GuardCombat.ForceHeavyForDummy = false;
+            gm.ShowBanner("", 0f);
             foreach (var k in new[] { "move", "crouch", "icons", "hide", "whistle", "vision", "takedown" }) Session.TutorialShown.Add(k);
             if (!Recording) { PlayerPrefs.SetInt(DoneKey, 1); PlayerPrefs.Save(); }
             Active = false;
@@ -459,6 +527,7 @@ namespace ShadowProtocol
             Step s = step == Step.Whistle ? Step.Whistle : step;
             MovePlayer(s == Step.Whistle ? hideSpot : (s == Step.Combat ? hideSpot : origin), s == Step.Combat ? originYaw : postYaw);
             PlayerCombat.Instance?.TutorialHeal();
+            if (s == Step.Hide) { graceUntil = Time.time + 0.35f + HideGrace; Debug.Log($"[Tutorial] 숨기 되돌림: {HideGrace:0}초 유예(직전까지 막대 최대 {hideMax * 100f:0}%) · {msg}"); }
             EnterStep(s);
             yield return Fade(0f, 0.35f);
             phase = Phase.Running;
@@ -479,12 +548,16 @@ namespace ShadowProtocol
                     break;
                 case Step.Crouch: crouchWalked = 0f; break;
                 case Step.Hide:
-                    hideHeld = 0f;
+                    hideHeld = 0f; capHeld = 0f;
+                    graceUntil = Mathf.Max(graceUntil, Time.time + HideGrace); // 안내를 읽는 3초는 막대가 차지 않는다
                     if (dummy == null) dummy = SpawnDummy(post, postYaw, true);
+                    if (dummy != null) { dummyView = dummyView > 0f ? dummyView : dummy.viewDistance; dummy.viewDistance = HideViewDistance; } // 앉은 주인공은 기본 10m 설정이면 약 5.9m 안에서만 보여, 6.5m 밖 상대에게 막대가 차지 않았다
+                    faceYaw = postYaw;
                     ShowSpot(hideSpot);
                     break;
                 case Step.Whistle:
                     StealthSkills.LastWhistleHeard = 0;
+                    if (dummy != null && dummyView > 0f) dummy.viewDistance = dummyView;
                     if (dummy == null) dummy = SpawnDummy(post, postYaw, true);
                     ShowSpot(hideSpot);
                     break;
@@ -559,15 +632,41 @@ namespace ShadowProtocol
                 var lr = spotGo.AddComponent<LineRenderer>();
                 lr.useWorldSpace = false; lr.loop = true; lr.positionCount = 40; lr.widthMultiplier = 0.06f;
                 lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; lr.receiveShadows = false;
+                lr.startColor = lr.endColor = new Color(0.25f, 0.6f, 1f, 1f); // 안내 글의 「파란 고리」
                 var sh = Shader.Find("Sprites/Default");
                 if (sh != null) lr.sharedMaterial = new Material(sh) { name = "TutorialSpot" };
                 for (int i = 0; i < 40; i++) { float a = i / 40f * Mathf.PI * 2f; lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 0.9f, 0f, Mathf.Sin(a) * 0.9f)); }
                 spawned.Add(spotGo);
             }
             spotGo.transform.position = p + Vector3.up * 0.06f;
+            if (spotGo.transform.childCount == 0 && LightZone.BrightnessAt(p + Vector3.up) >= 0.6f) MakeShade(spotGo.transform);
             spotGo.SetActive(true);
         }
         void HideSpot() { if (spotGo != null) spotGo.SetActive(false); }
+
+        /// <summary>고른 자리가 밝으면 어둡게 만든다: 눈에는 바닥 그늘(가운데 진하고 가장자리가 옅은 원), 판정에는 밝기 0.2 구역(노출 「낮음」 · 경비 시야 거리 감소)</summary>
+        void MakeShade(Transform parent)
+        {
+            var z = new GameObject("TutorialShadeZone");
+            z.transform.SetParent(parent, false); z.transform.localPosition = Vector3.up;
+            var lz = z.AddComponent<LightZone>(); lz.size = new Vector3(2.2f, 3f, 2.2f); lz.brightness = 0.2f; lz.label = "연습 그늘";
+            // 파란 고리와 같은 방식(바닥에 눕힌 넓은 선)으로 그린다. 메시 원반 · HDRP 데칼은 이 바닥에서 화면에 안 나왔다
+            var sh = Shader.Find("Sprites/Default");
+            if (sh == null) return;
+            var mat = new Material(sh) { name = "TutorialShade" };
+            void Band(float radius, float width, float alpha)
+            {
+                var go = new GameObject("TutorialShadeBand");
+                go.transform.SetParent(parent, false); go.transform.localPosition = Vector3.down * 0.004f; go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+                var lr = go.AddComponent<LineRenderer>();
+                lr.useWorldSpace = false; lr.loop = true; lr.positionCount = 48; lr.alignment = LineAlignment.TransformZ; lr.widthMultiplier = width;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; lr.receiveShadows = false; lr.sharedMaterial = mat;
+                lr.startColor = lr.endColor = new Color(0f, 0f, 0f, alpha);
+                for (int i = 0; i < 48; i++) { float a = i / 48f * Mathf.PI * 2f; lr.SetPosition(i, new Vector3(Mathf.Cos(a) * radius, Mathf.Sin(a) * radius, 0f)); }
+            }
+            Band(0.48f, 0.96f, 0.85f); // 가운데
+            for (int k = 0; k < 10; k++) Band(0.96f + 0.03f + k * 0.06f, 0.062f, 0.85f * (1f - (k + 1) / 11f)); // 가장자리는 조금씩 옅게
+        }
 
         // ---------------- 화면 ----------------
 
@@ -593,15 +692,15 @@ namespace ShadowProtocol
             panel.transform.SetParent(canvasGo.transform, false);
             var prt = (RectTransform)panel.transform;
             prt.anchorMin = prt.anchorMax = new Vector2(0.5f, 1f); prt.pivot = new Vector2(0.5f, 1f);
-            prt.anchoredPosition = new Vector2(0f, -92f); prt.sizeDelta = new Vector2(820f, 210f); // 2027-01-01: 위 가운데 탐지 막대(14~80px) 아래로. 전에는 막대 글자가 창 뒤로 비쳐 겹쳐 보였다
+            prt.anchoredPosition = new Vector2(0f, -92f); prt.sizeDelta = new Vector2(820f, 172f); // 2027-01-01: 위 가운데 탐지 막대(14~80px) 아래로. 전에는 막대 글자가 창 뒤로 비쳐 겹쳐 보였다
             panel.AddComponent<Image>().color = new Color(0.04f, 0.06f, 0.08f, 0.94f);
             var accent = NewRect("Accent", panel.transform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 0f));
             accent.gameObject.AddComponent<Image>().color = new Color(0.35f, 0.95f, 0.55f, 1f);
-            title = NewText(panel.transform, 26, new Color(0.6f, 1f, 0.72f), FontStyle.Bold, new Vector2(24f, -14f), new Vector2(770f, 36f));
-            body = NewText(panel.transform, 22, Color.white, FontStyle.Normal, new Vector2(24f, -54f), new Vector2(770f, 100f));
-            checks = NewText(panel.transform, 21, new Color(0.85f, 0.9f, 0.95f), FontStyle.Normal, new Vector2(24f, -160f), new Vector2(770f, 40f));
+            title = NewText(panel.transform, 28, new Color(0.6f, 1f, 0.72f), FontStyle.Bold, new Vector2(24f, -14f), new Vector2(770f, 36f));
+            body = NewText(panel.transform, 26, Color.white, FontStyle.Normal, new Vector2(24f, -54f), new Vector2(780f, 68f));
+            checks = NewText(panel.transform, 22, new Color(0.85f, 0.9f, 0.95f), FontStyle.Normal, new Vector2(24f, -128f), new Vector2(770f, 40f));
             failLabel = NewText(canvasGo.transform, 30, new Color(1f, 0.45f, 0.4f), FontStyle.Bold, Vector2.zero, new Vector2(900f, 50f));
-            var frt = failLabel.rectTransform; frt.anchorMin = frt.anchorMax = frt.pivot = new Vector2(0.5f, 0.62f); frt.anchoredPosition = Vector2.zero; failLabel.alignment = TextAnchor.MiddleCenter;
+            var frt = failLabel.rectTransform; failLabel.transform.SetParent(panel.transform, false); frt.anchorMin = frt.anchorMax = frt.pivot = new Vector2(0f, 1f); frt.sizeDelta = new Vector2(770f, 36f); failLabel.fontSize = 24; failLabel.alignment = TextAnchor.MiddleLeft; // 2027-01-01: 화면 가운데 물체 위에 겹치던 붉은 글을 창 맨 아랫줄로
 
             // 건너뛰기: 오른쪽 아래 작게(키 + 단추)
             var sk = skipGo = new GameObject("Skip", typeof(RectTransform));
@@ -653,7 +752,16 @@ namespace ShadowProtocol
             float h = Mathf.Max(60f, body.preferredHeight);
             body.rectTransform.sizeDelta = new Vector2(770f, h);
             checks.rectTransform.anchoredPosition = new Vector2(24f, -60f - h);
-            ((RectTransform)panel.transform).sizeDelta = new Vector2(820f, 60f + h + (c.Length > 0 ? 44f : 12f));
+            baseHeight = 60f + h + (c.Length > 0 ? 44f : 12f);
+            LayoutPanel();
+        }
+
+        float baseHeight = 172f;
+        void LayoutPanel()
+        {
+            bool failOn = Time.unscaledTime < failMsgUntil;
+            ((RectTransform)panel.transform).sizeDelta = new Vector2(820f, baseHeight + (failOn ? 36f : 0f));
+            if (failLabel != null) failLabel.rectTransform.anchoredPosition = new Vector2(24f, -baseHeight + 4f);
         }
 
         static string Box(bool on, string s) => (on ? "<color=#59F273>■</color> " : "<color=#8899AA>□</color> ") + s;
@@ -664,49 +772,49 @@ namespace ShadowProtocol
             bool show = Active && gm != null && gm.Flow == GameManager.FlowState.Playing; // 일시정지 · 결과 화면 위에 겹치지 않게
             if (panel.activeSelf != show && (show || phase != Phase.Busy)) panel.SetActive(show);
             if (skipGo.activeSelf != show) skipGo.SetActive(show);
-            if (failLabel != null) failLabel.text = Time.unscaledTime < failMsgUntil ? failMsg : "";
+            if (failLabel != null) { failLabel.text = Time.unscaledTime < failMsgUntil ? failMsg : ""; LayoutPanel(); }
             if (skipFill != null) skipFill.rectTransform.sizeDelta = new Vector2(430f * Mathf.Clamp01(skipHeld), 0f);
             if (phase != Phase.Running) return;
             string head = $"기본 조작 연습  {(int)step + 1}/{Names.Length} · {Names[(int)step]}";
             switch (step)
             {
                 case Step.Move:
-                    SetText(head, "<b>WASD</b> 이동 · <b>마우스</b>로 시점 돌리기\n<b>Shift</b> 달리기(빠르지만 발소리가 크다) · <b>Space</b> 낮은 것 뛰어넘기",
+                    SetText(head, "<b>WASD</b> 이동 · <b>마우스</b> 둘러보기\n<b>Shift</b> 달리기(소리 큼) · <b>Space</b> 뛰어넘기",
                         Box(walked >= 3f, $"3m 걷기 ({Mathf.Min(walked, 3f):0.0}/3)") + "    " + Box(turned >= 60f, "시점 돌려 둘러보기"));
                     break;
                 case Step.Crouch:
-                    SetText(head, "<b>Ctrl</b> 또는 <b>C</b> 앉기 — 앉아 걸으면 발소리가 거의 나지 않고 눈에 덜 띈다.\n발밑 고리가 발소리가 퍼지는 거리다. 달리면 커진다.",
+                    SetText(head, "<b>Ctrl</b>(또는 <b>C</b>) 앉기 — 발소리가 작고 눈에 덜 띈다.\n발밑 고리 = 발소리가 닿는 거리",
                         Box(crouchWalked >= 2f, $"앉아서 2m 걷기 ({Mathf.Min(crouchWalked, 2f):0.0}/2)"));
                     break;
                 case Step.Hide:
-                    SetText(head, "앞에 연습 상대가 서 있다. 머리 위 표시: <color=#59F273>초록 순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n위쪽 막대가 다 차면 들킨다. 어두운 곳에 앉아 있으면 천천히 찬다.\n<b>바닥의 파란 고리(어두운 곳)</b>까지 앉아서 가 숨어라.",
+                    SetText(head, "앉아서 <b>파란 고리(그늘)</b>까지 가 숨어라.\n머리 위 <color=#FFD933>? 의심</color> → <color=#FF8C26>? 수색</color> → <color=#FF3333>! 경보</color> (연습은 80%에서 멈춤)",
                         Box(hideHeld >= 2f, $"고리 안에 앉아 2초 숨기 ({Mathf.Min(hideHeld, 2f):0.0}/2)"));
                     break;
                 case Step.Whistle:
-                    SetText(head, "<b>Z</b> 휘파람 — 가까운 경비가 소리 난 곳을 확인하러 온다.\n숨은 채 불러 길을 비우거나, 다가온 경비의 등 뒤를 잡는다.",
+                    SetText(head, "<b>Z</b> 휘파람 — 숨은 채 불면 경비가 소리 난 곳으로 온다.",
                         Box(false, "숨은 채 Z로 연습 상대 부르기"));
                     break;
                 case Step.Takedown:
-                    SetText(head, "연습 상대가 소리 난 곳을 살피고 자리로 돌아간다. <b>등 뒤</b>로 붙어 <b>E</b> — 등 뒤 암살.\n본편에서 암살은 <color=#FF6A5A>죽인다</color>. 죽인 수가 결말을 가른다(이 연습은 세지 않는다).",
+                    SetText(head, "상대의 <b>등 뒤</b>로 붙어 <b>E</b> — 암살.\n본편에서는 <color=#FF6A5A>죽인 수</color>가 결말을 가른다.",
                         Box(false, "등 뒤에서 E"));
                     break;
                 case Step.Drag:
                     float d = dummy != null ? Flat(dummy.transform.position - dragFrom) : 0f;
-                    SetText(head, "쓰러진 몸은 다른 경비가 보면 경보가 울린다.\n<b>F</b>로 잡아 끌고, 어두운 곳이나 상자 뒤에 놓은 뒤 <b>F</b>로 놓아라.",
+                    SetText(head, "<b>F</b>로 몸을 끌어 어두운 곳에 놓고 다시 <b>F</b>.\n다른 경비가 보면 경보가 울린다.",
                         Box(d >= 2.5f, $"2.5m 끌어 옮기기 ({Mathf.Min(d, 2.5f):0.0}/2.5)") + "    " + Box(d >= 2.5f && dummy != null && !dummy.BeingDragged, "F로 내려놓기"));
                     break;
                 case Step.Combat:
                     // 2026-12-28 Fable 10차: 과제 셋(쳐내기 → 강공격 구르기 → 숨통 끊기). 지금 할 과제의 설명만 보인다
                     string how = !combatParried
-                        ? "들키면 싸울 수 있다. 상대 머리 위가 <b>번쩍이는 순간 우클릭</b> = 쳐내기(상대가 비틀거린다).\n어려우면 <b>우클릭을 누르고 있어</b> 막아 내기 3번으로도 된다. <b>좌클릭</b> = 베기"
+                        ? "상대 머리 위 <color=#FFC205>노란 !</color> 이 번쩍일 때 <b>우클릭</b> = 쳐내기.\n또는 <b>우클릭</b> 누른 채 3번 막기 · <b>좌클릭</b> = 베기"
                         : !combatRolled
-                        ? "이제 상대가 <color=#FF5040>빨간 「!!!」 강공격</color>을 한다. 막을 수 없다 — 번쩍이면 <b>Space</b>로 굴러 피하라.\n헛친 상대는 크게 비틀거린다. 체력 아래 초록 막대는 구르기 힘(강공격 앞에서는 모자라도 구른다)"
-                        : "비틀거리는 상대에게 <b>E</b> = 숨통 끊기. 베어 쓰러뜨리면 기절만 한다.\n본편에서 숨통 끊기는 <color=#FF6A5A>죽인 수</color>에 들어간다(이 연습은 세지 않는다)";
+                        ? "<color=#FF5040>빨간 !</color> = 막을 수 없는 강공격. <b>Space</b>로 굴러라.\n왼쪽 아래 가는 막대가 구르기 힘이다."
+                        : "비틀거리는 상대에게 <b>E</b> = 숨통 끊기(<color=#FF6A5A>죽인다</color>).\n베어 쓰러뜨리면 기절만 한다.";
                     SetText(head, how,
                         Box(combatParried, $"쳐내기(또는 막기 {Mathf.Min(blocks, BlocksInsteadOfParry)}/{BlocksInsteadOfParry})") + "   " + Box(combatRolled, "강공격 굴러 피하기") + "   " + Box(combatFinished, "E 숨통 끊기"));
                     break;
                 case Step.Vision:
-                    SetText(head, "<b>Q 누르고 있기</b> — 고스트 비전: 벽 너머 경비 · 목표 · 쪽지가 빛나 보인다.\n화면의 <b>목표 표시(◆)</b>가 다음에 갈 곳이다. 던지기 · 장치는 처음 쓸 때 알려 준다.",
+                    SetText(head, "<b>Q</b> 누르고 있기 — 벽 너머 경비와 목표가 보인다.\n<b>◆</b> 표시가 다음 갈 곳이다.",
                         Box(visionHeld >= 1.2f, $"Q를 1초 넘게 누르고 있기 ({Mathf.Min(visionHeld, 1.2f):0.0}/1.2)"));
                     break;
             }

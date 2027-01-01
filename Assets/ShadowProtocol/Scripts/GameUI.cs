@@ -30,7 +30,7 @@ namespace ShadowProtocol
         public MakingOfGallery gallery;
 
         static readonly Color Accent = new Color(0.35f, 0.85f, 1f);
-        static readonly Color PanelColor = new Color(0.02f, 0.035f, 0.055f, 0.975f);
+        static readonly Color PanelColor = new Color(0.02f, 0.035f, 0.055f, 0.975f), SolidPanel = new Color(0.02f, 0.035f, 0.055f, 1f);
         static readonly Color ButtonColor = new Color(0.1f, 0.18f, 0.24f, 0.95f);
 
         Font font;
@@ -43,6 +43,7 @@ namespace ShadowProtocol
         Image hpFill, blockFill, blockBack, dodgeFill, dodgeBack;
         GameObject hpFrame;
         const float HpBarWidth = 296f, GaugeWidth = 500f;
+        static readonly Color HpIvory = new Color(0.92f, 0.89f, 0.80f), HpDanger = new Color(0.80f, 0.34f, 0.29f), HpGuard = new Color(0.62f, 0.72f, 0.80f), HpDodge = new Color(0.66f, 0.64f, 0.56f);
         Text hpLabel, hpNote;
         Text gaugeLabel, objectiveText, statusText, throwText, promptText, bannerText, radioText, tutorialText;
         CanvasGroup bannerGroup, radioGroup, tutorialGroup, storyGroup;
@@ -268,7 +269,7 @@ namespace ShadowProtocol
             tutorialText.text = text;
             // 2026-12-21: 글자를 22px로 키운 만큼 글 길이에 맞춰 상자 높이를 늘린다(왼쪽 위에 붙어 있어 아래로만 자란다)
             tutorialText.rectTransform.sizeDelta = new Vector2(670f, 60f);
-            float th = Mathf.Max(60f, Mathf.Ceil(tutorialText.preferredHeight) + 14f);
+            float th = Mathf.Max(60f, Mathf.Ceil(tutorialText.preferredHeight) + 30f); // 2027-01-01 「아랫줄이 잘림」: 위아래 여백 7 → 15
             tutorialText.rectTransform.sizeDelta = new Vector2(670f, th);
             tutorialRt.sizeDelta = new Vector2(700f, th + 6f);
             tutAccentRt.sizeDelta = new Vector2(6f, th + 6f);
@@ -419,15 +420,17 @@ namespace ShadowProtocol
         }
 
         Image[] spotEdges;
-        const float SpotEdgeWidth = 22f;
+        const float SpotEdgeWidth = 14f;
         /// <summary>시험 기록용: 테두리 경고가 켜져 있는가</summary>
         public bool SpotEdgeOn => spotEdges != null && spotEdges[0] != null && spotEdges[0].gameObject.activeSelf;
         void UpdateSpotEdges()
         {
             if (spotEdges == null) return;
             bool on = false;
-            foreach (var g in GuardAI.All) if (g != null && g.SpotWarning) { on = true; break; }
-            float a = on ? 0.45f + 0.3f * Mathf.Sin(Time.unscaledTime * 18f) : 0f;
+            foreach (var g in GuardAI.All) if (g != null && g.SpotWarning && g.CanSeePlayer) { on = true; break; }
+            // 2027-01-01 「경보 · 전투 중에도 화면 테두리 붉은 띠가 켜져 있음」: 「곧 들킨다」 경고라 이미 들킨 뒤에는 끈다
+            if (on && ((PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) || GuardAI.AnyAlerted)) on = false;
+            float a = on ? 0.35f + 0.25f * Mathf.Sin(Time.unscaledTime * 18f) : 0f;
             foreach (var e in spotEdges)
             {
                 if (e == null) continue;
@@ -545,6 +548,8 @@ namespace ShadowProtocol
                 if (parkour == null) parkour = tools.GetComponent<ParkourController>();
                 // 이야기 카드(기록 공개 등)가 떠 있는 동안은 행동 안내를 숨겨 카드·첫마디 자막과 겹치지 않게 한다(2026-12-11). 쪽지 카드가 떠 있는 동안은 그 쪽지의 「살펴보기」만 숨긴다(카드가 그 글을 반쯤 덮었다)
                 promptText.text = (storyTimer > 0.3f && !missionUp) || (noteAge >= 0f && tools.Prompt != null && tools.Prompt.EndsWith(notePlace.text + " 살펴보기")) ? "" : tools.Prompt ?? (parkour != null ? parkour.Prompt : null) ?? "";
+                // 2027-01-01: 연습 중에는 「[F] 내려놓기」가 연습 창 · 목표 표시와 겹쳤다 → 화면 가운데 오른쪽 빈 곳으로
+                promptText.rectTransform.anchoredPosition = TutorialStage.Active ? new Vector2(520f, -640f) : new Vector2(0f, -196f);
             }
 
             var pc = PlayerCombat.Instance;
@@ -561,8 +566,8 @@ namespace ShadowProtocol
             if (pc != null)
             {
                 hpFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * pc.Health01, hpFill.rectTransform.sizeDelta.y);
-                hpFill.color =Color.Lerp(new Color(1f, 0.3f, 0.25f), new Color(0.4f, 1f, 0.6f), pc.Health01);
-                hpLabel.text = !pc.InCombat && gunOnMe ? "<color=#FF6050>총구</color>" : pc.InCombat ? (pc.BlockBroken ? "<color=#FF6050>깨짐</color>" : pc.Blocking ? "<color=#9FD8FF>막기</color>" : "<color=#FF6050>전투</color>") : "체력";
+                hpFill.color = Color.Lerp(HpDanger, HpIvory, Mathf.InverseLerp(0.25f, 0.4f, pc.Health01));
+                hpLabel.text = !pc.InCombat && gunOnMe ? "<color=#D9776A>총구</color>" : pc.InCombat ? (pc.BlockBroken ? "<color=#D9776A>깨짐</color>" : pc.Blocking ? "<color=#AFC3D2>막기</color>" : "<color=#D9776A>전투</color>") : "체력";
                 if (hpNote != null)
                 {
                     float cap = Mathf.Min(CombatSettings.Current.playerHealth, CombatSettings.Current.regenMax);
@@ -575,16 +580,16 @@ namespace ShadowProtocol
                 {
                     blockFill.gameObject.SetActive(showBlock); blockBack.gameObject.SetActive(showBlock);
                     float bs = pc.BlockBroken ? 0f : pc.BlockStamina01;
-                    blockFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * bs, 5f);
-                    blockFill.color = bs < 0.35f ? new Color(1f, 0.45f, 0.3f) : new Color(0.6f, 0.85f, 1f);
+                    blockFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * bs, 3f);
+                    blockFill.color = bs < 0.35f ? HpDanger : HpGuard;
                 }
                 if (dodgeFill != null)
                 {
                     bool showDodge = pc.InCombat && pc.DodgeStamina01 < 0.999f;
                     dodgeFill.gameObject.SetActive(showDodge); dodgeBack.gameObject.SetActive(showDodge);
                     float ds = pc.DodgeStamina01;
-                    dodgeFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * ds, 3f);
-                    dodgeFill.color = ds < CombatSettings.Current.dodgeStaminaCost - 0.001f ? new Color(1f, 0.45f, 0.3f) : new Color(0.75f, 1f, 0.7f);
+                    dodgeFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * ds, 2f);
+                    dodgeFill.color = ds < CombatSettings.Current.dodgeStaminaCost - 0.001f ? HpDanger : HpDodge;
                 }
             }
 
@@ -593,7 +598,7 @@ namespace ShadowProtocol
             UpdateHurtDir();
 
             string banner = gm.Banner;
-            bannerGroup.alpha = string.IsNullOrEmpty(banner) ? 0f : Mathf.Clamp01(gm.BannerTimer / 0.4f);
+            bannerGroup.alpha = string.IsNullOrEmpty(banner) ? 0f : Mathf.Clamp01(gm.BannerTimer / 0.15f);
             if (!string.IsNullOrEmpty(banner) && bannerText.text != banner)
             {
                 bannerText.text = banner;
@@ -602,6 +607,8 @@ namespace ShadowProtocol
                 // 2026-12-22: 긴 알림(「기록 회수! … 탈출하라」)이 두 줄로 꺾여 아래 상자에 붙었다 → 한 줄이 되게 넓히되 오른쪽 끝은 지도 칸(왼쪽끝 x=1542) 앞에서 멈춘다(넓을수록 왼쪽으로 민다)
                 bannerRt.anchoredPosition = new Vector2(-Mathf.Max(0f, (bannerRt.sizeDelta.x - 1140f) * 0.5f), bannerRt.anchoredPosition.y);
             }
+            // 2027-01-01 감독(재미 검수 사진 10_2): 연습 3단계 창 뒤로 「발각! …」 띠 글자가 비침 → 연습 창(위 92px, 높이 210)이 떠 있는 동안 띠를 창 아래로 내린다
+            bannerRt.anchoredPosition = new Vector2(bannerRt.anchoredPosition.x, TutorialStage.Active ? -(TutorialStage.PanelBottom + 14f) : -94f);
 
             if (storyTimer > 0f && !missionUp) storyTimer -= dt;
             storyGroup.alpha = missionUp ? 0f : Mathf.Clamp01(storyTimer / 0.8f);
@@ -623,7 +630,7 @@ namespace ShadowProtocol
             // 2026-12-11: 이야기 카드(프롤로그 등)가 떠 있는 동안은 도움말을 미룬다 — 카드 왼쪽 아래와 겹쳤다. 시간도 멈춰 카드가 걷히면 온전히 보인다
             bool cardUp = storyTimer > 0.3f || missionUp;
             if (tutorialTimer > 0f && !cardUp) tutorialTimer -= dt;
-            if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = Mathf.Min(tutorialTimer, 0.5f); // 전투 중엔 잠입 도움말을 걷는다
+            if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) tutorialTimer = 0f; // 전투 중엔 잠입 도움말을 바로 걷는다(옅어지며 남은 상자가 글자 · 배경과 겹쳐 보였다)
             if (Chapters.ChapterObjective.AnyBusy) cardUp = true; // 기록판 · 열쇠함을 들여다보는 동안
             tutorialGroup.alpha = cardUp ? 0f : Mathf.Clamp01(tutorialTimer / 0.5f);
 
@@ -795,6 +802,7 @@ namespace ShadowProtocol
         {
             var cam = Camera.main;
             if (cam == null || player == null || gm.CurrentResult != GameManager.Result.Playing || gm.ChoiceOpen || PuzzleOpen || Chapters.ChapterObjective.AnyBusy
+                || (TutorialStage.Active && TutorialStage.StepNo != 8) // 2027-01-01: 연습 중 목표 표시는 설명하는 8단계(고스트 비전 · 목표)에서만
                 || (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat && !ThirdPersonCamera.TopDownNow)) // 2026-12-25 Fable 2차 10번 「전투 중 목표 표시 숨김」 — 7차 6번(34_1): 작전 보기(위에서 보기)에서는 전투 중에도 늘 보인다
             {
                 goalMarkerGroup.alpha = 0f;
@@ -936,7 +944,7 @@ namespace ShadowProtocol
         bool HurtSpotFree(float ang, int i)
         {
             Vector2 p = HurtSpot(ang, i); Rect all = root.rect;
-            const float half = 24f;
+            const float half = 48f; // 2027-01-01: 24에서는 ◀가 「!」에 붙어 한 덩어리로 보였다
             return !GuardStatusIndicator.Blocks(new Rect(0.5f + (p.x - half) / all.width, 0.5f + (p.y - half) / all.height, half * 2f / all.width, half * 2f / all.height));
         }
         void UpdateHurtDir()
@@ -981,6 +989,7 @@ namespace ShadowProtocol
                     msg = (g.State == GuardState.Alert ? "! 뒤에서 경비가 쫓아온다  " : "? 뒤에 경비가 있다  ") + $"{m:0}m";
                 }
             }
+            if (finBar != null && finBar.activeSelf) msg = ""; // 한 번에 하나: 숨통 끊기 막대가 먼저
             if (behindWarn.text != msg) behindWarn.text = msg;
             behindWarnBg.enabled = msg.Length > 0;
             if (msg.Length > 0) behindWarnBg.rectTransform.sizeDelta = new Vector2(behindWarn.preferredWidth + 36f, 38f);
@@ -1095,6 +1104,7 @@ namespace ShadowProtocol
         // 화면 가장자리 점을 구한 뒤, HUD 칸과 겹치면 가장 적게 움직이는 쪽(위·아래·옆)으로 밀어낸다.
         // 표시 크기: 가운데 기준 좌우 35, 위 24, 아래 46(거리 글자) + 여유 4
         const float IndSide = 39f, IndUp = 28f, IndDown = 50f;
+        const float EdgeTop = 40f, EdgeBottom = 56f; // 2027-01-01: 아래 가장자리에서 거리 글자(가운데 아래 46)가 화면 밖으로 잘렸다
         readonly List<Rect> hudRects = new List<Rect>();
         readonly List<string> hudRectNames = new List<string>();
         static readonly Vector3[] rectCorners = new Vector3[4];
@@ -1123,15 +1133,16 @@ namespace ShadowProtocol
                 if (!hit) break;
             }
             p.x = Mathf.Clamp(p.x, -half.x + 40f, half.x - 40f);
-            p.y = Mathf.Clamp(p.y, -half.y + 40f, half.y - 40f);
+            p.y = Mathf.Clamp(p.y, -half.y + EdgeBottom, half.y - EdgeTop);
             return p;
         }
 
         static Vector2 EdgePoint(Vector2 local, Vector2 half)
         {
             const float margin = 40f;
-            float k = Mathf.Min((half.x - margin) / Mathf.Max(Mathf.Abs(local.x), 0.001f), (half.y - margin) / Mathf.Max(Mathf.Abs(local.y), 0.001f));
-            return local * k;
+            const float mid = (EdgeBottom - EdgeTop) * 0.5f, ym = (EdgeBottom + EdgeTop) * 0.5f;
+            float k = Mathf.Min((half.x - margin) / Mathf.Max(Mathf.Abs(local.x), 0.001f), (half.y - ym) / Mathf.Max(Mathf.Abs(local.y), 0.001f));
+            return local * k + new Vector2(0f, mid);
         }
 
         List<Rect> HudRects()
@@ -1171,14 +1182,15 @@ namespace ShadowProtocol
         {
             if (!HitsAny(p, rects)) return p;
             const float margin = 40f;
-            float hx = half.x - margin, hy = half.y - margin;
+            float hx = half.x - margin, hy = half.y - (EdgeBottom + EdgeTop) * 0.5f;
+            var mid = new Vector2(0f, (EdgeBottom - EdgeTop) * 0.5f);
             float per = 4f * (hx + hy);
-            float t0 = RingParam(p, hx, hy);
+            float t0 = RingParam(p - mid, hx, hy);
             for (float s = 8f; s <= per * 0.5f; s += 8f)
             {
-                var a = RingPoint(t0 + s, hx, hy, per);
+                var a = RingPoint(t0 + s, hx, hy, per) + mid;
                 if (!HitsAny(a, rects)) return a;
-                var b = RingPoint(t0 - s, hx, hy, per);
+                var b = RingPoint(t0 - s, hx, hy, per) + mid;
                 if (!HitsAny(b, rects)) return b;
             }
             return p;
@@ -1592,30 +1604,30 @@ namespace ShadowProtocol
             Vector2 top = new Vector2(0.5f, 1f), mid = new Vector2(0.5f, 0.5f);
 
             // 탐지 게이지(위 가운데)
-            gaugeFrameRt = Panel("GaugeFrame", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(GaugeWidth + 20f, 66f), PanelColor).rectTransform;
+            gaugeFrameRt = Panel("GaugeFrame", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(GaugeWidth + 20f, 66f), SolidPanel).rectTransform; // 2027-01-01 「탐지 막대 안 흐린 얼룩」 = 뒤의 밝은 창문이 비친 것 → 불투명
             Panel("GaugeBack", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(GaugeWidth, 14f), new Color(0.045f, 0.06f, 0.075f, 1f));
             gaugeFill = Panel("GaugeFill", h, top, new Vector2(0f, 1f), new Vector2(-GaugeWidth * 0.5f, -24f), new Vector2(0f, 14f), GuardAI.ColorFor(GuardState.Patrol));
             gaugeFillRect = gaugeFill.rectTransform;
             gaugeLabel = Label(h, "탐지 0%", 26, Color.white, TextAnchor.MiddleCenter, top, new Vector2(0.5f, 1f), new Vector2(0f, -41f), new Vector2(GaugeWidth, 34f));
 
             // 배너(토스트)
-            var bannerBg = Panel("Banner", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -88f), new Vector2(900f, 54f), PanelColor);
+            var bannerBg = Panel("Banner", h, top, new Vector2(0.5f, 1f), new Vector2(0f, -94f), new Vector2(900f, 54f), SolidPanel);
             bannerRt = bannerBg.rectTransform;
             bannerGroup = bannerBg.gameObject.AddComponent<CanvasGroup>();
             bannerGroup.alpha = 0f;
             bannerText = Label(bannerBg.transform, "", 26, new Color(0.55f, 1f, 0.75f), TextAnchor.MiddleCenter, mid, mid, Vector2.zero, new Vector2(880f, 44f));
 
             // 숨통 끊기 남은 시간 막대(화면 가운데 아래): 쳐내거나 베어 무너진 경비가 있는 동안만
-            var finBack = Panel("FinisherBar", h, mid, mid, new Vector2(0f, -150f), new Vector2(FinBarWidth + 8f, 40f), PanelColor);
+            var finBack = Panel("FinisherBar", h, mid, mid, new Vector2(440f, -110f), new Vector2(FinBarWidth + 8f, 40f), PanelColor); // 2027-01-01 「안내 띠가 주인공 위에 쌓임」: 화면 가운데 → 오른쪽 옆
             finBar = finBack.gameObject;
             Label(finBack.transform, "<color=#FF7060>[E]</color> 숨통 끊기", 20, Color.white, TextAnchor.MiddleCenter, mid, mid, new Vector2(0f, 7f), new Vector2(FinBarWidth, 24f));
             var finFill = Panel("FinisherFill", finBack.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(4f, 4f), new Vector2(FinBarWidth, 8f), new Color(1f, 0.44f, 0.38f, 1f));
             finFillRt = finFill.rectTransform;
             finBar.SetActive(false);
             // 뒤에서 다가오는 경비 경고(화면 가운데 아래)
-            behindWarnBg = Panel("BehindWarnBg", h, mid, mid, new Vector2(0f, -205f), new Vector2(360f, 38f), PanelColor);
+            behindWarnBg = Panel("BehindWarnBg", h, mid, mid, new Vector2(480f, -170f), new Vector2(360f, 38f), PanelColor);
             behindWarnBg.enabled = false;
-            behindWarn = Label(h, "", 24, new Color(1f, 0.45f, 0.3f), TextAnchor.MiddleCenter, mid, mid, new Vector2(0f, -205f), new Vector2(520f, 34f), FontStyle.Bold);
+            behindWarn = Label(h, "", 24, new Color(1f, 0.45f, 0.3f), TextAnchor.MiddleCenter, mid, mid, new Vector2(480f, -170f), new Vector2(520f, 34f), FontStyle.Bold);
             // 2026-12-27 Fable 9차 4번 「이유 없는 피해」: 맞은 쪽을 가리키는 빨간 표시(화면 가운데 둘레, 1.2초)
             hurtDir = Label(h, "", 46, new Color(1f, 0.25f, 0.2f), TextAnchor.MiddleCenter, mid, mid, Vector2.zero, new Vector2(80f, 60f), FontStyle.Bold);
 
@@ -1660,10 +1672,10 @@ namespace ShadowProtocol
             }
 
             // 체력(상태 위, 전투 중이거나 다쳤을 때만)
-            var hpBg = Panel("HealthFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 124f), new Vector2(420f, 32f), PanelColor);
+            var hpBg = Panel("HealthFrame", h, Vector2.zero, Vector2.zero, new Vector2(16f, 124f), new Vector2(420f, 30f), PanelColor); // 2027-01-01 사용자 「체력바도 너무 촌스러우니까」: 굵은 초록 막대 → 얇은 상아색 막대(낮을 때만 옅은 붉은색), 경비 머리 위 칸 막대와 같은 색
             hpFrame = hpBg.gameObject;
-            Panel("HealthBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(1f, 1f, 1f, 0.12f));
-            hpFill = Panel("HealthFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 14f), new Color(0.4f, 1f, 0.6f));
+            Panel("HealthBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 6f), new Color(1f, 1f, 1f, 0.1f));
+            hpFill = Panel("HealthFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, 0f), new Vector2(HpBarWidth, 6f), HpIvory);
             hpLabel = Label(hpBg.transform, "", 24, Color.white, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(96f, 32f), FontStyle.Bold);
             // 2026-12-27 Fable 9차 8번 「체력이 전투 밖에서 60%까지만 회복(표시가 없음)」: 회복 상한에 닿으면 막대 빈 칸에 짧은 설명
             // 2026-12-27 1차 실행판 확인 1/33_2 「쉬어도 60%까지 글씨가 너무 작음」: 막대 안 16 → 막대 칸 오른쪽 바깥에 24 굵게 + 어두운 테두리(밝은 바닥 위에서도 읽히게)
@@ -1671,11 +1683,11 @@ namespace ShadowProtocol
             hpNote.horizontalOverflow = HorizontalWrapMode.Overflow;
             { var ol = hpNote.gameObject.AddComponent<Outline>(); ol.effectColor = new Color(0f, 0f, 0f, 0.85f); ol.effectDistance = new Vector2(1.5f, -1.5f); }
             // 2026-12-27 Fable 9차 3번: 막기 버티기 막대(체력 막대 바로 아래, 막는 중이거나 덜 찼을 때만)
-            blockBack = Panel("BlockBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -11f), new Vector2(HpBarWidth, 5f), new Color(1f, 1f, 1f, 0.1f));
-            blockFill = Panel("BlockFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -11f), new Vector2(HpBarWidth, 5f), new Color(0.6f, 0.85f, 1f));
+            blockBack = Panel("BlockBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -8f), new Vector2(HpBarWidth, 3f), new Color(1f, 1f, 1f, 0.07f));
+            blockFill = Panel("BlockFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -8f), new Vector2(HpBarWidth, 3f), HpGuard);
             // 2026-12-28 Fable 10차: 구르기 게이지 막대(막기 막대 아래, 전투 중 덜 찼을 때만). 한 번 구를 몫 아래면 붉게
-            dodgeBack = Panel("DodgeBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -15.5f), new Vector2(HpBarWidth, 3f), new Color(1f, 1f, 1f, 0.1f));
-            dodgeFill = Panel("DodgeFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -15.5f), new Vector2(HpBarWidth, 3f), new Color(0.75f, 1f, 0.7f));
+            dodgeBack = Panel("DodgeBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -12f), new Vector2(HpBarWidth, 2f), new Color(1f, 1f, 1f, 0.07f));
+            dodgeFill = Panel("DodgeFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -12f), new Vector2(HpBarWidth, 2f), HpDodge);
 
             // 안내 문구·무전 자막(아래 가운데)
             // 2026-12-12: 무전 자막 아래끝 132 → 158. 전투 체력 칸(16~436, 104~148)과 자막 상자 왼쪽 아래가 겹쳤다. 안내 문구도 그만큼 올린다
@@ -1726,7 +1738,7 @@ namespace ShadowProtocol
             choiceWin.SetActive(false);
 
             // 도움말(왼쪽 가운데)
-            var tutBg = Panel("Tutorial", h, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -156f), new Vector2(700f, 130f), new Color(0.02f, 0.05f, 0.075f, 0.975f));
+            var tutBg = Panel("Tutorial", h, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -156f), new Vector2(700f, 130f), new Color(0.02f, 0.05f, 0.075f, 1f)); // 2027-01-01: 뒤 불빛이 글자 위 붉은 줄처럼 비쳤다 → 불투명
             tutorialRt = tutBg.rectTransform;
             tutorialGroup = tutBg.gameObject.AddComponent<CanvasGroup>();
             tutorialGroup.alpha = 0f;

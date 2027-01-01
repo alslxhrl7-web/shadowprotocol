@@ -103,15 +103,15 @@ namespace ShadowProtocol
             if (PlayerBehaviorLog.Attempts <= 1) { StartCoroutine(FaceIntro()); StartCoroutine(Prologue()); }
             var night = Chapters.ChapterRunner.Active;
             if (!Chapters.ChapterRunner.FromMenu)
-                StartCoroutine(Lines("intro", 7.5f,
+                StartCoroutine(Lines("intro", 4f, // 2027-01-01: 아르고스 「야간 경계 시작」을 작전 시작 직후 첫 줄로(전에는 마더 두 줄 뒤라 첫 암살 뒤에 나왔다)
+                    (DutyLineMark, 4.5f),
                     (Mother + "7번 창고 앞이지? 거기가 그 야드야. 아침 9시 전에 기록 가져와.", 5f),
-                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
-                    (DutyLineMark, 4.5f)));
+                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f)));
             else if (night == Chapters.ChapterId.Night1Yard)
-                StartCoroutine(Lines("intro", 7.5f,
+                StartCoroutine(Lines("intro", 4f, // 2027-01-01: 아르고스 「야간 경계 시작」을 작전 시작 직후 첫 줄로(전에는 마더 두 줄 뒤라 첫 암살 뒤에 나왔다)
+                    (DutyLineMark, 4.5f),
                     (Mother + "부두 끝이지? 저 크레인들 너머가 그 야드야. 오늘은 보기만 해.", 5f),
-                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f),
-                    (DutyLineMark, 4.5f)));
+                    (Mother + "경비조는 그날 밤 그대로야. 돈 받고 입 닫은 놈들. 길을 막으면… 네가 정해.", 5.5f)));
             else if (night == Chapters.ChapterId.Night2Hall)
                 StartCoroutine(Lines("intro", 7.5f,
                     (Mother + "하역문 앞이지? 오늘은 안이야. 경비실 사물함, 본만 떠.", 5f),
@@ -402,7 +402,7 @@ namespace ShadowProtocol
             {
                 if (i > 0) yield return new WaitForSeconds(SubtitleGap);
                 // 2026-12-27: 조작 연습(TutorialStage) 동안에는 본편 무전 · 이야기 대사를 내지 않는다. 연습이 끝나고 한 숨 뒤에 이어 말한다
-                if (TutorialStage.Active) { while (TutorialStage.Active) yield return null; yield return new WaitForSeconds(1.5f); }
+                if (TutorialStage.Active || TutorialStage.Pending) { while (TutorialStage.Active || TutorialStage.Pending) yield return null; yield return new WaitForSeconds(1.5f); } // 2027-01-01: 연습을 정하는 동안에도 기다린다(「야간 경계 시작」이 연습 앞에 나왔다)
                 string text = lines[i].text;
                 if (text == DutyLineMark)
                 {   // 2026-12-27 사용자 "실제 숫자로 바꿔": 그 밤에 실제로 나와 있는 경비를 말하는 순간에 센다(조작 연습 중에는 실제 경비가 꺼져 있으니 끝난 뒤에)

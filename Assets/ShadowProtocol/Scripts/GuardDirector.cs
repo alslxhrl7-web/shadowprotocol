@@ -529,6 +529,9 @@ namespace ShadowProtocol
             Log($"퍼즐 사용: {label} (누적 {PlayerBehaviorLog.Uses(id)}회)");
         }
 
+        /// <summary>연습에서 울린 경보를 지운다</summary>
+        public void TutorialClearAlarm() { AlarmUntil = 0f; alertEpisode = false; calmTimer = 0f; }
+
         /// <summary>보안 장치 경보(레이저 등): 사이렌 + 무전 자막</summary>
         public void RaiseAlarm(Vector3 pos, string radio)
         {

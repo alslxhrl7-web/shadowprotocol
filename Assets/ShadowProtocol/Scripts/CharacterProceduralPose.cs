@@ -3056,7 +3056,8 @@ namespace ShadowProtocol
             a = Mathf.Lerp(a, hitFace - faceP, hw);
             a = Mathf.Clamp(a, -gazeMaxDrop, gazeMaxLift);
             // 클립이 매 프레임 자세를 새로 쓰므로 목표는 매번 새로 잰다. 든 각만 부드럽게 따라가 떨림을 막는다(약 0.08초)
-            float follow = hitEnv > 0.05f ? 28f : 12f; // 맞는 클립은 0.1초 만에 고개를 꺾는다(2026-12-29 짝 사진: 0.08초 따라가기로는 반만 따라감)
+            bool swinging = pc.Attacking; // 2027-01-01 Fable 12차: 베는 순간 클립이 고개를 빠르게 돌려 얼굴이 카메라를 봤다 → 휘두르는 동안은 보정을 바로 따라가고 윗가슴도 더 돌린다
+            float follow = swinging ? 60f : hitEnv > 0.05f ? 28f : 12f; // 맞는 클립은 0.1초 만에 고개를 꺾는다(2026-12-29 짝 사진: 0.08초 따라가기로는 반만 따라감)
             gazeLift = Mathf.Lerp(gazeLift, a, Mathf.Max(1f - Mathf.Exp(-follow * dt), hw)); // 맞는 정점에서는 바로(매 프레임 클립 자세에서 새로 재므로 되먹임 없음)
             float lift = gazeLift * Mathf.Max(Mathf.SmoothStep(0f, 1f, gazeW), hw);
             Transform gc2 = upperChest != null ? upperChest : chest;
@@ -3081,7 +3082,7 @@ namespace ShadowProtocol
                     float yc = gazeYaw * Mathf.Max(Mathf.SmoothStep(0f, 1f, gazeW), hw);
                     if (Mathf.Abs(yc) >= 0.01f)
                     {
-                        if (neck != null && gc2 != null) { float cm = GazeYawChestMax * (1f - 0.5f * hw); float yc2 = Mathf.Clamp(yc * 0.2f, -cm, cm); Rotate(gc2, up, yc2); Rotate(neck, up, yc * GazeYawNeckShare); Rotate(head, up, yc - yc2 - yc * GazeYawNeckShare); }
+                        if (neck != null && gc2 != null) { float cm = swinging ? 35f : GazeYawChestMax * (1f - 0.5f * hw); float yc2 = Mathf.Clamp(yc * (swinging ? 0.45f : 0.2f), -cm, cm); Rotate(gc2, up, yc2); Rotate(neck, up, yc * GazeYawNeckShare); Rotate(head, up, yc - yc2 - yc * GazeYawNeckShare); }
                         else if (neck != null) { Rotate(neck, up, yc * 0.5f); Rotate(head, up, yc * 0.5f); }
                         else Rotate(head, up, yc);
                         GazeYawNow = yc;

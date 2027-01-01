@@ -34,7 +34,7 @@ namespace ShadowProtocol
         Material orbMat;
         Material barMat;
         Vector3 labelBaseScale = Vector3.one;
-        const float LabelBright = 0.45f; // 2026-12-26 Fable 6차 4번: 0.6 → 0.45(밝기 낮춤)
+        const float LabelBright = 0.75f; /* 2027-01-01: 0.45는 붉은 컨테이너 앞에서 빨간 「!」가 묻혔다 */ // 2026-12-26 Fable 6차 4번: 0.6 → 0.45(밝기 낮춤)
 
         void Start()
         {
@@ -43,7 +43,6 @@ namespace ShadowProtocol
             if (orb != null) orbMat = orb.material;
             if (barRenderer != null) barMat = barRenderer.material;
             if (label != null) labelBaseScale = label.transform.localScale;
-            MakeQuad();
         }
 
         void LateUpdate()
@@ -52,13 +51,26 @@ namespace ShadowProtocol
             if (cam == null) cam = Camera.main;
             RestoreStack();
 
+            // 2027-01-01: 결과 · 브리핑 · 멈춤 창 뒤로 경비 머리 위 막대 · 「!」가 비쳤다 → 플레이 중이 아니면 모두 숨긴다
+            if (GameManager.Instance != null && GameManager.Instance.Flow != GameManager.FlowState.Playing)
+            {
+                if (label != null) label.text = "";
+                SyncOutline();
+                HideBar();
+                if (orb != null) orb.enabled = false;
+                if (bar != null) bar.gameObject.SetActive(false);
+                if (postureBar != null) postureBar.gameObject.SetActive(false);
+                if (barBack != null) barBack.gameObject.SetActive(false);
+                return;
+            }
+
             if (guard.IsKnockedOut)
             {
                 // 쓰러진 경비(기절·죽음): 머리 위 표시는 아무것도 띄우지 않는다.
                 // 2026-12-14 사용자 지시 "zzz표현도 없애 그냥 피좀 나와서 19받는걸로": Zz·회색 구슬을 없애고 몸 아래 피 웅덩이로 보인다.
                 if (label != null) label.text = "";
                 SyncOutline();
-                HidePlates();
+                HideBar();
                 if (orb != null) orb.enabled = false;
                 if (bar != null) bar.gameObject.SetActive(false);
                 // 2026-12-26 Fable 4차 4번 「숨통 끊기 뒤 분홍 막대 · 검은 빈 막대가 허공에 남음」: 자세 막대 · 체력 바탕도 숨긴다
@@ -80,7 +92,7 @@ namespace ShadowProtocol
                 switch (s)
                 {
                     case GuardState.Suspicious: text = "?"; break;
-                    case GuardState.Search: text = "??"; break;
+                    case GuardState.Search: text = "?"; break; // 2027-01-01: 표시는 글자 하나, 단계는 색(의심 노랑 · 수색 주황 · 경보 빨강)
                     case GuardState.Alert: text = "!"; break;
                     default: text = guard.Suspicion > 0.02f ? "?" : ""; break;
                 }
@@ -91,10 +103,10 @@ namespace ShadowProtocol
                 bool signal = windup && guard.Combat.ParrySignal;
                 // 2026-12-27 1차 실행판 확인 1/28_6 · 2/3_5 「예고 !!가 흰빛 · 크림색」: 쳐내기 신호가 노랑 ↔ 흰색으로 깜박여 밤 노출에서 크림색으로 보였고 강공격 「!!!」와 헷갈렸다
                 // → 쳐내기 「!!」는 진한 노랑(흰색 섞지 않음), 강공격 「!!!」는 진한 빨강 ↔ 조금 밝은 빨강(분홍 · 흰빛 없이)
-                if (windup) { text = signal ? "!!" : "!"; c = signal ? new Color(1f, 0.76f, 0.02f) : new Color(1f, 0.5f, 0.3f); }
+                if (windup) { text = "!"; c = signal ? new Color(1f, 0.76f, 0.02f) : new Color(1f, 0.5f, 0.3f); }
                 // 2026-12-27 Fable 9차 3번: 강공격 예고는 빨간 「!!!」(막기 · 쳐내기 안 됨 → 구르기)
                 bool heavySig = windup && guard.Combat.HeavySignal;
-                if (heavySig) { text = "!!!"; c = Color.Lerp(new Color(1f, 0.04f, 0.02f), new Color(1f, 0.22f, 0.12f), 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); signal = true; }
+                if (heavySig) { text = "!"; c = Color.Lerp(new Color(1f, 0.04f, 0.02f), new Color(1f, 0.22f, 0.12f), 0.5f + 0.5f * Mathf.Sin(Time.time * cs.windupBlinkSpeed)); signal = true; }
                 // 2026-12-13 사용자 지시: 등 뒤에 들어서면 바로 머리 위에 암살 키를 띄운다(화면 아래 안내와 함께)
                 if (tools == null) tools = FindAnyObjectByType<PlayerTools>();
                 bool mark = !fight && tools != null && (tools.TakedownTarget == guard || (tools.TakedownTarget == null && tools.AirTarget == guard));
@@ -103,61 +115,166 @@ namespace ShadowProtocol
                 if (mark) { text = "▼"; c = new Color(1f, 0.92f, 0.5f); }
                 bool finish = fight && PlayerCombat.Instance != null && PlayerCombat.Instance.FinisherTarget == guard.Combat;
                 if (finish) { text = "▼"; c = new Color(1f, 0.42f, 0.36f); mark = true; }
+                // 2026-12-29 사용자 「느낌표는 잠깐 나타났다가 사라지는 걸로」: 단계 「?」 · 「!」는 단계가 올라간 순간만 잠깐(싸움 예고 · 암살 표시는 그대로)
+                float flash = MarkFlash(s);
+                bool stateMark = !windup && !mark && text.Length > 0;
+                markFade = stateMark ? Mathf.Clamp01(flash / MarkFadeSeconds) : 1f;
+                if (stateMark && flash <= 0f) text = "";
                 SetLabelFont(text);
                 label.text = text;
+                parryMark = signal && !heavySig; signalMark = signal;
                 // 2026-12-26 Fable 5차 8번 「막대 위 원뿔 도형이 무엇인지 모름」: 밤 화면 노출에서 빛나지 않는 글자가 번져 「!」가 원뿔처럼 뭉개졌다 → 밝기를 낮춰 모양이 남게
                 // 2026-12-29 Fable 3차 「! 대비 1.9:1」: 빨강 예고 · 경보는 같은 빨강 계열에서 초록 · 파랑만 낮춰 진하게
                 float deep = text.Length > 0 && text[0] == '!' && (heavySig || !signal) ? 0.45f : 1f;
                 label.color = new Color(c.r * LabelBright, c.g * LabelBright * deep, c.b * LabelBright * deep, 1f);
-                float pulse = mark ? 1.15f + 0.1f * Mathf.Sin(Time.time * 9f) : signal ? 1.7f : windup ? cs.windupLabelScale :s == GuardState.Alert ? 1f + 0.15f * Mathf.Sin(Time.time * 12f) : 1f;
-                float grow = fight || mark ? 1f : 0.8f + 0.5f * guard.Suspicion; // 전투 중엔 의심 배율을 빼서 !!가 화면을 가리지 않게
-                label.transform.localScale = labelBaseScale * grow * pulse;
+                // 2027-01-01 사용자 「적당한 크기」: 글자 높이를 화면 픽셀로 정한다(SizeMark). 여기 값은 강조 배율만
+                markEmph = mark ? 1f + 0.08f * Mathf.Sin(Time.time * 9f) : signal ? 1.2f : windup ? 1.1f : s == GuardState.Alert ? 1f + 0.08f * Mathf.Sin(Time.time * 12f) : 0.9f + 0.2f * guard.Suspicion;
+                label.transform.localScale = labelBaseScale;
                 if (cam != null) label.transform.rotation = cam.transform.rotation;
             }
 
-            if (orb != null)
-            {
-                // 평온한 순찰에서는 구슬을 숨긴다(늘 떠 있는 빛 구슬은 시제품처럼 보였다 — 2026-12-11 플레이 점검).
-                // 의심·수색·경보·전투일 때만 작게 띄워 상태 변화를 알린다.
-                bool calm = s == GuardState.Patrol && guard.Suspicion <= 0.02f && !fight;
-                orb.enabled = !calm;
-                orb.transform.localScale = Vector3.one * 0.11f;
-            }
-            if (orbMat != null)
-            {
-                SPRender.SetColor(orbMat, c);
-                SPRender.SetEmission(orbMat, Color.black); // 2026-12-26 Fable 5차 8번 「막대가 빛 번짐으로 뭉개짐 → 번짐 끄기」: 0.6 → 0(바탕색만)
-            }
-
-            UpdatePostureBar(fight);
-            if (bar != null)
-            {
-                // 2026-12-25 Fable 2차 2번 「체력 막대를 눈에 띄게」: 전투 중에는 1.4배 길고 1.8배 두껍게, 검은 바탕 위 빨강(남은 대 수만큼)
-                if (barBaseScale.x <= 0f) barBaseScale = bar.localScale;
-                float wide = fight ? 1.4f : 1f;
-                float w = Mathf.Max(0.001f, (fight ? guard.Combat.Health01 : guard.Suspicion) * barWidth * wide);
-                Vector3 sc = barBaseScale;
-                bar.localScale = new Vector3(w, sc.y * (fight ? 1.8f : 1f), sc.z);
-                UpdateBarBack(fight, sc);
-                if (fight) c = Color.Lerp(new Color(1f, 0.2f, 0.15f), new Color(0.35f, 1f, 0.4f), guard.Combat.Health01);
-                if (cam != null) bar.rotation = cam.transform.rotation;
-                bar.gameObject.SetActive(fight || (guard.Suspicion > 0.01f && s != GuardState.Alert));
-                if (barMat != null)
-                {
-                    SPRender.SetColor(barMat, c * BarBright); // 2026-12-26 Fable 6차 4번 「밝기 낮춤」
-                    SPRender.SetEmission(barMat, Color.black); // 2026-12-26 Fable 5차 8번: 발광 끔(색은 바탕색으로 그대로 보인다)
-                }
-            }
-            ApplyScreenCap();
-            ApplyStack();
-            if (orb != null && bar != null && bar.gameObject.activeSelf) orb.enabled = false; // 막대가 있으면 구슬은 머리를 가리지 않게 끈다
-            AvoidCards();
+            // 2027-01-01: 「!」 뒤 동그라미(구슬)가 바탕처럼 보였다 → 늘 끈다
+            if (orb != null) orb.enabled = false;
+            LayoutBar(fight, s);
+            SizeMark();
             PlaceLabel();
+            ApplyStack();
+            AvoidCards();
             HideUnderCards();
             FadeMarks();
+            if (label != null && markFade < 1f) { var lc = label.color; lc.a *= markFade; label.color = lc; }
             SyncOutline();
-            SyncPlates();
+            DrawBar(c);
         }
+
+        // ── 단계 표시 잠깐 보이기 ──
+        const float MarkShowSeconds = 1.25f, MarkFadeSeconds = 0.25f; // 실제 초: 1초 또렷 + 0.25초 옅어짐
+        int markLevel; float markLeft, markFade = 1f; bool markOn;
+        /// <summary>단계가 올라가면(없음 → 의심 → 수색 → 경보) 남은 시간을 다시 채운다. 내려갈 때는 띄우지 않는다. 남은 초를 돌려준다</summary>
+        float MarkFlash(GuardState s)
+        {
+            int level = s == GuardState.Alert ? 3 : s == GuardState.Search ? 2 : s == GuardState.Suspicious ? 1
+                : guard.Suspicion > (markLevel > 0 ? 0.005f : 0.02f) ? 1 : 0; // 경계값에서 떨려 다시 뜨지 않게
+            if (level > markLevel)
+            {
+                markLeft = MarkShowSeconds; markOn = true;
+                Debug.Log($"[Mark] 켜짐 {guard.name} {(level == 3 ? "!" : "?")} 단계 {level} t={Time.unscaledTime:0.00}");
+            }
+            else
+            {
+                if (level == 0) markLeft = 0f;
+                else if (Time.timeScale > 0f) markLeft -= Time.unscaledDeltaTime; // 멈춘 동안은 줄지 않는다
+                if (markOn && markLeft <= 0f) { markOn = false; Debug.Log($"[Mark] 꺼짐 {guard.name} t={Time.unscaledTime:0.00}"); }
+            }
+            markLevel = level;
+            return markLeft;
+        }
+
+        // ── 2027-01-01 사용자 「체력바도 너무 촌스러우니까」: 굵은 초록 막대 · 검은 상자를 없애고, 한 대에 한 칸인 얇은 막대(상아색 · 빈 칸은 어두운 반투명 · 마지막 한 칸만 옅은 붉은색) ──
+        const float HurtShow = 3f, CellBright = 0.62f; // 다친 뒤 보이는 시간(초) · 밤 노출에서 번지지 않는 밝기
+        float lastHealth = 1f, hurtUntil, markEmph = 1f; bool hpShown, susShown, parryMark, signalMark;
+        /// <summary>시험 기록용: 체력 칸 수 / 찬 칸</summary>
+        [System.NonSerialized] public int HpCells, HpFilled;
+
+        /// <summary>막대 자리(bar 트랜스폼은 자리 계산에만 쓴다)를 화면 픽셀 크기로 맞춘다</summary>
+        void LayoutBar(bool fight, GuardState s)
+        {
+            if (bar == null || cam == null) return;
+            if (barRenderer != null) barRenderer.enabled = false;
+            var gc = guard.Combat;
+            float h01 = gc != null ? gc.Health01 : 1f;
+            if (h01 < lastHealth - 0.001f) hurtUntil = Time.time + HurtShow;
+            lastHealth = h01;
+            hpShown = gc != null && (fight || Time.time < hurtUntil);
+            susShown = !hpShown && guard.Suspicion > 0.01f && s != GuardState.Alert;
+            bar.gameObject.SetActive(hpShown || susShown);
+            if (!hpShown && !susShown) return;
+            bar.rotation = cam.transform.rotation;
+            float k = cam.pixelHeight / 720f, ppm = Ppm(bar.position);
+            // 2027-01-01 「가까이서 막대가 「- - - -」 흰 점선처럼 보임」: 체력은 56~100px · 두께 7~9px(720p), 전체를 두른 옅은 테두리 · 어두운 바탕 하나
+            float w = (hpShown ? Mathf.Clamp(0.7f * ppm, 56f * k, 100f * k) : Mathf.Clamp(0.55f * ppm, 46f * k, 76f * k)) / ppm;
+            float h = (hpShown ? Mathf.Clamp(0.06f * ppm, 7f * k, 9f * k) : 3f * k) / ppm;
+            Vector3 up = bar.parent != null ? bar.parent.lossyScale : Vector3.one;
+            bar.localScale = new Vector3(w / up.x, h / up.y, 0.01f);
+        }
+
+        /// <summary>「!」 · 「?」 글자 높이: 0.30m를 화면에 비춘 크기, 720p에서 20~34픽셀(강조는 1.2배까지)</summary>
+        void SizeMark()
+        {
+            if (cam == null || !LabelBox(out Rect m) || m.height < 1f) return;
+            float k = cam.pixelHeight / 720f;
+            float want = Mathf.Clamp(0.30f * Ppm(label.transform.position), 20f * k, 34f * k) * markEmph;
+            label.transform.localScale *= want / (m.height * 0.72f);
+        }
+
+        Mesh barMesh; Transform barDraw; Material barDrawMat;
+        static readonly System.Collections.Generic.List<Vector3> bv = new System.Collections.Generic.List<Vector3>();
+        static readonly System.Collections.Generic.List<Color> bc = new System.Collections.Generic.List<Color>();
+        static readonly System.Collections.Generic.List<int> bt = new System.Collections.Generic.List<int>();
+        void HideBar() { if (barDraw != null) barDraw.gameObject.SetActive(false); }
+        void DrawBar(Color state)
+        {
+            Rect r = default;
+            bool on = (hpShown || susShown) && BarBox(out r) && (barRenderer == null || !barRenderer.forceRenderingOff);
+            if (!on || label == null || label.font == null) { HideBar(); return; }
+            if (barDraw == null)
+            {
+                var go = new GameObject("StatusCells") { layer = label.gameObject.layer };
+                go.transform.SetParent(transform, false);
+                barMesh = new Mesh { name = "StatusCells" }; barMesh.MarkDynamic();
+                go.AddComponent<MeshFilter>().sharedMesh = barMesh;
+                barDrawMat = new Material(label.font.material.shader) { name = "StatusCells", mainTexture = Texture2D.whiteTexture, renderQueue = 2997 };
+                var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = barDrawMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+                barDraw = go.transform;
+            }
+            barDraw.gameObject.SetActive(true);
+            float k = cam.pixelHeight / 720f, a = MarkAlpha;
+            float depth = Mathf.Max(0.06f, Vector3.Dot(bar.position - cam.transform.position, cam.transform.forward));
+            bv.Clear(); bc.Clear(); bt.Clear();
+            void Quad(float x0, float y0, float x1, float y1, Color col)
+            {
+                int n = bv.Count;
+                bv.Add(barDraw.InverseTransformPoint(cam.ScreenToWorldPoint(new Vector3(x0, y0, depth))));
+                bv.Add(barDraw.InverseTransformPoint(cam.ScreenToWorldPoint(new Vector3(x0, y1, depth))));
+                bv.Add(barDraw.InverseTransformPoint(cam.ScreenToWorldPoint(new Vector3(x1, y1, depth))));
+                bv.Add(barDraw.InverseTransformPoint(cam.ScreenToWorldPoint(new Vector3(x1, y0, depth))));
+                col.a *= a; for (int i = 0; i < 4; i++) bc.Add(col);
+                bt.Add(n); bt.Add(n + 1); bt.Add(n + 2); bt.Add(n); bt.Add(n + 2); bt.Add(n + 3);
+            }
+            var shade = new Color(0f, 0f, 0f, 0.4f); var empty = new Color(0.04f, 0.05f, 0.06f, 0.6f);
+            if (hpShown)
+            {
+                var gc = guard.Combat;
+                int cells = gc.HitsToKnockout, filled = Mathf.Clamp(Mathf.RoundToInt(gc.Health01 * cells), 0, cells);
+                HpCells = cells; HpFilled = filled;
+                float gap = 2f * k, cw = (r.width - gap * (cells - 1)) / cells;
+                Color full = filled == 1 && cells > 1 ? new Color(0.80f, 0.30f, 0.25f) : new Color(0.94f, 0.91f, 0.82f);
+                full *= CellBright; full.a = 0.95f;
+                Color rim = new Color(0.94f, 0.91f, 0.82f) * CellBright; rim.a = 0.45f;
+                Quad(r.xMin - 3f * k, r.yMin - 3f * k, r.xMax + 3f * k, r.yMax + 3f * k, rim);
+                Quad(r.xMin - 2f * k, r.yMin - 2f * k, r.xMax + 2f * k, r.yMax + 2f * k, new Color(0.02f, 0.025f, 0.03f, 0.92f));
+                for (int i = 0; i < cells; i++)
+                {
+                    float x = r.xMin + i * (cw + gap);
+                    Quad(x, r.yMin, x + cw, r.yMax, i < filled ? full : empty);
+                }
+                float post = gc.Posture01; // 쳐낸 뒤 비틀거리는 남은 시간(숨통 끊을 틈)
+                if (post > 0.001f)
+                {
+                    Color pc = new Color(0.86f, 0.66f, 0.30f) * CellBright; pc.a = 0.9f;
+                    Quad(r.xMin, r.yMin - 5f * k, r.xMin + r.width * post, r.yMin - 3f * k, pc);
+                }
+            }
+            else
+            {
+                Color fill = state * 0.6f; fill.a = 0.9f;
+                Quad(r.xMin - k, r.yMin - k, r.xMax + k, r.yMax + k, shade);
+                Quad(r.xMin, r.yMin, r.xMax, r.yMax, empty);
+                Quad(r.xMin, r.yMin, r.xMin + r.width * Mathf.Clamp01(guard.Suspicion), r.yMax, fill);
+            }
+            barMesh.Clear(); barMesh.SetVertices(bv); barMesh.SetColors(bc); barMesh.SetUVs(0, new Vector2[bv.Count]); barMesh.SetTriangles(bt, 0);
+        }
+        void OnDestroy() { if (barMesh != null) Destroy(barMesh); if (barDrawMat != null) Destroy(barDrawMat); }
 
         // 2026-12-29 「경비 둘이 붙으면 머리 위 체력 막대가 포개짐」: 화면에서 겹치면 나중에 등록된 쪽이 위·아래·옆으로 조금 비킨다
         static readonly System.Collections.Generic.List<GuardStatusIndicator> Shown = new System.Collections.Generic.List<GuardStatusIndicator>();
@@ -200,7 +317,7 @@ namespace ShadowProtocol
             MaskBars(false);
         }
 
-        const float BarGap = 16f, BarHalf = 7f; // 720p 픽셀: 머리와 막대 사이, 막대 반 높이
+        const float BarGap = 12f, BarHalf = 4.5f; // 720p 픽셀: 머리와 막대 사이, 막대 반 높이
         float headTop = HeadUp; bool headMeasured; // 머리뼈에서 보이는 머리 꼭대기까지(m)
         void MeasureHead()
         {
@@ -285,24 +402,34 @@ namespace ShadowProtocol
         static readonly System.Collections.Generic.List<Rect> hard = new System.Collections.Generic.List<Rect>(), soft = new System.Collections.Generic.List<Rect>();
         static readonly System.Collections.Generic.List<float> tryX = new System.Collections.Generic.List<float>(), tryY = new System.Collections.Generic.List<float>();
         float OwnHeadRoom(Rect mine) => anchorHead == null ? float.MaxValue : Mathf.Max(0f, mine.yMin - cam.WorldToScreenPoint(anchorHead.position + Vector3.up * headTop).y - 2f * cam.pixelHeight / 720f);
+        /// <summary>경비 한 명의 표시 묶음(위 「!」 · 아래 막대)</summary>
+        bool Bundle(out Rect r)
+        {
+            bool hasBar = BarBox(out r);
+            if (LabelBox(out Rect m)) r = hasBar ? Rect.MinMaxRect(Mathf.Min(r.xMin, m.xMin), Mathf.Min(r.yMin, m.yMin), Mathf.Max(r.xMax, m.xMax), Mathf.Max(r.yMax, m.yMax)) : m;
+            else if (!hasBar) return false;
+            return true;
+        }
         void ApplyStack()
         {
-            if (!BarBox(out Rect mine)) return;
-            float s = cam.pixelHeight / 720f, gapY = 6f * s, gapX = 4f * s;
+            if (cam == null || bar == null || !Bundle(out Rect mine)) return;
+            float s = cam.pixelHeight / 720f, gapY = 4f * s, gapX = 14f * s; // 옆 경비의 「!」와 붙으면 「!!」로 읽혔다
             float ppm = Ppm(bar.position);
             hard.Clear(); soft.Clear();
-            int mineAt = Shown.IndexOf(this); // 먼저 등록된 쪽이 제자리(순서가 고정이라 깜박이지 않는다)
-            for (int i = 0; i < mineAt; i++)
+            int mineAt = Shown.IndexOf(this);
+            float myDepth = cam.WorldToScreenPoint(bar.position).z;
+            for (int i = 0; i < Shown.Count; i++) // 가까운 경비가 제자리(비슷한 거리면 먼저 등록된 쪽 — 깜박이지 않게)
             {
                 var o = Shown[i];
-                if (o.BarBox(out Rect other)) hard.Add(Rect.MinMaxRect(other.xMin - gapX, other.yMin - gapY, other.xMax + gapX, other.yMax + gapY));
-                if (o.bar != null && o.bar.gameObject.activeInHierarchy && o.LabelBox(out Rect mark)) soft.Add(mark);
+                if (o == this || o.cam == null || o.bar == null || o.guard == null || o.guard.IsKnockedOut) continue;
+                float od = cam.WorldToScreenPoint(o.bar.position).z;
+                bool first = od < myDepth - 0.4f || (Mathf.Abs(od - myDepth) <= 0.4f && i < mineAt);
+                if (first && od > 0f && o.Bundle(out Rect other)) hard.Add(Rect.MinMaxRect(other.xMin - gapX, other.yMin - gapY, other.xMax + gapX, other.yMax + gapY));
             }
-            float myDepth = cam.WorldToScreenPoint(bar.position).z;
             foreach (var o in Shown) // 뒤 경비 몸도 되도록 덮지 않는다
                 if (o != this && o.BodyBox(out Rect body, out float d) && d > myDepth + 0.3f) soft.Add(body);
             if (hard.Count == 0 && soft.Count == 0) return;
-            float upMax = MaxStackUp * ppm, downMax = Mathf.Min(MaxStackDown * ppm, OwnHeadRoom(mine)), sideMax = Mathf.Min(MaxStackSide * mine.width, 54f * cam.pixelHeight / 720f);
+            float upMax = 44f * s, downMax = Mathf.Min(MaxStackDown * ppm, OwnHeadRoom(mine)), sideMax = 54f * s;
             tryX.Clear(); tryY.Clear(); tryX.Add(0f); tryY.Add(0f); tryY.Add(upMax); tryY.Add(-downMax); tryX.Add(sideMax); tryX.Add(-sideMax);
             foreach (var list in new[] { hard, soft })
                 foreach (var r in list)
@@ -381,7 +508,7 @@ namespace ShadowProtocol
                 top = c.y + (orb != null && orb.enabled ? orb.transform.lossyScale.y * 0.5f * Ppm(bar.position) : 0f);
             }
             float s = cam.pixelHeight / 720f;
-            label.transform.position += cam.transform.up * ((top + 3f * s - mark.yMin) / Ppm(label.transform.position));
+            label.transform.position += cam.transform.up * ((top + 3f * s - (mark.yMin + 0.16f * mark.height)) / Ppm(label.transform.position)); // 글자 줄 아래 빈칸만큼 내려 붙인다
             // 그 자리가 카드 밑이면 「!」를 막대 오른쪽(안 되면 왼쪽) 끝 옆, 카드 아래 끝 밑으로 내려 보이게 한다
             if (!BarBox(out mine) || !LabelBox(out mark)) return;
             int n = GameUI.CardViewRects(cards);
@@ -420,27 +547,6 @@ namespace ShadowProtocol
             Mask(postureBar != null ? postureBar.GetComponent<Renderer>() : null, hide);
         }
         static void Mask(Renderer r, bool hide) { if (r != null) r.forceRenderingOff = hide; }
-
-        /// <summary>표시 전체(가장 넓은 전투 막대 기준)가 화면 너비의 MaxScreenWidth를 넘지 않게 줄인다(2026-12-29 감독 지시로 원래 크기로 되돌림)</summary>
-        public const float MaxScreenWidth = 0.12f, BarBright = 0.7f;
-        void ApplyScreenCap()
-        {
-            if (cam == null || bar == null) return;
-            float depth = Mathf.Max(0.05f, Vector3.Dot(bar.position - cam.transform.position, cam.transform.forward));
-            float viewW = 2f * depth * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * Mathf.Max(0.5f, cam.aspect);
-            float k = Mathf.Min(1f, MaxScreenWidth * viewW / (barWidth * 1.4f + 0.06f));
-            if (k >= 0.999f) return;
-            Vector3 kk = new Vector3(k, k, 1f);
-            bar.localScale = Vector3.Scale(bar.localScale, kk);
-            if (barBack != null) barBack.localScale = Vector3.Scale(barBack.localScale, kk);
-            if (postureBar != null)
-            {
-                postureBar.localScale = Vector3.Scale(postureBar.localScale, kk);
-                postureBar.localPosition = bar.localPosition + Vector3.down * (0.16f * k);
-            }
-            if (label != null) label.transform.localScale *= k;
-            if (orb != null) orb.transform.localScale *= k;
-        }
 
         // ── 옅게: 아주 가까운 표시, 뒤 경비 몸을 덮는 표시 ──
         const float NearFadeFrom = 2.5f, NearFadeTo = 1.5f, NearAlpha = 0.45f, CoverAlpha = 0.6f, BehindMarkAlpha = 0.35f;
@@ -493,7 +599,7 @@ namespace ShadowProtocol
 
         // 2026-12-29 Fable 3차 「밝은 철판 · 갈색 벽 앞에서 !! · ! 가 안 읽힘(대비 1.5~1.9:1)」: 글자 둘레 어두운 테두리 2px + 「!」 · 「?」 획 굵게
         static readonly Vector2[] Ring = { new Vector2(2f, 0f), new Vector2(-2f, 0f), new Vector2(0f, 2f), new Vector2(0f, -2f), new Vector2(1.5f, 1.5f), new Vector2(-1.5f, 1.5f), new Vector2(1.5f, -1.5f), new Vector2(-1.5f, -1.5f) };
-        const float EdgeScale = 1.6f; // 밝은 철판 앞 「!!」 둘레 대비 2.8:1 → 테두리 2.6px
+        const float EdgeScale = 1f; // 2027-01-01 「바탕 없이」: 얇은 테두리(1.6px)만
         const float Thick = 1.1f; // 굵게: 같은 색 사본을 좌우로(720p 픽셀)
         TextMesh[] copies; Material ringMat; Font ringFont;
         void SyncOutline()
@@ -530,8 +636,8 @@ namespace ShadowProtocol
                 t.font = label.font; t.fontSize = label.fontSize; t.characterSize = label.characterSize; t.fontStyle = label.fontStyle;
                 t.anchor = label.anchor; t.alignment = label.alignment; t.lineSpacing = label.lineSpacing; t.text = label.text;
                 Vector2 o = edge ? Ring[i] + new Vector2(thick ? Mathf.Sign(Ring[i].x) * (Ring[i].x != 0f ? Thick : 0f) : 0f, 0f) : new Vector2(i == Ring.Length ? Thick : -Thick, 0f);
-                bool parry = label.text == "!!";
-                if (edge) o *= parry ? 1f : EdgeScale;
+                bool parry = parryMark;
+                if (edge) o *= EdgeScale;
                 t.transform.position = label.transform.position + (cam.transform.right * o.x + cam.transform.up * o.y) * px;
                 t.transform.rotation = label.transform.rotation;
                 t.color = edge ? (parry ? new Color(42f / 255f, 34f / 255f, 0f, 1f) : new Color(0.01f, 0.006f, 0.006f, label.color.a)) : label.color;
@@ -541,44 +647,6 @@ namespace ShadowProtocol
             }
             if (ringMat != null && on) ringMat.mainTexture = mr.sharedMaterial.mainTexture;
         }
-
-        // 2026-12-29 Opus 판정 「밝은 셔터 벽 앞 막대 2.49:1 · 노란 !! 2.16:1」: 막대와 글자 뒤에 어두운 받침판(#101410 70%, 둘레 2px)
-        Transform plateBar, plateMark; Material plateBarMat, plateMarkMat;
-        void SyncPlates()
-        {
-            if (cam == null || bar == null) return;
-            float s = cam.pixelHeight / 720f;
-            bool barOn = BarBox(out Rect b) && (barRenderer == null || !barRenderer.forceRenderingOff);
-            Plate(ref plateBar, ref plateBarMat, barOn, barOn ? Grow(b, 2f * s) : default, bar.position, barOn ? MarkAlpha : 0f);
-            var mr = label != null ? label.GetComponent<Renderer>() : null;
-            bool markOn = mr != null && !mr.forceRenderingOff && LabelBox(out Rect m);
-            Rect mk = default;
-            if (markOn) { LabelBox(out mk); mk = Grow(new Rect(mk.x, mk.center.y - mk.height * 0.36f, mk.width, mk.height * 0.72f), 2f * s); }
-            Plate(ref plateMark, ref plateMarkMat, markOn, mk, markOn ? label.transform.position : Vector3.zero, markOn ? label.color.a : 0f);
-        }
-        void Plate(ref Transform t, ref Material m, bool on, Rect r, Vector3 at, float alpha)
-        {
-            if (t == null)
-            {
-                if (!on || quad == null || label == null || label.font == null) return;
-                var go = new GameObject("StatusPlate") { layer = label.gameObject.layer };
-                go.transform.SetParent(transform, false);
-                go.AddComponent<MeshFilter>().sharedMesh = quad;
-                m = new Material(label.font.material.shader) { name = "StatusPlate", mainTexture = Texture2D.whiteTexture, renderQueue = 2997 };
-                var rr = go.AddComponent<MeshRenderer>(); rr.sharedMaterial = m; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                t = go.transform;
-            }
-            t.gameObject.SetActive(on);
-            if (!on) return;
-            float depth = Vector3.Dot(at - cam.transform.position, cam.transform.forward) + 0.01f;
-            t.position = cam.ScreenToWorldPoint(new Vector3(r.center.x, r.center.y, depth));
-            t.rotation = cam.transform.rotation;
-            float ppm = Ppm(t.position);
-            Vector3 up = t.parent != null ? t.parent.lossyScale : Vector3.one;
-            t.localScale = new Vector3(r.width / ppm / up.x, r.height / ppm / up.y, 1f);
-            m.color = new Color(16f / 255f, 20f / 255f, 16f / 255f, 0.7f * alpha);
-        }
-        void HidePlates() { if (plateBar != null) plateBar.gameObject.SetActive(false); if (plateMark != null) plateMark.gameObject.SetActive(false); }
 
         float Covered(Rect mine) // 내 표시 칸 가운데 뒤 경비 몸을 덮는 비율(가장 큰 것)
         {
@@ -611,8 +679,8 @@ namespace ShadowProtocol
                 if (o.BarBox(out Rect ob)) hit |= (hasMark && mark.Overlaps(ob)) || (hasBar && barRect.Overlaps(ob));
                 if (hit) MarkAlpha = Mathf.Min(MarkAlpha, BehindMarkAlpha);
             }
-            // 「!!」 · 「!!!」(쳐내기 · 구르기 신호)는 옅게 하지 않는다
-            if (label != null) { var c = label.color; c.a = label.text.Length > 1 ? 1f : Mathf.Max(MarkAlpha, MarkAlpha > BehindMarkAlpha ? 0.9f : 0f); label.color = c; }
+            // 쳐내기 · 구르기 신호 「!」는 옅게 하지 않는다
+            if (label != null) { var c = label.color; c.a = signalMark ? 1f : Mathf.Max(MarkAlpha, MarkAlpha > BehindMarkAlpha ? 0.9f : 0f); label.color = c; }
             Alpha(barRenderer, MarkAlpha);
             if (barBack != null) Alpha(barBack.GetComponent<Renderer>(), MarkAlpha);
             if (postureBar != null) Alpha(postureBar.GetComponent<Renderer>(), MarkAlpha);
@@ -624,20 +692,6 @@ namespace ShadowProtocol
             if (m == null || !m.HasProperty(SPRender.ColorId)) return;
             var c = m.color; c.a = a; m.color = c;
         }
-
-        static Mesh quad; // 받침판용 네모
-        static void MakeQuad()
-        {
-            if (quad == null)
-            {
-                quad = new Mesh { name = "StatusBarQuad" };
-                quad.vertices = new[] { new Vector3(-0.5f, -0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f), new Vector3(0.5f, 0.5f, 0f), new Vector3(0.5f, -0.5f, 0f) };
-                quad.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
-                quad.colors = new[] { Color.white, Color.white, Color.white, Color.white };
-                quad.triangles = new[] { 0, 1, 2, 0, 2, 3 };
-            }
-        }
-
 
         // 한글 안내(「[E] 암살」 등)는 원래 글꼴(LegacyRuntime, 한글 없음)로 안 보일 수 있다 → 한글이 든 글일 때만 OS 한글 글꼴로
 
@@ -660,50 +714,7 @@ namespace ShadowProtocol
             if (mr != null) mr.sharedMaterial = ko ? koFont.material : baseMat;
         }
 
-        Vector3 barBaseScale; Transform barBack;
-        /// <summary>전투 중 체력 막대 뒤 검은 바탕(전체 길이)</summary>
-        void UpdateBarBack(bool fight, Vector3 sc)
-        {
-            if (barBack == null)
-            {
-                barBack = Instantiate(bar.gameObject, bar.parent).transform;
-                barBack.name = "HealthBack";
-                var r = barBack.GetComponent<Renderer>();
-                if (r != null) { var m = r.material; SPRender.SetColor(m, new Color(0.03f, 0.03f, 0.03f)); SPRender.SetEmission(m, Color.black); }
-            }
-            barBack.gameObject.SetActive(fight);
-            if (!fight) return;
-            barBack.localScale = new Vector3(barWidth * 1.4f + 0.06f, sc.y * 1.8f + 0.04f, sc.z);
-            barBack.localPosition = bar.localPosition;
-            if (cam != null) { barBack.rotation = cam.transform.rotation; barBack.position = bar.position + cam.transform.forward * 0.01f; }
-        }
-
-        // 2026-12-25 Fable 5번 「경비 머리 위 체력/자세 게이지」: 전투 중 체력 막대 아래에 자세 막대(베인 수 / 무너질 때까지, 무너지면 꽉 차서 깜박임)
-        Transform postureBar; Material postureMat;
-        void UpdatePostureBar(bool fight)
-        {
-            if (bar == null) return;
-            if (postureBar == null)
-            {
-                postureBar = Instantiate(bar.gameObject, bar.parent).transform;
-                postureBar.name = "PostureBar";
-                postureBar.localPosition = bar.localPosition + Vector3.down * 0.12f;
-                var pr = postureBar.GetComponent<Renderer>();
-                if (pr != null) postureMat = pr.material;
-            }
-            var gc = guard.Combat;
-            bool on = fight && gc != null;
-            postureBar.gameObject.SetActive(on);
-            if (!on) return;
-            float k = gc.Posture01;
-            Vector3 sc = barBaseScale.x > 0f ? barBaseScale : bar.localScale;
-            postureBar.gameObject.SetActive(k > 0.001f); // 2026-12-25 2차: 쳐낸 뒤 비틀거리는 동안만(남은 시간)
-            postureBar.localScale = new Vector3(Mathf.Max(0.001f, k * barWidth * 1.4f), sc.y * 1.2f, sc.z);
-            postureBar.localPosition = bar.localPosition + Vector3.down * 0.16f;
-            if (cam != null) postureBar.rotation = cam.transform.rotation;
-            Color pc = gc.Broken ? Color.Lerp(new Color(1f, 0.42f, 0.36f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 14f)) : new Color(1f, 0.78f, 0.25f);
-            if (postureMat != null) { SPRender.SetColor(postureMat, pc); SPRender.SetEmission(postureMat, Color.black); } // 5차 8번: 발광 끔
-        }
+        Transform barBack, postureBar; // 2027-01-01: 새 막대는 DrawBar가 그린다(아래 둘은 쓰지 않는 자리)
 
         /// <summary>몸이 바닥에 누워 「멈춘」 뒤 그 몸 아래에 웅덩이를 한 번 만든다.
         /// KnockedOutTime + FallDelay는 쓰러지기 「시작」하는 때다(칼 암살은 그때 아직 서 있고, 눕기까지 1초쯤 더 걸리며 그동안 몸이 옮겨진다).

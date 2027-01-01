@@ -68,6 +68,8 @@ namespace ShadowProtocol
             public readonly Quaternion[] bind = new Quaternion[15], open = new Quaternion[15], fist = new Quaternion[15];
             public readonly Vector3[] ax = new Vector3[15]; public readonly int[] corr = new int[15];
             public Vector3 handPos; public Quaternion handRot; public int contactFist = -1;
+            // 2027-01-01 장갑 v9 R3(Resources/LeapHands/Glove_R · Glove_L): 같은 뼈 16개에 붙인 두 번째 렌더러, 키는 손과 같은 이름
+            public SkinnedMeshRenderer glove; public readonly int[] gcorr = new int[15]; public int gContactFist = -1;
             public readonly float[] curl = new float[5];
         }
         readonly Side L = new Side { right = false }, R = new Side { right = true };
@@ -200,8 +202,35 @@ namespace ShadowProtocol
             foreach (var t in go.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = body.gameObject.layer;
             S.smr.renderingLayerMask = body.renderingLayerMask; S.smr.shadowCastingMode = body.shadowCastingMode; S.smr.updateWhenOffscreen = true;
             if (skin != null) { var ms = new Material[Mathf.Max(1, S.smr.sharedMaterials.Length)]; for (int i = 0; i < ms.Length; i++) ms[i] = skin; S.smr.sharedMaterials = ms; }
+            MountGlove(S, sb);
             S.ok = true;
             sb.Append($"{tag} 단위 {unit:0.000} 배율 {scale:0.000} ghost7 손목→중지 MCP {gWM * 1000f:0.0}mm Leap 손뼈→중지 MCP {lHM * 1000f:0.0}mm 클립 Open {(cOpen != null ? cOpen.name : "없음")} Fist {(cFist != null ? cFist.name : "없음")} 셰이프 {mesh.blendShapeCount} | ");
+        }
+
+        /// <summary>2027-01-01 장갑: Glove_R/L FBX의 렌더러를 Leap 손 뼈(이름이 같음)에 다시 잇고 맨손 렌더러는 숨긴다. 장갑 자료가 없으면 맨손 그대로</summary>
+        void MountGlove(Side S, System.Text.StringBuilder sb)
+        {
+            string side = S.right ? "R" : "L";
+            var gp = Resources.Load<GameObject>("LeapHands/Glove_" + side); if (gp == null) { sb.Append("장갑 자료 없음 "); return; }
+            var gi = Instantiate(gp); var gs = gi.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (gs == null) { Destroy(gi); sb.Append("장갑 메시 없음 "); return; }
+            var map = new Dictionary<string, Transform>();
+            foreach (var t in S.hand.GetComponentsInChildren<Transform>(true)) map[t.name] = t;
+            var src = gs.bones; var nb = new Transform[src.Length];
+            for (int i = 0; i < src.Length; i++)
+                if (src[i] == null || !map.TryGetValue(src[i].name, out nb[i])) { Destroy(gi); sb.Append("장갑 뼈 " + (src[i] != null ? src[i].name : "?") + " 없음 "); return; }
+            Transform root = gs.rootBone != null && map.ContainsKey(gs.rootBone.name) ? map[gs.rootBone.name] : S.hand;
+            var st = S.smr.transform; gs.transform.SetParent(st.parent, false);
+            gs.transform.localPosition = st.localPosition; gs.transform.localRotation = st.localRotation; gs.transform.localScale = st.localScale;
+            gs.bones = nb; gs.rootBone = root; Destroy(gi);
+            var gm = gs.sharedMesh; for (int i = 0; i < gm.blendShapeCount; i++) gs.SetBlendShapeWeight(i, 0f);
+            for (int j = 0; j < 15; j++) S.gcorr[j] = S.corr[j] >= 0 ? gm.GetBlendShapeIndex("corr_" + S.b[j].name) : -1;
+            S.gContactFist = gm.GetBlendShapeIndex("contact_Fist");
+            gs.gameObject.layer = body.gameObject.layer; gs.renderingLayerMask = body.renderingLayerMask; gs.shadowCastingMode = body.shadowCastingMode; gs.updateWhenOffscreen = true;
+            var mat = Resources.Load<Material>("LeapHands/SP_HeroGlove_Leap_" + side);
+            if (mat != null) { var ms = new Material[Mathf.Max(1, gs.sharedMaterials.Length)]; for (int i = 0; i < ms.Length; i++) ms[i] = mat; gs.sharedMaterials = ms; }
+            S.glove = gs; S.smr.enabled = false; // 장갑 낀 주인공: 맨손은 숨김(뼈 · 키 계산은 그대로)
+            sb.Append($"장갑 {gs.name} 정점 {gm.vertexCount} 키 {gm.blendShapeCount} 재질 {(mat != null ? mat.name : "없음")} | ");
         }
 
         /// <summary>몸 메시 복사본에서 세 꼭짓점이 모두 손 뼈(RightHand* · LeftHand*) 가중치 cut을 넘는 삼각형만 뺀다. 이름은 그대로(이름으로 찾는 코드가 있다)</summary>
@@ -279,6 +308,11 @@ namespace ShadowProtocol
                 S.smr.SetBlendShapeWeight(S.corr[j], Mathf.Min(t * t, 1.5f) * 100f);
             }
             if (S.contactFist >= 0) S.smr.SetBlendShapeWeight(S.contactFist, Mathf.Clamp01((avg - 0.75f) / 0.25f) * 100f);
+            if (S.glove != null)
+            {
+                for (int j = 0; j < 15; j++) if (S.corr[j] >= 0 && S.gcorr[j] >= 0) S.glove.SetBlendShapeWeight(S.gcorr[j], S.smr.GetBlendShapeWeight(S.corr[j]));
+                if (S.contactFist >= 0 && S.gContactFist >= 0) S.glove.SetBlendShapeWeight(S.gContactFist, S.smr.GetBlendShapeWeight(S.contactFist));
+            }
         }
 
         /// <summary>시험용: 손가락별 굽힘 비율(0 = Open, 1 = Fist). finger 0 검지 … 3 새끼, 4 엄지</summary>

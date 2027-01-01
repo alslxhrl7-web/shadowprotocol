@@ -29,15 +29,86 @@ namespace ShadowProtocol
             follow.Clear(); hold.Clear();
             int alerted = 0;
             foreach (var g in GuardAI.All) if (g != null && !g.IsKnockedOut && g.State == GuardState.Alert) alerted++;
-            int slots = Mathf.Max(0, MaxPursuers - alerted);
+            float interval = JoinInterval;
+            PrunePending();
+            int slots = Mathf.Max(0, MaxPursuers - alerted - (interval > 0f ? pendingJoin.Count : 0));
             Vector3 c = from != null ? from.transform.position : Vector3.zero;
             heard.Sort((a, b) => (a.transform.position - c).sqrMagnitude.CompareTo((b.transform.position - c).sqrMagnitude));
             foreach (var g in heard)
             {
                 if (g == null) continue;
+                if (interval > 0f && pendingJoin.ContainsKey(g)) { hold.Add(g); continue; } // 이미 차례를 기다리는 경비는 그 차례 그대로
                 if (follow.Count < slots) follow.Add(g); else hold.Add(g);
             }
+            // 2027-01-01 레벨 디자인 ①: 합류 간격이 있는 밤이면 쫓을 경비를 곧장 보내지 않고 지키는 쪽(한 걸음 내디뎌 살핌)으로 두었다가 간격마다 한 명씩 보낸다
+            if (interval > 0f && follow.Count > 0)
+            {
+                float t = Time.time;
+                foreach (var kv in pendingJoin) t = Mathf.Max(t, kv.Value);
+                foreach (var g in follow) { t += interval; pendingJoin[g] = t; hold.Add(g); }
+                follow.Clear();
+                EnsureJoinRunner();
+            }
             LastFollowers = follow.Count; LastHolders = hold.Count;
+        }
+
+        // ---------------- 2027-01-01 레벨 디자인 ① 「첫째 밤 무전 지원을 늦춤」(Fable 12차 고침 확인 · 레벨 디자인 표 첫 줄: 첫 모퉁이에서 한 명에게 들키면 무전으로 20초 안에 셋이 모임) ----------------
+        /// <summary>밤별 합류 간격(초). 0이면 예전처럼 무전을 듣자마자 쫓는다. 첫째 밤(메뉴로 들어온 판)만 12초: 두 번째 경비는 12초, 세 번째는 24초 뒤에 온다.
+        /// (재미 개선 5번 「둘째 밤 합류 10초 간격」은 여기 표에 둘째 밤 값을 넣으면 같은 방식으로 된다)</summary>
+        public static float JoinIntervalFor(Chapters.ChapterId night) => night == Chapters.ChapterId.Night1Yard ? Night1JoinInterval : 0f;
+        public const float Night1JoinInterval = 12f;
+        public static float JoinInterval => Chapters.ChapterRunner.FromMenu ? JoinIntervalFor(Chapters.ChapterRunner.Active) : 0f;
+        /// <summary>차례를 기다리는 경비 → 보낼 시각(Time.time)</summary>
+        static readonly Dictionary<GuardAI, float> pendingJoin = new Dictionary<GuardAI, float>();
+        static readonly List<GuardAI> pendingBuf = new List<GuardAI>();
+        /// <summary>시험 기록용: 차례가 되어 보낸 경비 수</summary>
+        public static int DelayedJoins;
+
+        static bool AnyAlerted(out Vector3 at)
+        {
+            at = Vector3.zero;
+            foreach (var g in GuardAI.All) if (g != null && !g.IsKnockedOut && g.State == GuardState.Alert) { at = g.LastKnownPosition; return true; }
+            return false;
+        }
+
+        /// <summary>쓰러졌거나 이미 경보(스스로 봤음)인 경비, 경보가 모두 풀린 뒤의 차례는 지운다</summary>
+        static void PrunePending()
+        {
+            if (pendingJoin.Count == 0) return;
+            bool any = AnyAlerted(out _);
+            pendingBuf.Clear();
+            foreach (var kv in pendingJoin) if (!any || kv.Key == null || kv.Key.IsKnockedOut || kv.Key.State == GuardState.Alert) pendingBuf.Add(kv.Key);
+            foreach (var g in pendingBuf) pendingJoin.Remove(g);
+        }
+
+        static void EnsureJoinRunner()
+        {
+            if (JoinRunner.Instance != null) return;
+            var go = new GameObject("GuardPursuit_JoinRunner");
+            go.hideFlags = HideFlags.HideInHierarchy;
+            JoinRunner.Instance = go.AddComponent<JoinRunner>();
+        }
+
+        class JoinRunner : MonoBehaviour
+        {
+            public static JoinRunner Instance;
+            void OnDestroy() { if (Instance == this) Instance = null; pendingJoin.Clear(); } // 씬을 다시 불러오면 지난 판 차례는 버린다
+            void Update()
+            {
+                if (pendingJoin.Count == 0) return;
+                PrunePending();
+                if (!AnyAlerted(out Vector3 at)) return;
+                pendingBuf.Clear();
+                foreach (var kv in pendingJoin) if (Time.time >= kv.Value) pendingBuf.Add(kv.Key);
+                foreach (var g in pendingBuf)
+                {
+                    pendingJoin.Remove(g);
+                    if (g == null || g.IsKnockedOut || g.State == GuardState.Alert) continue;
+                    g.ReceiveAlert(at);
+                    DelayedJoins++;
+                    Debug.Log($"[GuardPursuit] 합류 차례: {g.callSign} (간격 {JoinInterval:0}초)");
+                }
+            }
         }
 
         /// <summary>수색 시작 자리 거르기: 주인공이 지금 숨은 자리 곁이고 마지막으로 본 자리와 멀면 버린다</summary>

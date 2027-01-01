@@ -73,7 +73,7 @@ namespace ShadowProtocol
                 }
                 if (visible)
                 {
-                    if (Try("icons", "<b>경비 머리 위 표시</b>\n<color=#59F273>초록 순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>?? 수색</color> · <color=#FF3333>! 경보</color>\n얼굴이 향한 쪽을 피해 움직여라.")) return;
+                    if (Try("icons", "<b>경비 머리 위 표시</b>\n<color=#59F273>초록 순찰</color> · <color=#FFD933>? 의심</color> · <color=#FF8C26>? 수색</color> · <color=#FF3333>! 경보</color>\n얼굴이 향한 쪽을 피해 움직여라.")) return;
                 }
             }
 

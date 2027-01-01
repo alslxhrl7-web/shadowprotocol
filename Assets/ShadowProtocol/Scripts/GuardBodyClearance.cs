@@ -12,11 +12,13 @@ namespace ShadowProtocol
     [DefaultExecutionOrder(990)]
     public class GuardBodyClearance : MonoBehaviour
     {
-        const float MaxPush = 0.35f, ReleaseSpeed = 0.6f, Margin = 0.03f, Near = 2.2f;
+        const float MaxPush = 0.55f, ReleaseSpeed = 0.6f, Margin = 0.05f, Near = 2.2f;
         static readonly HumanBodyBones[] GuardParts = { HumanBodyBones.Head, HumanBodyBones.Chest, HumanBodyBones.Hips, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg };
         static readonly float[] GuardRadius = { 0.13f, 0.2f, 0.17f, 0.09f, 0.09f };
         static readonly HumanBodyBones[] HeroParts = { HumanBodyBones.Head, HumanBodyBones.Chest, HumanBodyBones.Spine, HumanBodyBones.Hips, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg };
-        static readonly float[] HeroRadius = { 0.13f, 0.22f, 0.21f, 0.21f, 0.13f, 0.13f, 0.1f, 0.1f }; // 도포 자락 두께 포함
+        static readonly float[] HeroRadius = { 0.13f, 0.24f, 0.25f, 0.26f, 0.15f, 0.15f, 0.11f, 0.11f }; // 도포 자락 두께 포함(2027-01-01: 옆구리 · 골반 키움)
+        const float ThighRadius = 0.12f; // 2027-01-01: 무릎을 들 때 허벅지 가운데(골반~무릎 뼈 사이)가 옆구리에 묻혀 두 점 더 잰다
+        Transform lUp, rUp;
 
         Transform model; Vector3 applied; bool ok; // applied = 지난번에 모델 localPosition에 더한 값(다른 손질의 += 높이 바꾸기를 지우지 않게 차이만 더한다)
         readonly Transform[] g = new Transform[5];
@@ -32,6 +34,7 @@ namespace ShadowProtocol
             if (a == null || !a.isHuman || a.transform == transform) { enabled = false; return; } // 애니메이터가 뿌리에 있으면 옮길 모델이 없다
             model = a.transform;
             for (int i = 0; i < GuardParts.Length; i++) g[i] = a.GetBoneTransform(GuardParts[i]);
+            lUp = a.GetBoneTransform(HumanBodyBones.LeftUpperLeg); rUp = a.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             ok = g[0] != null && g[1] != null;
         }
 
@@ -63,15 +66,21 @@ namespace ShadowProtocol
                     // 경비 쪽 → 주인공 반대 방향(수평)으로 물린다. 뼈 자리는 지금 물린 만큼을 빼서 잰다
                     Vector3 away = d0.sqrMagnitude > 1e-4f ? -d0.normalized : -transform.forward;
                     float need = 0f;
-                    for (int i = 0; i < g.Length; i++)
+                    for (int i = 0; i < g.Length + 2; i++)
                     {
-                        if (g[i] == null) continue;
-                        Vector3 p = g[i].position - offset;
+                        Vector3 p; float gr;
+                        if (i < g.Length) { if (g[i] == null) continue; p = g[i].position - offset; gr = GuardRadius[i]; }
+                        else
+                        {
+                            Transform up = i == g.Length ? lUp : rUp, knee = i == g.Length ? g[3] : g[4];
+                            if (up == null || knee == null) continue;
+                            p = (up.position + knee.position) * 0.5f - offset; gr = ThighRadius;
+                        }
                         for (int j = 0; j < hero.Length; j++)
                         {
                             if (hero[j] == null) continue;
                             Vector3 q = hero[j].position;
-                            float r = GuardRadius[i] + HeroRadius[j] + Margin;
+                            float r = gr + HeroRadius[j] + Margin;
                             float dy = p.y - q.y;
                             if (Mathf.Abs(dy) >= r) continue;
                             float rh = Mathf.Sqrt(r * r - dy * dy); // 이 높이에서 수평으로 떨어져야 할 거리
