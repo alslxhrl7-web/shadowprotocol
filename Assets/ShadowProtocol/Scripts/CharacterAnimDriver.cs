@@ -19,7 +19,8 @@ namespace ShadowProtocol
         float StandStride(float v, float natural)
         {
             if (pose == null || !pose.standStrideWarp || natural <= 0f) { if (pose != null) pose.standStrideTarget = 1f; return 1f; }
-            pose.standStrideTarget = Mathf.Clamp(Mathf.Pow(Mathf.Max(0.01f, v / natural), pose.strideWarpShare), pose.strideWarpMin, pose.strideWarpMax);
+            // 2026-12-28: 상한은 사람 보폭 쪽으로 올린 값(CharacterProceduralPose.StrideWarpMaxNow, 씬의 1.22를 1.32로)
+            pose.standStrideTarget = Mathf.Clamp(Mathf.Pow(Mathf.Max(0.01f, v / natural), pose.strideWarpShare), pose.strideWarpMin, pose.StrideWarpMaxNow);
             return pose.StandStrideNow;
         }
 
@@ -250,7 +251,10 @@ namespace ShadowProtocol
             float ang = md.sqrMagnitude > 0.01f ? Vector3.SignedAngle(Quaternion.Euler(0f, yawRef, 0f) * Vector3.forward, md, Vector3.up) : 0f;
             // 암살 접근(가상 입력, SilentMove) 중엔 돌지 않는다: 서서 돌기(이동 0)가 먼저 걸려 0.7초 안에 다가가지 못했다(Fable 검수)
             bool free = hasTurnT && player.HasMoveInput && md.sqrMagnitude > 0.01f && !player.FaceDirection.HasValue && !player.SilentMove;
-            if (hasTurn && free && v < pivotMaxSpeed && Mathf.Abs(ang) > pivotMinAngle)
+            // 2026-12-28 A묶음 11번 (3_4 · 3_5 「달림인데 선 자세로 미끄러짐」): 달리기 키를 누른 채 반대로 꺾으면 서서 도는 클립(ExternalTurn, 목표 속도 0)에 들어가
+            // 도는 동안 몸은 달리기 가속으로 미끄러졌다 → 달리기 키를 누르고 있으면 제자리 돌기를 하지 않는다(몸 회전으로 돈다)
+            bool pivotOk = !player.RunHeld;
+            if (hasTurn && free && pivotOk && v < pivotMaxSpeed && Mathf.Abs(ang) > pivotMinAngle)
             {
                 // 제자리 돌기: 120°까지는 90° 클립(왼쪽은 오른쪽 클립 거울), 그 넘게는 180° 클립. 각도 차이는 회전 배율로 맞춘다
                 if (Mathf.Abs(ang) <= 120f)
@@ -266,6 +270,24 @@ namespace ShadowProtocol
                 return true;
             }
             return false;
+        }
+
+        // 2026-12-28 A묶음 11번 진단: 「달림」(IsRunning · RunHeld)인데 이동 상태가 Locomotion이 아니거나 Speed 값이 1 미만인 채 0.2초 넘게 가면 Player.log에 한 줄(2초에 한 번)
+        float runMismatchT, runDiagNext;
+        public static int RunPoseMismatches; // 시험 기록용
+        void RunPoseDiag(float v, float dt, float crouchW)
+        {
+            if (player == null || anim == null || guard != null) return;
+            var st = anim.GetCurrentAnimatorStateInfo(0);
+            bool runWanted = (player.IsRunning || (player.RunHeld && player.HasMoveInput)) && crouchW < 0.05f;
+            bool bad = runWanted && (st.shortNameHash != HStLoco || anim.GetFloat(HSpeed) < 1f);
+            runMismatchT = bad ? runMismatchT + dt : 0f;
+            if (runMismatchT > 0.2f && Time.unscaledTime > runDiagNext)
+            {
+                runDiagNext = Time.unscaledTime + 2f; RunPoseMismatches++;
+                Vector3 p = player.transform.position;
+                Debug.Log($"[CharacterAnimDriver] 달림 자세 어긋남: 상태 {(st.shortNameHash == HStLoco ? "Locomotion" : st.shortNameHash.ToString())}, 이동 모드 {locoMode}, Speed 값 {anim.GetFloat(HSpeed):0.00}, 몸 속도 {v:0.00} m/s, IsRunning {player.IsRunning}, RunHeld {player.RunHeld}, 붙듦 {(Time.time < HoldCrouchUntil)}, 위치 ({p.x:0.0}, {p.z:0.0}) — {runMismatchT:0.00}초째");
+            }
         }
 
         void UpdateLoco(float v, float dt)
@@ -526,13 +548,15 @@ namespace ShadowProtocol
                 // 2026-12-08: 0.08초여도 멈추는 순간 클립 발이 방향을 뒤집으며 초속 3m로 움직여(끌기 F375 정강이 8.4cm/프레임², 클립 자체 5.6) → dragStopDamp초
                 if (toIdle && dragTools != null && dragTools.Dragging != null) dmp = dragStopDamp;
                 // 암살 크로스페이드 동안은 나가는 이동 상태를 그대로 둔다(끌기 27차: 끌려가는 몸 이동으로 Speed가 0→0.3 오르며 웅크려 걷기가 섞여 골반이 더 솟음)
-                if (Time.time >= HoldCrouchUntil)
+                // 2026-12-28 A묶음 11번 (나): 암살 뒤 붙드는 동안에도 몸이 걷기보다 빠르게(1 m/s 넘게) 움직이면 값은 갱신한다(서기 값으로 굳은 채 미끄러지지 않게)
+                if (Time.time >= HoldCrouchUntil || v > 1f)
                 {
                     anim.SetFloat(HSpeed, animSpeed, dmp, dt);
                     anim.SetFloat(HMoveScale, scale, dmp, dt);
                 }
                 UpdateLoco(vNow, dt);
                 prevYaw = mover.eulerAngles.y; prevYawFrame = Time.frameCount;
+                RunPoseDiag(v, dt, crouch);
             }
             else
             {

@@ -86,6 +86,8 @@ namespace ShadowProtocol
             var a = drv != null ? drv.Animator : GetComponentInChildren<Animator>();
             anim = new CombatAnim(a);
             pose = GetComponentInChildren<CharacterProceduralPose>();
+            if (GetComponent<GuardBodyClearance>() == null) gameObject.AddComponent<GuardBodyClearance>(); // 2026-12-30 몸 파고듦: 겹친 만큼 모델만 뒤로
+            if (GetComponent<GuardBatonClear>() == null) gameObject.AddComponent<GuardBatonClear>(); // 2026-12-30 봉이 상자 뚫음: 닿으면 손목을 비켜 돌림
             Armored = a != null && a.avatar != null && a.avatar.name.ToLowerInvariant().Contains("heavyguard");
             if (a != null && a.isHuman)
             {
@@ -122,6 +124,8 @@ namespace ShadowProtocol
         public static int HeavyAttacks, HeavyHits; // 시험 기록용
         /// <summary>강공격 예고 중인가(머리 위 빨간 「!!!」)</summary>
         public bool HeavyWindup => heavy && phase == Phase.Windup;
+        /// <summary>2026-12-28: 기본 조작 연습(TutorialStage)이 켠다 — 연습 상대가 강공격만 한다(PickHeavy)</summary>
+        public static bool ForceHeavyForDummy;
         public bool HeavySignal => HeavyWindup && timer <= HeavyLead;
         /// <summary>교전 경비가 둘 이상이면 공격 간격을 이만큼 늘린다(무방비면 3초에 60 깎이던 것)</summary>
         public const float MultiGapExtra = 0.4f;
@@ -147,9 +151,33 @@ namespace ShadowProtocol
         public static int ReadFeints, HeavyWhiffs; // 시험 기록용
         bool feinted;
 
+        // ---------------- 2026-12-28 Fable 10차 블라인드 260~270 · 300~310 「구르기 → 3번 베기 되풀이로 5명을 피해 0으로」: 경비가 구르기 박자를 읽는다 ----------------
+        // 일반 공격을 구르기로 헛칠 때마다 무리 전체의 「구르기 읽기」가 1 오르고 DodgeReadDecaySeconds초에 1씩 내려간다.
+        // DodgeReadFrom 이상이면 예고 시작 때 LateChance 확률로 「늦춰 치기」: 예고가 LateExtra초 길어진다(일찍 구르면 무적이 끝난 뒤 맞는다).
+        // 쳐내기 신호(번쩍)는 실제 타격 시각 기준이라 보고 누르면 그대로 피한다 — 박자로 미리 구르는 것만 빗나간다.
+        public const float DodgeReadFrom = 2f, DodgeReadDecaySeconds = 15f, LateChance = 0.3f, LateExtra = 0.35f;
+        static float dodgeReadValue, dodgeReadAt;
+        public static float DodgeRead
+        {
+            get
+            {
+                if (dodgeReadAt > Time.time) { dodgeReadAt = Time.time; dodgeReadValue = 0f; } // 장면을 다시 불러온 뒤
+                return Mathf.Max(0f, dodgeReadValue - (Time.time - dodgeReadAt) / DodgeReadDecaySeconds);
+            }
+        }
+        static void DodgeReadAdd(float v) { dodgeReadValue = DodgeRead + v; dodgeReadAt = Time.time; }
+        public static int LateSwings, DodgeWhiffs; // 시험 기록용
+
         bool PickHeavy(PlayerCombat p)
         {
             if (lastHeavyAt > Time.time) lastHeavyAt = -99f; // 장면을 다시 불러온 뒤
+            // 2026-12-28 Fable 10차: 기본 조작 연습 「강공격 굴러 피하기」 과제 동안 연습 상대는 교전 1.5초 뒤부터 2.5초 간격으로 강공격만 한다
+            if (ForceHeavyForDummy && TutorialStage.Active && TutorialStage.IsDummy(guard))
+            {
+                if (Time.time - engagedAt < 1.5f || Time.time - lastHeavyAt < 2.5f) return false;
+                lastHeavyAt = Time.time; HeavyAttacks++;
+                return true;
+            }
             if (swingsThisFight < 1 || Time.time - lastHeavyAt < HeavyMinGap || Time.time - engagedAt < 2.5f) return false;
             float chance = p.Blocking && p.BlockHeldFor > 0.5f ? HeavyChanceBlocking : HeavyChance;
             if (Random.value >= chance) return false;
@@ -219,7 +247,7 @@ namespace ShadowProtocol
         }
 
         void OnEnable() { All.Add(this); }
-        void OnDisable() { All.Remove(this); }
+        void OnDisable() { All.Remove(this); if (stretchAnim != null && stretchSpeed > 0f && Mathf.Approximately(stretchAnim.speed, stretchSpeed)) stretchAnim.speed = 1f; stretchSpeed = -1f; } // 무너짐을 늘이던 속도 되돌림(2026-12-29)
 
         /// <summary>전투 시작(GuardAI가 붙잡을 거리에서 부른다). 플레이어 전투 컴포넌트가 없으면 false(예전처럼 즉시 실패).</summary>
         public bool Engage()
@@ -238,16 +266,27 @@ namespace ShadowProtocol
             return true;
         }
 
-        /// <summary>주변 경비를 경보로 합류시킨다(보이는 경비만, 또는 소리라 벽 너머도)</summary>
+        /// <summary>주변 경비를 부른다(보이는 경비만, 또는 소리라 벽 너머도).
+        /// 2026-12-28 Fable 10차 블라인드 71_2 · 85_1 「둘째 밤 한 명에게 들키면 6명이 한꺼번에 옴」(Player.log 「침입자 발견」 6줄 연쇄, 수신 5 → 4 → … → 0):
+        /// 예전엔 반경 안 경비를 모두 곧장 경보(JoinCombat)로 넣어 무전 추격 상한(GuardPursuit.MaxPursuers)을 건너뛰었다 →
+        /// 보이는 경비는 상한 안에서만 합류하고 나머지는 자기 자리에서 경계(ReceiveAlertHold), 칼 소리는 의심(ReceiveAlert)만 — 와서 눈으로 봐야 경보</summary>
         void JoinNearby(float radius, bool needSight)
         {
             var p = PlayerCombat.Instance;
             if (p == null) return;
+            Vector3 at = p.transform.position;
+            joinHeard.Clear(); joinAlerted.Clear();
             foreach (var g in GuardAI.All)
-                if (g != guard && !g.IsKnockedOut && (g.transform.position - transform.position).sqrMagnitude < radius * radius &&
+                if (g != null && g != guard && !g.IsKnockedOut && (g.transform.position - transform.position).sqrMagnitude < radius * radius &&
                     (!needSight || CombatAnim.Clear(transform, g.transform)))
-                    g.JoinCombat(p.transform.position);
+                    (g.State == GuardState.Alert ? joinAlerted : joinHeard).Add(g);
+            foreach (var g in joinAlerted) g.JoinCombat(at); // 이미 경보인 경비는 마지막 위치만 새로(인원은 그대로)
+            if (!needSight) { foreach (var g in joinHeard) g.ReceiveAlert(at); return; }
+            GuardPursuit.Split(guard, joinHeard, joinFollow, joinHold);
+            foreach (var g in joinFollow) g.JoinCombat(at);
+            foreach (var g in joinHold) g.ReceiveAlertHold(at);
         }
+        static readonly List<GuardAI> joinHeard = new List<GuardAI>(), joinAlerted = new List<GuardAI>(), joinFollow = new List<GuardAI>(), joinHold = new List<GuardAI>();
 
         /// <summary>2026-12-26 Fable 7차 4번 「경비끼리 0.8m 이상」(59, 61_2에서 5명 겹침): 교전 중인 경비는 깨어 있는 다른 경비와 MinGuardGap m 안이면
         /// 서로 반씩 비켜 선다(초당 PushSpeed m까지, NavMesh 위에서만). 제자리(GuardAI 무리 배치)가 있어도 몸끼리 맞닿는 순간을 막는다.</summary>
@@ -298,6 +337,7 @@ namespace ShadowProtocol
 
         void Update()
         {
+            UpdateStretch(); // 무너짐을 늘이던 애니메이터 속도를 끝나면 되돌린다(교전이 끝난 프레임에도)
             // 7차 4번 시험(밤 2, 경비 4명 0.56~0.76m): 교전 전 다가오는 경계 경비끼리도 겹쳤다 → 경계(Alert) 경비는 모두 비켜 선다
             // 2026-12-27 Fable 9차 2번: 문 · 복도에서는 경계 전(수색 · 의심 · 순찰)에도 포개졌다 → 깨어 있는 경비는 모두 비켜 선다
             if (!Engaged) { if (guard != null && !guard.IsKnockedOut && GameManager.GameplayActive) KeepApart(Time.deltaTime); return; }
@@ -332,6 +372,7 @@ namespace ShadowProtocol
                         if (Read >= ReadFrom) timer += Random.value * ReadJitter; // 읽기 ①: 박자를 흔든다
                         poiseDamage = 0f;
                         heavy = PickHeavy(p); heavyShown = false; feinted = false;
+                        if (!heavy && DodgeRead >= DodgeReadFrom && Random.value < LateChance) { timer += LateExtra; LateSwings++; } // 2026-12-28 구르기 읽기: 늦춰 치기
                         anim.Fire(CombatAnim.GuardAttack);
                     }
                     break;
@@ -364,7 +405,10 @@ namespace ShadowProtocol
                     if (timer <= 0f)
                     {
                         bool wasHeavy = heavy;
-                        lastStriker = this; bool reached = Strike(p, to, dist); bool whiff = p.Dodging || (!reached && dist <= S.guardAttackRange * 2f); /* 헛침: 구르는 중이거나 바로 앞에서 빗나감(멀리 물러난 것은 아니다) */ phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay) + (EngagedCount() >= 2 ? MultiGapExtra : 0f);
+                        float hpBeforeStrike = p.Health; bool rolling = p.Dodging;
+                        lastStriker = this; bool reached = Strike(p, to, dist); bool whiff = (rolling && p.Health >= hpBeforeStrike) || (!reached && dist <= S.guardAttackRange * 2f); /* 헛침: 구르는 중이거나 바로 앞에서 빗나감(멀리 물러난 것은 아니다). 2026-12-28: 무적이 끝난 구르기 중에 맞았으면 헛침이 아니다 */
+                        if (!wasHeavy && rolling && whiff) { DodgeReadAdd(1f); DodgeWhiffs++; } // 2026-12-28 구르기 읽기
+                        phase = Phase.Recover; timer = S.guardRecover; nextAnyAttack = Time.time + (Crowd() ? S.crowdHandoffDelay : S.attackerHandoffDelay) + (EngagedCount() >= 2 ? MultiGapExtra : 0f);
                         hitsSinceSwing = 0; armoredSwing = false; heavy = false; swingsThisFight++;
                         if (pendingBreak) { pendingBreak = false; landedHits = 0; Breaks++; brokenUntil = Time.time + S.parryStagger; Stagger(S.parryStagger); }
                         else if (wasHeavy && whiff)
@@ -525,6 +569,30 @@ namespace ShadowProtocol
             timer = seconds;
             armoredSwing = false; heavy = false;
             anim.Fire(CombatAnim.GuardHit);
+            StretchStagger(seconds);
+        }
+
+        // 2026-12-29 사용자 "4가지도 같이 고치라고해" 4번 「중무장 경비가 가만히 서 있음」(실행판 기록 raw/7_1~7_3, 85.0~87.6초):
+        // 쳐낸 뒤 무너짐(parryStagger 2.0초)인데 비틀거림 클립(HitReact)은 약 1.1초에 끝나, 남은 약 0.9초를 평소 서기 자세로 봉을 내린 채 서 있었다.
+        // → 무너짐이 클립보다 길면 그동안 이 경비 애니메이터를 느리게(클립 길이 / 무너짐 초, 최소 StaggerSlowMin) 돌려 비틀거림이 끝까지 이어지게 한다.
+        //   끝나면(무너짐 끝 · 교전 끝 · 쓰러짐) 1로 되돌린다. 다른 코드(암살 연출 PlayerTools · 쓰러짐 Crumple)가 속도를 바꿔 놓았으면 손대지 않는다
+        public const float StaggerClipLen = 1.1f, StaggerSlowMin = 0.5f;
+        Animator stretchAnim; float stretchSpeed = -1f;
+        void StretchStagger(float seconds)
+        {
+            if (stretchAnim == null) stretchAnim = drv != null ? drv.Animator : GetComponentInChildren<Animator>();
+            if (stretchAnim == null) return;
+            if (stretchSpeed > 0f && Mathf.Approximately(stretchAnim.speed, stretchSpeed)) stretchAnim.speed = 1f; // 앞 무너짐을 늘이던 중
+            stretchSpeed = -1f;
+            float sp = seconds > StaggerClipLen * 1.15f ? Mathf.Max(StaggerSlowMin, StaggerClipLen / seconds) : 1f;
+            if (sp < 0.999f && Mathf.Approximately(stretchAnim.speed, 1f)) { stretchAnim.speed = sp; stretchSpeed = sp; }
+        }
+        void UpdateStretch()
+        {
+            if (stretchAnim == null || stretchSpeed <= 0f) return;
+            if (!Mathf.Approximately(stretchAnim.speed, stretchSpeed)) { stretchSpeed = -1f; return; } // 다른 코드가 바꿨다
+            bool keep = Engaged && phase == Phase.Stagger && timer > 0f && guard != null && !guard.IsKnockedOut;
+            if (!keep) { stretchAnim.speed = 1f; stretchSpeed = -1f; }
         }
 
         void Disengage()

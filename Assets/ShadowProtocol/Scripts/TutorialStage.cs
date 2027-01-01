@@ -30,6 +30,8 @@ namespace ShadowProtocol
         /// <summary>타이틀 「조작 연습」으로 들어온 판: 연습만 하고 타이틀로 돌아간다</summary>
         public static bool PracticeOnly { get; private set; }
         public static bool Done => PlayerPrefs.GetInt(DoneKey, 0) == 1;
+        /// <summary>2027-01-01: 첫째 밤에서 연습을 열지 아직 정하는 중(오프닝 뒤 1초). 이 사이에 본편 도움말(TutorialDirector)이 먼저 떠 연습 창과 겹쳤다</summary>
+        public static bool Pending => Instance != null && Instance.phase == Phase.Waiting && !AutoSkip && Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard;
         /// <summary>시험 기록용: 지금 단계 번호(1부터, 0 = 연습 아님) · 이름 · 진행 기록</summary>
         public static int StepNo => Active && Instance != null ? (int)Instance.step + 1 : 0;
         public static string StepName => Active && Instance != null ? Names[(int)Instance.step] : "";
@@ -122,7 +124,7 @@ namespace ShadowProtocol
         // ---------------- 단계 ----------------
 
         enum Step { Move, Crouch, Hide, Whistle, Takedown, Drag, Combat, Vision }
-        static readonly string[] Names = { "이동 · 시점", "앉기와 소음", "어두운 곳에 숨기", "휘파람", "등 뒤 암살", "시체 끌기", "막기 · 베기", "고스트 비전 · 목표" };
+        static readonly string[] Names = { "이동 · 시점", "앉기와 소음", "어두운 곳에 숨기", "휘파람", "등 뒤 암살", "시체 끌기", "싸우기 · 쳐내기 · 구르기", "고스트 비전 · 목표" }; // 2026-12-28: 「막기 · 베기」 → 과제 셋
         Step step;
         enum Phase { Waiting, Running, Busy, Off }
         Phase phase = Phase.Waiting;
@@ -143,6 +145,10 @@ namespace ShadowProtocol
         float walked, turned, lastYaw, crouchWalked, hideHeld, visionHeld, skipHeld;
         Vector3 lastPos;
         int blocks; float lastHurtSeen; int parriesAtStart;
+        // 2026-12-28 싸우기 단계 과제(단계를 다시 해도 이미 한 과제는 남는다. ToCombat에서만 지운다)
+        bool combatParried, combatRolled, combatFinished; int heavyWhiffsAtStart;
+        /// <summary>쳐내기 대신 막아 낸 횟수로 ①을 채우는 수(쳐내기 박자가 어려운 사람용)</summary>
+        const int BlocksInsteadOfParry = 3;
         string failMsg; float failMsgUntil;
 
         void Update()
@@ -197,13 +203,22 @@ namespace ShadowProtocol
                     if ((d >= 2.5f && !dummy.BeingDragged) || d >= 4.5f) Next();
                     break;
                 case Step.Combat:
+                    // 2026-12-28 Fable 10차 블라인드 「구르기 · 숨통 끊기 · 쳐내기는 실습이 없음」: 과제 셋 — ① 쳐내기 1번(또는 막기 3번) ② 강공격을 굴러 피하기 ③ [E] 숨통 끊기
                     var pc = PlayerCombat.Instance;
                     if (pc != null)
                     {
                         if (pc.LastHurtAt > lastHurtSeen) { if (pc.Blocking) blocks++; lastHurtSeen = pc.LastHurtAt; }
-                        if (pc.Parries > parriesAtStart) { blocks++; parriesAtStart = pc.Parries; }
+                        if (pc.Parries > parriesAtStart) { blocks++; parriesAtStart = pc.Parries; combatParried = true; }
                     }
-                    if (dummy != null && dummy.IsKnockedOut && (tools == null || !tools.InTakedown)) Next();
+                    if (blocks >= BlocksInsteadOfParry) combatParried = true;
+                    if (GuardCombat.HeavyWhiffs > heavyWhiffsAtStart) { heavyWhiffsAtStart = GuardCombat.HeavyWhiffs; combatRolled = true; }
+                    GuardCombat.ForceHeavyForDummy = combatParried && !combatRolled; // ①이 끝나면 연습 상대가 강공격만 한다(빨간 「!!!」)
+                    if (dummy != null && dummy.IsKnockedOut && (tools == null || !tools.InTakedown))
+                    {
+                        if (dummy.IsDead) combatFinished = true;
+                        if (combatParried && combatRolled && combatFinished) { GuardCombat.ForceHeavyForDummy = false; Next(); }
+                        else StartCoroutine(RespawnCombatDummy());
+                    }
                     break;
                 case Step.Vision:
                     if (StealthSkills.VisionActive) visionHeld += Time.deltaTime;
@@ -233,7 +248,8 @@ namespace ShadowProtocol
             phase = Phase.Off;
             bool night1 = Chapters.ChapterRunner.FromMenu && Chapters.ChapterRunner.Active == Chapters.ChapterId.Night1Yard;
             bool want = night1 && !gm.StartedFromCheckpoint && PlayerBehaviorLog.Attempts <= 1 && !AutoSkip
-                        && (PracticeOnly || (Chapters.ChapterRunner.Campaign && (!Done || Recording))); // 2026-12-27: 사람플레이(-tutorial)는 이 PC에서 연습을 끝낸 적이 있어도 연다(Recording이면 완료 값을 저장하지 않으므로 사용자 저장은 그대로)
+                        ; // 2027-01-01 사용자 「튜토리얼을 메뉴에서 따로 만들기보다 게임 시작하면 할 수 있게」: 첫째 밤을 처음 시작할 때마다(작전 시작 · 새 작전 · 밤 고르기) 연다. 해 본 사람은 건너뛰기(Backspace 길게 · 단추)로 바로 작전. 예전: 캠페인 첫 판이고 이 PC에서 끝낸 적 없을 때만, 다시 보기는 타이틀 「조작 연습」.
+                        // 예전 주석: 2026-12-27: 사람플레이(-tutorial)는 이 PC에서 연습을 끝낸 적이 있어도 연다(Recording이면 완료 값을 저장하지 않으므로 사용자 저장은 그대로)
             if (!want || template == null)
             {
                 if (PracticeOnly) PracticeOnly = false;
@@ -396,6 +412,26 @@ namespace ShadowProtocol
             ClearDummies();
             yield return null;
             MovePlayer(hideSpot, originYaw);
+            combatParried = combatRolled = combatFinished = false; // 2026-12-28 싸우기 과제는 여기서만 지운다
+            EnterStep(Step.Combat);
+            yield return Fade(0f, 0.35f);
+            phase = Phase.Running;
+        }
+
+        /// <summary>2026-12-28: 싸우기 과제가 남았는데 연습 상대가 쓰러졌다(베어 쓰러뜨림 · 숨통 끊기) → 실패가 아니라 새 연습 상대로 이어 간다(한 과제는 남긴다)</summary>
+        IEnumerator RespawnCombatDummy()
+        {
+            phase = Phase.Busy;
+            GuardCombat.ForceHeavyForDummy = false;
+            History.Add($"{Names[(int)Step.Combat]} 새 상대(쳐내기 {combatParried}, 구르기 {combatRolled}, 숨통 {combatFinished})");
+            failMsg = !combatFinished ? "쓰러뜨렸다 — 이번엔 비틀거릴 때 [E]로 숨통을 끊어 보자" : "좋다. 남은 과제를 새 상대로 해 보자";
+            failMsgUntil = Time.unscaledTime + 3f;
+            UpdateUi();
+            yield return new WaitForSeconds(1.0f);
+            yield return Fade(1f, 0.3f);
+            ClearDummies();
+            yield return null;
+            MovePlayer(hideSpot, originYaw);
             EnterStep(Step.Combat);
             yield return Fade(0f, 0.35f);
             phase = Phase.Running;
@@ -458,6 +494,7 @@ namespace ShadowProtocol
                     var pc = PlayerCombat.Instance;
                     lastHurtSeen = pc != null ? pc.LastHurtAt : 0f;
                     parriesAtStart = pc != null ? pc.Parries : 0;
+                    heavyWhiffsAtStart = GuardCombat.HeavyWhiffs;
                     pc?.TutorialHeal();
                     Vector3 fwd = Quaternion.Euler(0f, originYaw, 0f) * Vector3.forward;
                     Vector3 at = player.transform.position + fwd * 5f;
@@ -556,8 +593,8 @@ namespace ShadowProtocol
             panel.transform.SetParent(canvasGo.transform, false);
             var prt = (RectTransform)panel.transform;
             prt.anchorMin = prt.anchorMax = new Vector2(0.5f, 1f); prt.pivot = new Vector2(0.5f, 1f);
-            prt.anchoredPosition = new Vector2(0f, -36f); prt.sizeDelta = new Vector2(820f, 210f);
-            panel.AddComponent<Image>().color = new Color(0.04f, 0.06f, 0.08f, 0.84f);
+            prt.anchoredPosition = new Vector2(0f, -92f); prt.sizeDelta = new Vector2(820f, 210f); // 2027-01-01: 위 가운데 탐지 막대(14~80px) 아래로. 전에는 막대 글자가 창 뒤로 비쳐 겹쳐 보였다
+            panel.AddComponent<Image>().color = new Color(0.04f, 0.06f, 0.08f, 0.94f);
             var accent = NewRect("Accent", panel.transform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 0f));
             accent.gameObject.AddComponent<Image>().color = new Color(0.35f, 0.95f, 0.55f, 1f);
             title = NewText(panel.transform, 26, new Color(0.6f, 1f, 0.72f), FontStyle.Bold, new Vector2(24f, -14f), new Vector2(770f, 36f));
@@ -570,14 +607,14 @@ namespace ShadowProtocol
             var sk = skipGo = new GameObject("Skip", typeof(RectTransform));
             sk.transform.SetParent(canvasGo.transform, false);
             var srt = (RectTransform)sk.transform;
-            srt.anchorMin = srt.anchorMax = srt.pivot = new Vector2(1f, 0f); srt.anchoredPosition = new Vector2(-28f, 28f); srt.sizeDelta = new Vector2(300f, 44f);
+            srt.anchorMin = srt.anchorMax = srt.pivot = new Vector2(1f, 0f); srt.anchoredPosition = new Vector2(-28f, 28f); srt.sizeDelta = new Vector2(430f, 44f); // 2027-01-01: 글자가 두 줄로 넘쳐 넓힘
             sk.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
             var btn = sk.AddComponent<Button>(); btn.onClick.AddListener(Skip);
             var fillRt = NewRect("Fill", sk.transform, Vector2.zero, new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(0f, 0f));
             skipFill = fillRt.gameObject.AddComponent<Image>(); skipFill.color = new Color(0.35f, 0.95f, 0.55f, 0.35f); skipFill.raycastTarget = false;
-            skipLabel = NewText(sk.transform, 18, new Color(0.85f, 0.88f, 0.9f), FontStyle.Normal, Vector2.zero, new Vector2(300f, 44f));
+            skipLabel = NewText(sk.transform, 18, new Color(0.85f, 0.88f, 0.9f), FontStyle.Normal, Vector2.zero, new Vector2(430f, 44f));
             var lrt = skipLabel.rectTransform; lrt.anchorMin = lrt.anchorMax = lrt.pivot = new Vector2(0.5f, 0.5f); lrt.anchoredPosition = Vector2.zero;
-            skipLabel.alignment = TextAnchor.MiddleCenter; skipLabel.text = "연습 건너뛰기 [Backspace 길게]";
+            skipLabel.alignment = TextAnchor.MiddleCenter; skipLabel.text = "연습 건너뛰고 바로 작전 [Backspace 길게]";
 
             var fr = NewRect("Fade", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             fade = fr.gameObject.AddComponent<Image>(); fade.color = new Color(0f, 0f, 0f, 0f); fade.raycastTarget = false;
@@ -628,7 +665,7 @@ namespace ShadowProtocol
             if (panel.activeSelf != show && (show || phase != Phase.Busy)) panel.SetActive(show);
             if (skipGo.activeSelf != show) skipGo.SetActive(show);
             if (failLabel != null) failLabel.text = Time.unscaledTime < failMsgUntil ? failMsg : "";
-            if (skipFill != null) skipFill.rectTransform.sizeDelta = new Vector2(300f * Mathf.Clamp01(skipHeld), 0f);
+            if (skipFill != null) skipFill.rectTransform.sizeDelta = new Vector2(430f * Mathf.Clamp01(skipHeld), 0f);
             if (phase != Phase.Running) return;
             string head = $"기본 조작 연습  {(int)step + 1}/{Names.Length} · {Names[(int)step]}";
             switch (step)
@@ -659,8 +696,14 @@ namespace ShadowProtocol
                         Box(d >= 2.5f, $"2.5m 끌어 옮기기 ({Mathf.Min(d, 2.5f):0.0}/2.5)") + "    " + Box(d >= 2.5f && dummy != null && !dummy.BeingDragged, "F로 내려놓기"));
                     break;
                 case Step.Combat:
-                    SetText(head, "들키면 싸울 수 있다. <b>우클릭 누르고 있기</b> = 막기 · <b>좌클릭</b> = 베기 · <b>Space</b> = 구르기(강공격은 굴러 피한다)\n상대가 휘두를 때 막아 낸 뒤 베어 쓰러뜨려라. 베어 쓰러뜨리면 기절만 한다.",
-                        Box(blocks > 0, "한 번 막아 내기") + "    " + Box(dummy != null && dummy.IsKnockedOut, "베어 쓰러뜨리기"));
+                    // 2026-12-28 Fable 10차: 과제 셋(쳐내기 → 강공격 구르기 → 숨통 끊기). 지금 할 과제의 설명만 보인다
+                    string how = !combatParried
+                        ? "들키면 싸울 수 있다. 상대 머리 위가 <b>번쩍이는 순간 우클릭</b> = 쳐내기(상대가 비틀거린다).\n어려우면 <b>우클릭을 누르고 있어</b> 막아 내기 3번으로도 된다. <b>좌클릭</b> = 베기"
+                        : !combatRolled
+                        ? "이제 상대가 <color=#FF5040>빨간 「!!!」 강공격</color>을 한다. 막을 수 없다 — 번쩍이면 <b>Space</b>로 굴러 피하라.\n헛친 상대는 크게 비틀거린다. 체력 아래 초록 막대는 구르기 힘(강공격 앞에서는 모자라도 구른다)"
+                        : "비틀거리는 상대에게 <b>E</b> = 숨통 끊기. 베어 쓰러뜨리면 기절만 한다.\n본편에서 숨통 끊기는 <color=#FF6A5A>죽인 수</color>에 들어간다(이 연습은 세지 않는다)";
+                    SetText(head, how,
+                        Box(combatParried, $"쳐내기(또는 막기 {Mathf.Min(blocks, BlocksInsteadOfParry)}/{BlocksInsteadOfParry})") + "   " + Box(combatRolled, "강공격 굴러 피하기") + "   " + Box(combatFinished, "E 숨통 끊기"));
                     break;
                 case Step.Vision:
                     SetText(head, "<b>Q 누르고 있기</b> — 고스트 비전: 벽 너머 경비 · 목표 · 쪽지가 빛나 보인다.\n화면의 <b>목표 표시(◆)</b>가 다음에 갈 곳이다. 던지기 · 장치는 처음 쓸 때 알려 준다.",

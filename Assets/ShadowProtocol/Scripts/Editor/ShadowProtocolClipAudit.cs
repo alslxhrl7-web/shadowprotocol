@@ -14,26 +14,31 @@ namespace ShadowProtocol.EditorTools
     /// </summary>
     public static class ShadowProtocolClipAudit
     {
-        class Spot { public int frames; public Vector3 first; public float depth; public string note; }
+        class Spot { public int frames, lastFrame = -999, episodes; public Vector3 first; public float depth; public string note; public readonly List<string> eps = new List<string>(); }
+        /// <summary>지금 시험 단계(시험 코드가 넣는다): 어느 순간 일인지 보고서에 남긴다</summary>
+        public static string Phase = "";
         static string curNote = "";
         static readonly Dictionary<string, Spot> body = new Dictionary<string, Spot>(), cam = new Dictionary<string, Spot>(), knife = new Dictionary<string, Spot>();
-        static int ticks, knifeTicks, lastFrame = -1;
+        static int ticks, knifeTicks, lastFrame = -1, staleTicks;
         static bool on;
         static readonly Collider[] buf = new Collider[32];
 
-        public static void Start() { body.Clear(); cam.Clear(); knife.Clear(); ticks = knifeTicks = 0; bodyVerts = null; if (!on) { EditorApplication.update += Tick; on = true; } }
+        public static void Start() { body.Clear(); cam.Clear(); knife.Clear(); ticks = knifeTicks = staleTicks = 0; Phase = ""; bodyVerts = null; if (!on) { EditorApplication.update += Tick; on = true; } }
 
         public static string Flush()
         {
             if (on) { EditorApplication.update -= Tick; on = false; }
-            var sb = new StringBuilder($"[통과 점검] 잰 틱 {ticks}, 칼 잰 틱 {knifeTicks}\n");
+            var sb = new StringBuilder($"[통과 점검] 잰 틱 {ticks}, 칼 잰 틱 {knifeTicks}, 뺀 틱(카메라가 순간이동 · 사진기 자리를 아직 따라가기 전) {staleTicks}\n");
             void Part(string title, Dictionary<string, Spot> d)
             {
                 int total = 0; foreach (var s in d.Values) total += s.frames;
                 sb.Append($"  {title}: {total}틱{(total == 0 ? " (없음)" : "")}\n");
                 var list = new List<KeyValuePair<string, Spot>>(d); list.Sort((a, b) => b.Value.frames.CompareTo(a.Value.frames));
                 for (int i = 0; i < list.Count && i < 8; i++)
+                {
                     sb.Append($"    - {list[i].Key}: {list[i].Value.frames}틱, 처음 자리 ({list[i].Value.first.x:0.0}, {list[i].Value.first.y:0.0}, {list[i].Value.first.z:0.0}), 최대 {list[i].Value.depth * 100f:0.0}cm{(string.IsNullOrEmpty(list[i].Value.note) ? "" : "\n        그때: " + list[i].Value.note)}\n");
+                    if (list[i].Value.episodes > 1 || d == cam) { sb.Append($"        구간 {list[i].Value.episodes}번\n"); foreach (var e in list[i].Value.eps) sb.Append("        · " + e + "\n"); }
+                }
             }
             Part("몸이 벽 · 물건 안", body);
             Part("카메라가 벽 속 · 벽 뒤", cam);
@@ -44,6 +49,9 @@ namespace ShadowProtocol.EditorTools
         static void Add(Dictionary<string, Spot> d, string key, Vector3 p, float depth)
         {
             if (!d.TryGetValue(key, out var s)) d[key] = s = new Spot { first = p, note = curNote };
+            int f = Time.frameCount;
+            if (f - s.lastFrame > 10) { s.episodes++; if (s.eps.Count < 6) s.eps.Add($"{(string.IsNullOrEmpty(Phase) ? "" : Phase + ", ")}프레임 {f}, 자리 {p:F2}, 깊이 {depth * 100f:0.0}cm{(string.IsNullOrEmpty(curNote) ? "" : ", " + curNote)}"); }
+            s.lastFrame = f;
             s.frames++; if (depth > s.depth) s.depth = depth;
         }
 
@@ -87,15 +95,21 @@ namespace ShadowProtocol.EditorTools
 
             // 2) 카메라
             var c = Camera.main;
-            if (c != null)
+            // 2026-12-29: 이 틱은 편집기 갱신(게임 프레임 사이)이라, 시험 코드가 같은 갱신 안에서 주인공을 순간이동하거나 사진 찍느라 옮긴 카메라를 다시 켜면
+            // 카메라 스크립트가 아직 한 번도 돌지 않은 자리를 잰다(사흘 밤 흐름: 경비 사진 자리 (0.4, 1.7, 8.2) · 둘째 밤 시작 피벗 · 목표 자리 주인공이 셋 다 따로 → 「사이에 벽 1654cm」).
+            // 그 자리는 화면에 그려지지 않는다(그리기 전에 카메라가 피벗을 주인공에게 바로 옮김: ThirdPersonCamera.Step의 3m 규칙) → 같은 3m 기준(키 차이 여유 0.5m)으로 뺀다
+            bool stale = c != null && (tpc.PivotPoint - (pl.transform.position + Vector3.up * 1.6f)).sqrMagnitude > 3.5f * 3.5f;
+            if (stale) staleTicks++;
+            if (c != null && !stale)
             {
                 Vector3 cp = c.transform.position;
-                int n = Physics.OverlapSphereNonAlloc(cp, 0.05f, buf, ~0, QueryTriggerInteraction.Ignore);
-                for (int i = 0; i < n; i++) if (!CamIgnore(buf[i])) { Add(cam, "벽 속: " + Name(buf[i]) + ((tpc.collisionMask.value & (1 << buf[i].gameObject.layer)) == 0 ? " [카메라 충돌 마스크 밖 레이어 " + LayerMask.LayerToName(buf[i].gameObject.layer) + "]" : ""), cp, 0.05f); break; }
                 Vector3 head = tpc.PivotPoint; // 카메라가 실제로 시야를 재는 피벗(들어 올림 · 천장 낮춤 반영)
+                string state = $"주인공 {pl.transform.position:F2}, 피벗 {head:F2}, 흐름 {gm.Flow}, 연출 화면 {ThirdPersonCamera.InStagedShot}, 카메라 상태 {tpc.DebugState}";
+                int n = Physics.OverlapSphereNonAlloc(cp, 0.05f, buf, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++) if (!CamIgnore(buf[i])) { curNote = state; Add(cam, "벽 속: " + Name(buf[i]) + ((tpc.collisionMask.value & (1 << buf[i].gameObject.layer)) == 0 ? " [카메라 충돌 마스크 밖 레이어 " + LayerMask.LayerToName(buf[i].gameObject.layer) + "]" : ""), cp, 0.05f); curNote = ""; break; }
                 if (FirstBlock(head, cp, out RaycastHit h) && (cp - h.point).magnitude > 0.08f)
                 {
-                    curNote = $"주인공 {pl.transform.position:F1}, 피벗 {head:F1}, 맞은 점 {h.point:F1}, 카메라 상태 {tpc.DebugState}";
+                    curNote = $"맞은 점 {h.point:F2}, " + state;
                     Add(cam, "주인공과 사이에 벽: " + Name(h.collider), cp, (cp - h.point).magnitude);
                     curNote = "";
                 }

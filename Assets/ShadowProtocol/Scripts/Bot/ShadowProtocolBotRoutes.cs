@@ -59,12 +59,19 @@ namespace ShadowProtocol.EditorTools
             // 문 앞 경비에게 발소리가 들리지 않게 웅크려 들어간다
             s.Add(Move(entry, crouch: true, nav: false, check: false, label: "enter vault"));
             s.Add(Move(inside, crouch: true, nav: false, check: false, label: "inside vault"));
-            s.Add(Move(Core + LaserN * 4.4f, crouch: false, nav: false, check: false, label: "laser start"));
+            s.Add(Move(LaserLane(LaserMids[0]), crouch: false, nav: false, check: false, label: "laser start"));
             s.AddRange(Laser(true));
-            // 기록 진열장(받침 충돌체)이 코어 자리에 생겨 정중앙으로는 못 간다(2026-12-11) → 마지막 레이저 칸에서 획득(트리거 3 m)을 기다린다
-            s.Add(Move(Core + LaserN * 0.75f, crouch: false, nav: false, check: false, label: "data core"));
-            s.Add(WaitUntil("data secured", () => GameManager.Instance.HasData, false));
-            s.Add(Move(Core + LaserN * 0.75f, crouch: false, nav: false, check: false, label: "laser exit start"));
+            // 기록 진열장(받침 충돌체)이 코어 자리에 생겨 정중앙으로는 못 간다(2026-12-11) → 마지막 레이저 칸(받침 앞 정면, 코어에서 0.72)에서 [E] 회수(2026-12-28 A묶음 8번: 닿기만 해서는 회수되지 않는다)
+            s.Add(Move(LaserLane(LaserMids[4]), crouch: false, nav: false, check: false, label: "data core"));
+            s.Add(WaitUntil("data secured", () =>
+            {
+                var gm = GameManager.Instance;
+                if (gm.HasData) return true;
+                var pl = Object.FindAnyObjectByType<PlayerController>();
+                if (pl != null && PuzzleInteractable.Nearest(pl.transform.position) is GoalZone gz) gz.Interact(null);
+                return gm.HasData;
+            }, false));
+            s.Add(Move(LaserLane(LaserMids[4]), crouch: false, nav: false, check: false, label: "laser exit start"));
             s.AddRange(Laser(false));
             // 레이저 안쪽(문에서 안 보이는 곳)에서 나갈 때를 기다린다
             if (waitBeforeExit != null) s.Add(WaitUntil(waitLabel ?? "wait before exit", waitBeforeExit, true));
@@ -98,11 +105,17 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>첫째 밤을 처음부터 걸어서: 북쪽 부두 → 출입문 → 기록판 → 오토바이</summary>
+        /// <summary>첫째 밤 울타리 문을 지나기 전 기다릴 자리(부두 컨테이너 9 남쪽 · 12 동쪽 모퉁이. 야드 순찰 경비 선 x -39에서 8.4m(웅크림 가장자리 시야 7.7m 밖), 초소 · 부두 경비 (-52, 0) 쪽은 컨테이너 12가 가림. 문까지 곧은 길. (-49.5, 8)은 컨테이너 12에 막혀 길이 초소 쪽으로 돌아 들켰다(21:13 판))</summary>
+        static readonly Vector3 PierWait = new Vector3(-47.4f, 0f, 5.3f);
+
         public static List<Step> Night1Walk()
         {
             var s = new List<Step>(); NightHides();
             // 울타리 문은 한 번에 지난다(문 한가운데에서 멈추면 부두 경비 정면): 문 북쪽 → 문 → 안쪽 컨테이너 뒤
-            AddMoves(s, new[] { V(-43.3f, 11f), V(-42f, 1.4f), V(-35.1f, -6.2f), V(-28f, -5.2f), V(-26f, -6.05f) });
+            // 2026-12-29 1순위 진행막힘: 예전 기다릴 자리 「울타리 문 북쪽」(-42, 1.4)은 짐 더미(-43.4, 1.2)와 철망(Bound_W_N, x -41) 사이라
+            // 2026-12-27부터 철망 너머로 보는 야드 순찰 경비(x -39 선, z -10~6)에게 5.2m에서 드러났다(20:31 판 4번 모두 단계 2/10에서 짐)
+            // → 어느 경비의 웅크림 시야(5.9m, 가장자리 7.7m)에도 들지 않는 부두 북쪽 컨테이너 모퉁이 (-47.4, 5.3)에서 기다렸다가 문을 한 번에 지난다
+            AddMoves(s, new[] { V(-43.3f, 11f), PierWait, V(-35.1f, -6.2f), V(-28f, -5.2f), V(-26f, -6.05f) });
             s.Add(PressGoal());
             AddMoves(s, new[] { V(-35.1f, -6.2f), V(-42.6f, -9.2f), Start });
             s.Add(WaitSeconds(6f));
@@ -135,18 +148,68 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>마지막 밤 야드 → 부두: 컨테이너 뒤 → 울타리 문(한 번에) → 부두 남쪽 → 오토바이</summary>
-        static void NightExit(List<Step> s)
+        static void NightExit(List<Step> s, bool fromNorth = true)
         {
-            AddMoves(s, new[] { V(-34.5f, -1.9f), V(-41.8f, -2.1f), V(-46.9f, -15.5f) });
-            s.Add(Move(Start, label: "extraction")); s.Add(WaitSeconds(2f));
+            if (!fromNorth) // 홀 길(-24, -0.8)에서 오는 판: 커밋된 원래 길 그대로
+            {
+                AddMoves(s, new[] { V(-34.5f, -1.9f), V(-41.8f, -2.1f), V(-46.9f, -15.5f) });
+                s.Add(Move(Start, label: "extraction")); s.Add(WaitSeconds(2f));
+                return;
+            }
+            // 2026-12-30 셋째 밤 4~6판: 울타리 문은 금고 경비 고리(x -39 선, 2.8 m)와 야드 경비 고리(x -46 선, 4.2 m) 사이에 끼었고, 탈출 자리(-56.5, -13)는 야드 고리 남서 모퉁이에서 4.7 m다.
+            //  · 문 밖(-42, -2.1)이나 컨테이너 북쪽(-34.5, -1.9, 금고 고리 안쪽)에서 기다리면 30~39초마다 도는 두 경비 중 하나가 곁에 온다(4판 2/4, 6판 4/4).
+            //  · 걸음 기록 track_3.csv 240초로 계산(웅크림 시야 7 m · 47°, 곁눈 4.7 m · 100°): 북쪽 자리(-30.1, 7.5)는 늘 안전하고, 여기서 끝까지 한 번에 가도 되는 때는
+            //    「야드 경비가 남쪽 변을 동쪽으로(-53.5 < x < -47) 걷고 + 금고 경비가 서쪽 변을 남쪽으로 또는 남쪽 변을 동쪽으로 걸을 때」(30~90초마다 6초쯤, 28/28 안전, 계산기 n3/exit_sim.py)
+            //  → 사람도 두 경비를 보고 맞추는 틈이 있다(게임 쪽은 그대로). 봇은 북쪽 자리에서 그 틈을 기다렸다가 중간에 서지 않고 탈출 자리까지 간다(120초 넘으면 그냥 간다)
+            float exitWaitFrom = -1f;
+            s.Add(ShadowProtocolBot.WaitUntil("탈출 틈(야드 경비 남쪽 변 동쪽 · 금고 경비 서쪽 변 남쪽)", () =>
+            {
+                if (exitWaitFrom < 0f) exitWaitFrom = Time.time;
+                if (Time.time - exitWaitFrom > 120f) return true;
+                var yard = G("Guard_Yard"); var vault = G("Guard_Vault");
+                bool yardOk = yard == null || yard.IsKnockedOut;
+                if (!yardOk && yard.State == GuardState.Patrol)
+                {
+                    Vector3 y = yard.transform.position; float h = Heading(yard.transform);
+                    yardOk = y.z < -6.4f && h > 40f && h < 120f && y.x < -47f && y.x > -53.5f;
+                }
+                bool vaultOk = vault == null || vault.IsKnockedOut;
+                if (!vaultOk && vault.State == GuardState.Patrol)
+                {
+                    Vector3 v = vault.transform.position; float h = Heading(vault.transform);
+                    vaultOk = (Mathf.Abs(v.x + 39f) < 0.6f && h > 150f && h < 215f && v.z < 2.8f) || (v.z < -9.4f && h > 60f && h < 120f && v.x < -35.5f);
+                }
+                return yardOk && vaultOk;
+            }));
+            s.Add(Move(V(-34.5f, -1.9f), check: false, hold: 0f));
+            s.Add(Move(V(-41.8f, -2.1f), check: false, hold: 0f));
+            s.Add(Move(V(-46.9f, -15.5f), check: false, hold: 0f));
+            // 2026-12-30 7판 이긴 시도 「det=1」: 부두 남쪽 끝에 닿았을 때 야드 경비가 서쪽 변을 남쪽으로 내려오다 남서 모퉁이(-54, -9)에서 1초쯤 남쪽을 봤고,
+            // 그 6.8 m 앞을 지나다 들켰다(계산 기록보다 1~2초 늦음) → 부두 남쪽 끝(어느 순찰 자리에서도 7 m 밖이거나 시야각 밖)에서 야드 경비가 모퉁이를 돌아
+            // 남쪽 변을 동쪽으로 걷기 시작했거나 동쪽 변을 북쪽으로 걸을 때 탈출 자리로 간다(25초 넘으면 그냥 간다)
+            float dockWaitFrom = -1f;
+            s.Add(ShadowProtocolBot.WaitUntil("탈출 자리 틈(야드 경비가 남서 모퉁이를 지남)", () =>
+            {
+                if (dockWaitFrom < 0f) dockWaitFrom = Time.time;
+                if (Time.time - dockWaitFrom > 25f) return true;
+                var yard = G("Guard_Yard");
+                if (yard == null || yard.IsKnockedOut) return true;
+                if (yard.State != GuardState.Patrol) return false;
+                Vector3 y = yard.transform.position; float h = Heading(yard.transform);
+                return (h > 40f && h < 120f && y.x > -52.5f) || h < 30f || h > 330f;
+            }));
+            s.Add(Move(Start, check: false, label: "extraction")); s.Add(WaitSeconds(2f));
         }
+
+        /// <summary>경비 향(북 0°, 동 90°, 0~360)</summary>
+        static float Heading(Transform t) { float h = Mathf.Atan2(t.forward.x, t.forward.z) * Mathf.Rad2Deg; return h < 0f ? h + 360f : h; }
 
         /// <summary>숨을 곳에 2026-12-23 새 순찰에서 어느 경비에게도 안 보이는 자리(계산)를 더한다</summary>
         static void NightHides(bool last = false)
         {
             SetHidePoints(); var h = ShadowProtocolBot.HidePoints;
             if (last) h.RemoveAll(x => x.Item1 == "홀 서쪽 상자 옆" || x.Item1 == "사무동 문 앞 상자 뒤"); // 마지막 밤에는 홀 서쪽 경비가 바로 옆을 돈다
-            h.Add(("울타리 문 북쪽", V(-42f, 1.4f))); h.Add(("울타리 문 남쪽", V(-42.6f, -9.2f))); h.Add(("울타리 안 컨테이너 남쪽", V(-35.1f, -6.2f))); h.Add(("울타리 안 컨테이너 북쪽", V(-34.5f, -1.9f)));
+            h.Add(("부두 북쪽 기다릴 자리", PierWait)); h.Add(("울타리 문 북쪽", V(-42f, 1.4f))); h.Add(("울타리 문 남쪽", V(-42.6f, -9.2f))); h.Add(("울타리 안 컨테이너 남쪽", V(-35.1f, -6.2f))); h.Add(("울타리 안 컨테이너 북쪽", V(-34.5f, -1.9f)));
             h.Add(("크레인 7 앞", V(-24.4f, -5.8f))); h.Add(("부두 남쪽 끝", V(-46.9f, -15.5f))); h.Add(("하역문 밖 북쪽", V(-17.6f, 2.6f))); h.Add(("하역문 안 상자 옆", V(-12.4f, 2.5f))); h.Add(("홀 북서 모퉁이", V(-12.8f, 10.1f)));
         }
 
@@ -185,7 +248,7 @@ namespace ShadowProtocol.EditorTools
             var s = Night3Walk(); int cut = s.FindIndex(x => x.name == "홀 북서 모퉁이(쪽지 뒤)") + 1; s.RemoveRange(cut, s.Count - cut);
             var h = HallQuiet(); int i = h.FindIndex(x => x.name == "ramp W foot");
             s.AddRange(h.GetRange(i, h.FindIndex(x => x.name == "ramp W down") + 2 - i));
-            AddMoves(s, new[] { V(-17.5f, -1f), V(-24f, -0.8f) }); NightExit(s); NightHides(true);
+            AddMoves(s, new[] { V(-17.5f, -1f), V(-24f, -0.8f) }); NightExit(s, false); NightHides(true);
             return s;
         }
 

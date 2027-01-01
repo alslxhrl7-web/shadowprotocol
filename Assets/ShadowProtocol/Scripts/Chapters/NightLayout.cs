@@ -36,6 +36,7 @@ namespace ShadowProtocol.Chapters
             OfficeCornerFill();
             DoorJambBevels(); // 2026-12-28 1차 실행판 확인 3/40_1 「경비실 문짝 모서리에서 제자리걸음」
             GuardRoomCabinetFill(); // 2026-12-28 같은 확인 3/39~42 서류함 구석
+            BoundCaps(); // 2026-12-29 사용자 결정 「맵밖으로 나가지만 않으면」: 3m 경계벽보다 높은 윗면(부두 2단 컨테이너 5.19m 끝 ↔ Bound_Pier_N 0.28m)에서 걸어 떨어지면 벽 위에 내려서 맵 밖으로 나갈 수 있었다
             switch (night)
             {
                 case ChapterId.Night1Yard:
@@ -60,8 +61,7 @@ namespace ShadowProtocol.Chapters
                     PierPocket();
                     // 2026-12-25 Fable 2차 버그 「야드 출입문 앞 밝은 공터에 경비 3명이 겹쳐 숨을 곳이 없음」: 문 바깥 두 곳 · 안쪽 한 곳에 짐 더미(1.3m, 앉으면 가려짐). 순찰점과 겹치지 않는 자리
                     foreach (var (p, yaw) in GateCover) Cover("Pier_Tarp", p, yaw);
-                    // 2026-12-27 10차 「경비 추격」: 문에서 경비 길이 끊겨 쫓던 경비가 문 앞에서 멈췄다 → 문 양쪽 길을 재고 끊겼으면 잇는다(로그 「울타리 문 길 검사」)
-                    GuardPursuit.EnsureGateLink();
+                    // 울타리 문 길 잇기(GuardPursuit.EnsureGateLink)는 2026-12-28부터 모든 밤에서 switch 뒤에 부른다
                     if (!fromCheckpoint) MovePlayer(Night1Start, 180f);
                     break;
                 case ChapterId.Night2Hall:
@@ -80,20 +80,28 @@ namespace ShadowProtocol.Chapters
                     // 원래 순찰(-19,-17)→(-19,17)→(-31,17)이 사무동 서쪽 문 앞 시작 지점을 지나간다 → 시작 자리에서 먼 출입문 쪽 고리로(2026-12-20: x=-19에서는 북쪽 끝 3이어도 시작 자리까지 9.9m라 시야 12.8m에 들어 가끔 시작하자마자 들켰다)
                     // 2026-12-23: 사무동 감독관 혼자 거의 다 맡고(98%) 돌아가는 길은 비어 있었다 → 홀 · 야드 출입문 · 부두에도 한 명씩
                     // 2026-12-24: 부두는 자리를 안 옮기는 야드 경비가 맡는다 — 홀 동쪽 경비를 두었더니 홀에서 들킨 뒤 캣워크로 불려 가다 울타리에 막혀 서 버리고, 다시 시작하면 부두가 비었다
-                    Reroute("Guard_Yard", new Vector3(-46f, 0f, 0f), new Vector3(-54f, 0f, 0f), new Vector3(-54f, 0f, -9f), new Vector3(-46f, 0f, -7f)); Rename("Guard_Yard", "부두 남쪽 경비");
+                    // 2027-01-01 사용자 결정 「넓혀」(탈출 틈): 동쪽 변 x -46은 울타리 문(-41.8,-2.1)에서 4.2m라 문 앞에서 들켰고, 한 바퀴 31초가 금고 경비 40초와 엇갈려 틈이 28~93초마다 · 안전 출발 0~5.6초였다
+                    // → 동쪽 변을 x -51.5로(문에서 9.7m). 순찰 흉내 계산(n3gap/robust.py, 위상 6가지)으로 6초 넘는 틈이 위상과 상관없이 40초마다
+                    Reroute("Guard_Yard", new Vector3(-51.5f, 0f, 0f), new Vector3(-54f, 0f, 0f), new Vector3(-54f, 0f, -9f), new Vector3(-51.5f, 0f, -7f)); Rename("Guard_Yard", "부두 남쪽 경비");
                     if (Reroute("Guard_Vault", new Vector3(-32f, 0f, -10f), new Vector3(-32f, 0f, 0f), new Vector3(-39f, 0f, 3f), new Vector3(-39f, 0f, -10f))) Rename("Guard_Vault", "야드 서쪽 경비"); // 캣워크로 옮긴 판에는 이름도 그대로
                     Reroute("Guard_West", new Vector3(-6.5f, 0f, -3f), new Vector3(-10.4f, 0f, -3f), new Vector3(-10.4f, 0f, 6.5f), new Vector3(-6f, 0f, 6f));
                     Reroute("Guard_Center", new Vector3(6.3f, 0f, 3.5f), new Vector3(10f, 0f, -2f), new Vector3(10f, 0f, -9f), new Vector3(3f, 0f, -9f), new Vector3(3f, 0f, 4f));
-                    OfficeBeat(-2f);
+                    OfficeBeat(-2f, 4.4f); // 2026-12-30 셋째 밤 봇 2/4 「옆문 키패드에서 감독관에게 들킴」: 창고 점검 10초 안에 사무실 → 키패드 8.4 m + 네 자리 입력이라 오타 한 번이면 숨을 곳 없이 정면으로 보였다 → 약 13초
                     if (!fromCheckpoint) MovePlayer(Night3Start, 90f);
                     break;
             }
+            // 2026-12-27 10차 「경비 추격」: 문에서 경비 길이 끊겨 쫓던 경비가 문 앞에서 멈췄다 → 문 양쪽 길을 재고 끊겼으면 잇는다(로그 「울타리 문 길 검사」)
+            // 2026-12-28 Fable 10차 블라인드 335_1 「셋째 밤 마지막 경비가 8m 옆 출입문을 두고 울타리 너머에서 총만 쏨」: 첫째 밤 기록에 「끊김(PathPartial) → 이음」 —
+            // 구운 길 자체가 문 통로에서 끊겨 있는데 잇기는 첫째 밤에만 했다 → 모든 밤에서 잇는다(문짝 길 막기 GateLeafSolid도 매 밤 적용된다)
+            GuardPursuit.EnsureGateLink();
             Debug.Log($"[Chapter] 밤 {(int)night} 장소 적용: 막은 곳 {spawned.Count}");
         }
 
         // ---------------- 2026-12-25 Fable 블라인드 평가 고치기(첫째 밤) ----------------
         /// <summary>1번: 시작 자리 근처 등 돌린 초소 경비 자리 · 바라보는 방향(도). 현문 사다리(x -60.2 → -61.2, z 3 → 11.5)에서 수평 약 3.2m</summary>
-        public static readonly Vector3 Night1Post = new Vector3(-57.5f, 0f, 7.5f);
+        // 2026-12-28 A묶음 6번 (22_1 · 23_1 「연습이 끝나자마자 진짜 경비 앞」): (-57.5, 7.5)는 출발 자리 (-52, 14)에서 8.5m라 달리기 소음(10m)에 바로 들렸다
+        // → (-58.3, 4.5): 출발에서 11.4m(소음 밖), 사다리 발치(-60.15, 3)에서 2.4m(공중 암살 동선 그대로)
+        public static readonly Vector3 Night1Post = new Vector3(-58.3f, 0f, 4.5f);
         public const float Night1PostYaw = 200f;
 
         /// <summary>한 자리에 서서 좌우로 조금만 둘러보는 초소 경비로 세운다(등이 시작 자리 쪽으로 남게 둘러보는 각은 작게)</summary>
@@ -216,6 +224,18 @@ namespace ShadowProtocol.Chapters
             bc.size = size;
         }
 
+        /// <summary>선 원기둥(캡슐) 충돌체: 바닥 자리 (x, z), 반지름 r, 윗끝 top m. 아래 반구는 바닥 아래로 묻어 바닥 ~ top-r까지 온 반지름</summary>
+        static void Capsule(Transform parent, string name, float x, float z, float r, float top)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = new Vector3(x, 0f, z);
+            var cc = go.AddComponent<CapsuleCollider>();
+            cc.direction = 1; cc.radius = r;
+            cc.height = top + r;              // 아래 끝 -r(바닥 아래) ~ 위 끝 top
+            cc.center = new Vector3(0f, (top - r) * 0.5f, 0f);
+        }
+
         /// <summary>10번: 첫째 밤 체크포인트 구역(창고 안 세 곳은 이 밤엔 셔터로 닫혀 있다)</summary>
         static void Checkpoint(int index, string label, Vector3 center, Vector3 size)
         {
@@ -255,10 +275,14 @@ namespace ShadowProtocol.Chapters
         /// → 칸막이 문 3곳(경비실 · 사무실 · 창고) 양쪽 문설주의 방 쪽 · 복도 쪽에 보이지 않는 마름모(정사각 상자를 45° 돌려 반을 벽에 묻음)를 세운다.
         ///   문 쪽 비스듬한 면이 몸을 문 안으로 미끄러뜨리고, 벽을 따라 걸어오면 반대쪽 비스듬한 면을 타고 넘어가 쐐기 틈이 생기지 않는다(얇은 판 한 장이면 판과 벽 사이에 끼었다).
         /// 높이 1.3m: 뛰어넘기 최대 1.25m(ParkourController.maxVaultHeight)보다 높아 저절로 넘지 않고, 발 IK(CharacterProceduralPose.GroundY) · 끌기 바닥 검사(PlayerTools.UpdateDrag)가
-        /// 발 위 0.6m(막이 안)에서 쏘므로 윗면을 바닥으로 잡지 않는다. 카메라는 CameraFadeable(cameraPassThrough)로 통과. 경비 길찾기(NavMesh)에는 넣지 않는다.
+        /// 발 위 0.6m(막이 안)에서 쏘므로 윗면을 바닥으로 잡지 않는다. 카메라는 CameraFadeable(cameraPassThrough)로 통과. 경비 길찾기(NavMesh)는 2026-12-29부터 막이 자리를 판다(아래 DoorJambBevels).
         /// 이름은 Bound_로 시작하지 않는다(GuardAI.SeeThrough가 철망으로 보아 시야를 절반으로 줄인다)
         /// </summary>
         public const float JambBevelHeight = 1.3f, JambBevelRoom = 0.75f, JambBevelCorridor = 0.6f;
+        /// <summary>2026-12-28 A묶음 5번 (212 · 216 · 247 · 272 「막이 꼭짓점 · 면에 걸림」): 45° 마름모는 방 쪽 0.53 · 복도 쪽 0.42m 튀어나와 꼭짓점에 걸렸고,
+        /// 문 모서리에서 dx 벽 쪽인 몸을 문으로 밀려면 h ≥ dx + 0.247이어야 해 dx 0.28 안만 잡았다(1차 (-10.2, 14.9)는 dx 0.2).
+        /// → 벽 면에 반쯤 묻은 선 원기둥(중심 = 문 모서리에서 벽 쪽으로 r): dx < r이면 늘 문 쪽으로 밀고, 튀어나옴은 r(방 0.35 · 복도 0.30). 윗끝은 예전과 같은 1.3m(경비 눈높이 아래, 뛰어넘기 최대 1.25보다 높음)</summary>
+        public const float JambRoundRoom = 0.35f, JambRoundCorridor = 0.30f;
         static readonly (float a, float b)[] PartitionDoors = { (-12.2f, -10.4f), (-4.2f, -2.4f), (1.8f, 3.6f) }; // 경비실 · 사무실 · 창고(ShadowProtocolLevelLayout 칸막이, z 14.0~14.5)
         public static int JambBevelsPlaced; // 시험 기록용
 
@@ -276,15 +300,19 @@ namespace ShadowProtocol.Chapters
                     {
                         float x = jamb < 0 ? a : b, z = 14.25f + side * 0.25f;
                         // 복도(폭 2m)는 0.6(튀어나옴 0.42 → z 13.2로 걷는 몸에 안 닿음). 사무실 서쪽 방 쪽은 0.75면 사무실 상자(Crate_OfficeCover) 모서리와 0.63m(몸보다 좁음) 틈이 생겨 0.6
-                        float s = side < 0 || (a == -4.2f && jamb < 0) ? JambBevelCorridor : JambBevelRoom;
+                        float r = side < 0 || (a == -4.2f && jamb < 0) ? JambRoundCorridor : JambRoundRoom;
                         // 벽 끝이 그 자리에 있고 문 쪽이 비어 있을 때만(배치가 바뀌었으면 놓지 않는다)
                         if (!SolidAt(new Vector3(x + jamb * 0.1f, 1f, 14.25f)) || SolidAt(new Vector3(x - jamb * 0.1f, 1f, 14.25f))) { Debug.Log($"[NightLayout] 문설주 막이 건너뜀 ({x}, {z})"); continue; }
-                        float h = s * 0.70710678f; // 마름모가 벽 면에서 튀어나온 깊이 = 벽 면 위 너비의 절반
-                        Box(root.transform, "JambBevel", new Vector3(x + jamb * h, JambBevelHeight * 0.5f, z), Quaternion.Euler(0f, 45f, 0f), new Vector3(s, JambBevelHeight, s));
+                        Capsule(root.transform, "JambRound", x + jamb * r, z, r, JambBevelHeight);
+                        // 2026-12-29 사흘 밤 시험 통과 점검 「Guard_Office ↔ JambRound 85틱, 최대 8.9cm」: 막이를 길찾기에 넣지 않아 창고 문 → 복도로 꺾는 경비가
+                        // 벽 모서리만 피해 돌고 0.30m 튀어나온 막이에 몸이 박혔다 → 막이 자리를 NavMesh에서 판다(문 안쪽으로는 벽 모서리를 판 범위보다 더 들어가지 않는다)
+                        var nob = root.transform.GetChild(root.transform.childCount - 1).gameObject.AddComponent<NavMeshObstacle>();
+                        nob.shape = NavMeshObstacleShape.Capsule; nob.radius = r; nob.height = JambBevelHeight; nob.center = new Vector3(0f, JambBevelHeight * 0.5f, 0f);
+                        nob.carving = true; nob.carveOnlyStationary = true;
                         JambBevelsPlaced++;
                     }
             Physics.SyncTransforms();
-            Debug.Log($"[NightLayout] 문설주 비스듬 막이 {JambBevelsPlaced}개");
+            Debug.Log($"[NightLayout] 문설주 둥근 막이 {JambBevelsPlaced}개 (방 쪽 반지름 {JambRoundRoom}, 복도 쪽 {JambRoundCorridor}, 높이 {JambBevelHeight} m)");
         }
 
         /// <summary>
@@ -403,6 +431,36 @@ namespace ShadowProtocol.Chapters
         /// 부두 끝 보이지 않는 벽(Bound_Pier_Quay, x -60.7~-59.9, 높이 3m)이 현문 사다리 아래쪽을 막았다(조사 충돌체 목록).
         /// 사다리 발치(z 1.6~7.6)만 비우고 남북 두 토막으로 나눈다. z 7.6부터는 사다리 위 발 높이가 3m를 넘어 벽 위로 지나간다
         /// </summary>
+        /// <summary>
+        /// 보이지 않는 경계벽(Bound_*, 윗면 2.5~3.5m) 충돌체를 위로 BoundCapTop m까지 늘린다(보이는 것 없음, 바닥 쪽은 그대로).
+        /// 주인공은 일반 점프가 없어 3m 벽을 넘으려면 더 높은 윗면에서 떨어져 벽 위에 내려서야 했다 → 벽 위에 설 자리를 없앤다.
+        /// 부두 끝 벽(Quay)은 첫째 밤 현문 사다리가 그 위를 지나가므로 늘리지 않는다(그쪽은 물이라 오를 곳이 벽보다 낮다).
+        /// 여러 번 불러도 같다(이미 늘린 벽은 윗면이 BoundCapTop이라 건너뜀).
+        /// </summary>
+        public const float BoundCapTop = 8f;
+        public static int BoundCapsRaised; // 시험 기록용
+        static void BoundCaps()
+        {
+            BoundCapsRaised = 0;
+            foreach (var c in Object.FindObjectsByType<BoxCollider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                string n = c.name;
+                if (!n.StartsWith("Bound_") || n.Contains("Quay") || c.isTrigger) continue;
+                Transform t = c.transform;
+                if (Vector3.Dot(t.up, Vector3.up) < 0.999f) continue; // 기운 벽은 손대지 않는다
+                float sy = Mathf.Abs(t.lossyScale.y);
+                if (sy < 1e-4f) continue;
+                Vector3 ctr = c.center, size = c.size;
+                float top = t.TransformPoint(ctr + Vector3.up * (size.y * 0.5f)).y;
+                if (top < 2.5f || top > 3.5f) continue;
+                float add = (BoundCapTop - top) / sy;
+                size.y += add; ctr.y += add * 0.5f;
+                c.size = size; c.center = ctr;
+                BoundCapsRaised++;
+            }
+            Debug.Log($"[NightLayout] 경계벽 위로 늘림 {BoundCapsRaised}개(윗면 {BoundCapTop}m, 부두 끝 벽 제외)");
+        }
+
         static void SplitQuayBound(Transform root)
         {
             var b = GameObject.Find("Bound_Pier_Quay");
@@ -590,10 +648,10 @@ namespace ShadowProtocol.Chapters
         }
 
         /// <summary>사무동 감독관: 창고 점검(10초, 끝나면 「창고 점검 끝」 신호) → 복도 → 다시 창고</summary>
-        static void OfficeBeat(float corridorEnd)
+        static void OfficeBeat(float corridorEnd, float storageScale = 3.4f)
         {
             if (!Reroute("Guard_Office", new Vector3(2.7f, 0f, 17f), new Vector3(corridorEnd, 0f, 13.1f))) return;
-            foreach (var g in GuardAI.All) if (g != null && g.gameObject.name == "Guard_Office") g.designWaitScale = g.patrolPoints[0].position.z > 15f ? new[] { 3.4f, 1f } : new[] { 1f, 3.4f }; // 창고(z 17)에서 오래
+            foreach (var g in GuardAI.All) if (g != null && g.gameObject.name == "Guard_Office") g.designWaitScale = g.patrolPoints[0].position.z > 15f ? new[] { storageScale, 1f } : new[] { 1f, storageScale }; // 창고(z 17)에서 오래
         }
 
         static void MovePlayer(Vector3 p, float yaw)

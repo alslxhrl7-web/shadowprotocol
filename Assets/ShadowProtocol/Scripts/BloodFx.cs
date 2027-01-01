@@ -58,7 +58,7 @@ namespace ShadowProtocol
 
         // ---- 색(sRGB 값. 조명에 곱해지는 바탕색이라 어두운 창고에서는 화면에 훨씬 어둡게 나온다) ----
         // 예전 값 (0.2, 0.01, 0.008) · (0.16, 0.006, 0.005)는 선형으로 0.03 · 0.02라 창고 조명에서 검정 얼룩 · 그림자로만 보였다.
-        static readonly Color SplatColor = new Color(0.40f, 0.014f, 0.012f, 0.95f); // 바닥 자국(조금 마른 피)
+        static readonly Color SplatColor = new Color(0.20f, 0.012f, 0.010f, 0.95f); // 바닥 자국(조금 마른 피). 2026-12-28 A묶음 9번 (179_1 「웅덩이가 무광 새빨강」): 0.40 → 0.20
         // 웅덩이(2026-12-15 두 번째 손질): (0.45, 0.012, 0.012) 한 색 + 발광 0.05는 밝고 고른 빨강이라 빨간 비닐처럼 보였다.
         // 가운데는 검붉게, 가장자리는 더 어둡게(얇게 말라 가는 테두리) 텍스처로 칠하고, 윤기는 매끄러움 지도(가운데 0.95 안팎)로 낸다.
         static readonly Color PoolColor = new Color(0.15f, 0.010f, 0.011f, 1f); // 2026-12-26 Fable 7차 8번 「피 웅덩이 더 어둡게 · 덜 선명하게」(21): 0.27 → 0.15     // 웅덩이 가운데(고인 피, 검붉은색)
@@ -158,6 +158,23 @@ namespace ShadowProtocol
             return b.PlacePool(pos, size, growTime, body);
         }
 
+        // 2026-12-30 첫 타격 멈춤: 처음 붙이는 옷 얼룩에서 재질 만들기(HDMaterial.ValidateMaterial)가 한 번 140ms쯤 걸렸다(편집기 실측).
+        // 주인공이 있는 장면이 열리면 미리 만들어 둔다
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void HookPrewarm()
+        {
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= PrewarmOnLoad;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += PrewarmOnLoad;
+            Prewarm();
+        }
+        static void PrewarmOnLoad(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { Prewarm(); }
+        static void Prewarm()
+        {
+            if (Object.FindObjectOfType<PlayerCombat>() == null) return;
+            var b = Get();
+            if (b != null) b.StainMat();
+        }
+
         static BloodFx Get()
         {
             if (!GameSettings.Blood) return null;
@@ -218,6 +235,7 @@ namespace ShadowProtocol
             lv.multiplyDragByParticleVelocity = false;
 
             decalMat = MakeDecalMaterial();
+            Debug.Log($"[BloodFx] 바닥 자국 재질: {DecalMatFrom}" + (decalMat != null ? $", 셰이더 {decalMat.shader.name}, 지원 {decalMat.shader.isSupported}, 색 지도 키워드 {(decalMat.IsKeywordEnabled("_COLORMAP") ? "켜짐" : "꺼짐")}" : ""));
             if (decalMat != null) { stainMat = new Material(decalMat) { name = "SP_BloodStain (runtime)" }; stainMat.SetColor("_BaseColor", StainColor); }
 
             // 웅덩이: 방울 재질(HDRP/Lit 불투명)을 복제한다. 모양은 메시(PoolMesh)가, 색 · 윤기 무늬는 코드로 만든 텍스처 두 장이 만든다.
@@ -273,18 +291,27 @@ namespace ShadowProtocol
             return ps;
         }
 
-        /// <summary>HDRP/Decal 재질(씬의 기존 데칼 재질과 같은 키워드: _COLORMAP + 알베도만). 셰이더를 못 찾으면 씬 데칼 재질을 복제한다.</summary>
+        /// <summary>HDRP/Decal 재질(씬의 기존 데칼 재질과 같은 키워드: _COLORMAP + 알베도만). 셰이더를 못 찾으면 씬 데칼 재질을 복제한다.
+        /// 2026-12-28 실행판 바닥 핏자국 없음(Player.log 「BloodDecal has a null UnityEngine.Material」): 실행판에는 HDRP/Decal을 쓰는 재질이
+        /// 하나도 없어 빌드가 셰이더를 빼서 Shader.Find가 null이었다 → Resources/SP_BloodDecal.mat(같은 셰이더 · 같은 키워드, 편집기 메뉴
+        /// 「ShadowProtocol/Make Blood Decal Material 1228」로 만듦)을 틀로 먼저 쓴다. 값은 아래에서 전처럼 모두 다시 넣으므로 모습은 같다.</summary>
+        static string DecalMatFrom = "아직 안 만듦";
         static Material MakeDecalMaterial()
         {
             Material m = null;
-            var sh = Shader.Find("HDRP/Decal");
-            if (sh != null) m = new Material(sh);
-            else
+            var tpl = Resources.Load<Material>("SP_BloodDecal");
+            if (tpl != null && tpl.shader != null && tpl.shader.isSupported) { m = new Material(tpl); DecalMatFrom = "틀 Resources/SP_BloodDecal"; }
+            if (m == null)
+            {
+                var sh = Shader.Find("HDRP/Decal");
+                if (sh != null) { m = new Material(sh); DecalMatFrom = "Shader.Find(HDRP/Decal)"; }
+            }
+            if (m == null)
             {
                 foreach (var dp in FindObjectsByType<DecalProjector>(FindObjectsSortMode.None))
-                    if (dp.material != null) { m = new Material(dp.material); break; }
+                    if (dp.material != null) { m = new Material(dp.material); DecalMatFrom = "씬 데칼 재질 복제"; break; }
             }
-            if (m == null) return null;
+            if (m == null) { DecalMatFrom = "없음(틀 · 셰이더 · 씬 데칼 모두 못 찾음)"; return null; }
             m.name = "SP_BloodDecal (runtime)";
             m.SetTexture("_BaseColorMap", SplatTexture());
             m.SetColor("_BaseColor", SplatColor);
@@ -648,7 +675,7 @@ namespace ShadowProtocol
         // 불투명 재질이라 투명 정렬 · 데칼 설정과 상관없이 그려진다(웅덩이와 같은 방식). bone의 자식이라 쓰러지는 몸을 따라간다. 처음 55% 크기에서 StainGrow초에 걸쳐 번진다.
         const int StainRings = 5, StainSegs = 20;
         const float StainLift = 0.004f; // 겉면에서 띄우는 높이(m)
-        static readonly Color StainMeshColor = new Color(0.33f, 0.011f, 0.01f, 1f); // 4차 사진: 0.50 · 윤기 0.78은 분홍빛 판으로 떴다
+        static readonly Color StainMeshColor = new Color(0.20f, 0.011f, 0.010f, 1f); // 4차 사진: 0.50 · 윤기 0.78은 분홍빛 판으로 떴다. 2026-12-28 A묶음 9번: 0.33 → 0.20
         readonly MeshRenderer[] stainMeshes = new MeshRenderer[MaxStains];
         readonly float[] stainMeshBorn = new float[MaxStains];
         int nextStainMesh;
@@ -658,47 +685,175 @@ namespace ShadowProtocol
         readonly System.Collections.Generic.List<int> bakeTris = new System.Collections.Generic.List<int>();
         readonly System.Collections.Generic.List<Vector3> nearTris = new System.Collections.Generic.List<Vector3>(); // 세 점씩(월드)
 
+        // 2026-12-30 칠 때 화면 0.33~0.46초 멈춤: RayNear가 근처 삼각형 2만~11만 개를 광선 101개마다 모두 훑어 한 번에 190~450ms 걸렸다(편집기 실측).
+        // 삼각형을 얼룩 방향(into)에 수직인 판 위 칸에 나눠 담고, 광선은 지나는 칸의 삼각형만 본다. 결과는 같다(실측 100/100 같음, 2.4ms)
+        Vector3 gridU, gridV; float gridMinU, gridMinV, gridCell; int gridW, gridH; bool gridOn;
+        int[] gridStart = new int[0], gridItems = new int[0], gridFill = new int[0], triStamp = new int[0], triRect = new int[0]; int stampNow;
+        Vector3[] triArr = new Vector3[0]; // nearTris를 배열로(훑기 빠르게)
+
+        /// <summary>칸 나누기(나눠 하기): 한 프레임 예산(StainBudgetMs)을 넘으면 다음 프레임으로 넘긴다</summary>
+        System.Collections.IEnumerator BuildGridSteps(Vector3 into)
+        {
+            gridOn = false;
+            int nv = nearTris.Count, nt = nv / 3;
+            if (triArr.Length < nv) triArr = new Vector3[Mathf.NextPowerOfTwo(nv)];
+            nearTris.CopyTo(triArr);
+            if (nt < 64) yield break; // 적으면 전부 훑는 편이 빠르다
+            gridU = Vector3.Cross(into, Vector3.up); if (gridU.sqrMagnitude < 1e-4f) gridU = Vector3.Cross(into, Vector3.right); gridU.Normalize();
+            gridV = Vector3.Cross(into, gridU).normalized;
+            float ux = gridU.x, uy = gridU.y, uz = gridU.z, vx = gridV.x, vy = gridV.y, vz = gridV.z;
+            float minU = float.MaxValue, minV = float.MaxValue, maxU = float.MinValue, maxV = float.MinValue;
+            for (int i = 0; i < nv; i++) { Vector3 q = triArr[i]; float u = q.x * ux + q.y * uy + q.z * uz, v = q.x * vx + q.y * vy + q.z * vz; if (u < minU) minU = u; if (u > maxU) maxU = u; if (v < minV) minV = v; if (v > maxV) maxV = v; }
+            gridCell = Mathf.Max(0.015f, Mathf.Max(maxU - minU, maxV - minV) / 48f);
+            gridMinU = minU; gridMinV = minV;
+            gridW = Mathf.Clamp(Mathf.FloorToInt((maxU - minU) / gridCell) + 1, 1, 256); gridH = Mathf.Clamp(Mathf.FloorToInt((maxV - minV) / gridCell) + 1, 1, 256);
+            int cells = gridW * gridH;
+            if (gridStart.Length < cells + 1) gridStart = new int[cells + 1]; else System.Array.Clear(gridStart, 0, cells + 1);
+            if (gridFill.Length < cells) gridFill = new int[cells]; else System.Array.Clear(gridFill, 0, cells);
+            if (triStamp.Length < nt) triStamp = new int[Mathf.NextPowerOfTwo(nt)]; else System.Array.Clear(triStamp, 0, nt);
+            if (triRect.Length < nt * 4) triRect = new int[Mathf.NextPowerOfTwo(nt * 4)];
+            stampNow = 0;
+            // 첫 훑기: 삼각형마다 덮는 칸 사각형을 적고 칸마다 개수를 센다
+            for (int t = 0; t < nt; t++)
+            {
+                Vector3 a = triArr[t * 3], b = triArr[t * 3 + 1], c = triArr[t * 3 + 2];
+                float ua = a.x * ux + a.y * uy + a.z * uz, ub = b.x * ux + b.y * uy + b.z * uz, uc = c.x * ux + c.y * uy + c.z * uz;
+                float va = a.x * vx + a.y * vy + a.z * vz, vb = b.x * vx + b.y * vy + b.z * vz, vc = c.x * vx + c.y * vy + c.z * vz;
+                int x0 = CellX(Mathf.Min(ua, Mathf.Min(ub, uc))), x1 = CellX(Mathf.Max(ua, Mathf.Max(ub, uc))), y0 = CellY(Mathf.Min(va, Mathf.Min(vb, vc))), y1 = CellY(Mathf.Max(va, Mathf.Max(vb, vc)));
+                int r = t * 4; triRect[r] = x0; triRect[r + 1] = x1; triRect[r + 2] = y0; triRect[r + 3] = y1;
+                for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) gridStart[y * gridW + x]++;
+                if ((t & 2047) == 2047 && OverBudget()) { Slice("칸1"); yield return null; stainSw.Restart(); }
+            }
+            int sum = 0; for (int ci = 0; ci < cells; ci++) { int k = gridStart[ci]; gridStart[ci] = sum; sum += k; } gridStart[cells] = sum;
+            if (gridItems.Length < sum) gridItems = new int[Mathf.NextPowerOfTwo(sum)];
+            // 둘째 훑기: 적어 둔 사각형대로 담는다
+            for (int t = 0; t < nt; t++)
+            {
+                int r = t * 4, x0 = triRect[r], x1 = triRect[r + 1], y0 = triRect[r + 2], y1 = triRect[r + 3];
+                for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { int ci = y * gridW + x; gridItems[gridStart[ci] + gridFill[ci]++] = t; }
+                if ((t & 4095) == 4095 && OverBudget()) { Slice("칸2"); yield return null; stainSw.Restart(); }
+            }
+            gridOn = true;
+        }
+        int CellX(float u) { return Mathf.Clamp(Mathf.FloorToInt((u - gridMinU) / gridCell), 0, gridW - 1); }
+        int CellY(float v) { return Mathf.Clamp(Mathf.FloorToInt((v - gridMinV) / gridCell), 0, gridH - 1); }
+
+        /// <summary>삼각형 하나와 선의 교차(Möller–Trumbore). 맞으면 best · p · n을 바꾼다</summary>
+        bool RayTri(int i, Vector3 o, Vector3 d, ref float best, ref Vector3 p, ref Vector3 n)
+        {
+            Vector3 a = triArr[i], e1 = triArr[i + 1] - a, e2 = triArr[i + 2] - a;
+            Vector3 h = Vector3.Cross(d, e2);
+            float det = Vector3.Dot(e1, h);
+            if (det > -1e-9f && det < 1e-9f) return false;
+            float inv = 1f / det;
+            Vector3 s = o - a;
+            float u = Vector3.Dot(s, h) * inv;
+            if (u < 0f || u > 1f) return false;
+            Vector3 q = Vector3.Cross(s, e1);
+            float v = Vector3.Dot(d, q) * inv;
+            if (v < 0f || u + v > 1f) return false;
+            float t = Vector3.Dot(e2, q) * inv;
+            if (t <= 1e-4f || t >= best) return false;
+            best = t; p = o + d * t;
+            n = Vector3.Cross(e1, e2).normalized; if (Vector3.Dot(n, d) > 0f) n = -n;
+            return true;
+        }
+
         /// <summary>선(o → d, 길이 maxT)이 nearTris와 만나는 가장 가까운 점. 없으면 false. n = 그 면의 법선(선을 마주 보는 쪽)</summary>
         bool RayNear(Vector3 o, Vector3 d, float maxT, out Vector3 p, out Vector3 n)
         {
             float best = maxT; p = Vector3.zero; n = -d; bool hit = false;
-            for (int i = 0; i + 2 < nearTris.Count; i += 3)
+            if (!gridOn)
             {
-                Vector3 a = nearTris[i], e1 = nearTris[i + 1] - a, e2 = nearTris[i + 2] - a;
-                Vector3 h = Vector3.Cross(d, e2);
-                float det = Vector3.Dot(e1, h);
-                if (det > -1e-9f && det < 1e-9f) continue;
-                float inv = 1f / det;
-                Vector3 s = o - a;
-                float u = Vector3.Dot(s, h) * inv;
-                if (u < 0f || u > 1f) continue;
-                Vector3 q = Vector3.Cross(s, e1);
-                float v = Vector3.Dot(d, q) * inv;
-                if (v < 0f || u + v > 1f) continue;
-                float t = Vector3.Dot(e2, q) * inv;
-                if (t <= 1e-4f || t >= best) continue;
-                best = t; hit = true; p = o + d * t;
-                n = Vector3.Cross(e1, e2).normalized; if (Vector3.Dot(n, d) > 0f) n = -n;
+                for (int i = 0; i + 2 < nearTris.Count; i += 3) hit |= RayTri(i, o, d, ref best, ref p, ref n);
+                return hit;
+            }
+            // 선분(o → o + d·maxT)이 판 위에서 덮는 칸 사각형만 본다. 같은 삼각형은 한 번만
+            Vector3 e = o + d * maxT;
+            float u0 = Vector3.Dot(o, gridU), u1 = Vector3.Dot(e, gridU), v0 = Vector3.Dot(o, gridV), v1 = Vector3.Dot(e, gridV);
+            int x0 = CellX(Mathf.Min(u0, u1)), x1 = CellX(Mathf.Max(u0, u1)), y0 = CellY(Mathf.Min(v0, v1)), y1 = CellY(Mathf.Max(v0, v1)); // 만나는 점은 삼각형 칸 사각형과 선분 칸 사각형에 함께 든다
+            if (++stampNow == int.MaxValue) { System.Array.Clear(triStamp, 0, triStamp.Length); stampNow = 1; }
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
+            {
+                int ci = y * gridW + x;
+                for (int k = gridStart[ci]; k < gridStart[ci + 1]; k++)
+                {
+                    int t = gridItems[k];
+                    if (triStamp[t] == stampNow) continue;
+                    triStamp[t] = stampNow;
+                    hit |= RayTri(t * 3, o, d, ref best, ref p, ref n);
+                }
             }
             return hit;
         }
 
+        // 2026-12-30 감독 「14~22ms도 60fps 한 프레임(16.7ms)을 넘는다 → 다음 몇 프레임에 나눠」: 얼룩은 줄을 세워 한 프레임에 StainBudgetMs까지만 계산한다.
+        // 계산은 뼈에 붙은 좌표(뼈 자리 · 방향, 배율 없음)로 해서 몇 프레임 사이 자세가 바뀌어도 얼룩이 뼈에 맞게 붙는다. 얼룩은 1~4프레임 늦게 보인다
+        const float StainBudgetMs = 4f; // 2026-12-30 8차 기록: 3ms · 첫 조각을 맞은 프레임에서 바로 해 한 프레임 24.8ms, 얼룩 하나 9~20프레임 → 다음 프레임부터 · 삼각형 2048개마다 끊기 · 4ms
+        struct StainReq { public Transform bone; public Vector3 posF, intoF, upF; public float size; public int seed; }
+        readonly System.Collections.Generic.Queue<StainReq> stainQueue = new System.Collections.Generic.Queue<StainReq>();
+        bool stainRunning;
+        readonly System.Diagnostics.Stopwatch stainSw = new System.Diagnostics.Stopwatch();
+        bool OverBudget() { return stainSw.Elapsed.TotalMilliseconds > StainBudgetMs; }
+        /// <summary>시험용: 얼룩 계산이 한 프레임에 쓴 가장 긴 시간(ms) · 얼룩 하나에 걸린 프레임 수</summary>
+        public static float StainWorstSliceMs, StainLastFrames;
+
+        void OnDisable() { stainQueue.Clear(); stainRunning = false; }
+
         bool PlaceStainMesh(Transform bone, Vector3 pos, Vector3 into, float size)
         {
             var root = bone.GetComponentInParent<Animator>();
-            if (root == null || dropMat == null || size < 0.02f) return false;
-            float reach = size * 0.5f + 0.2f;
-            nearTris.Clear();
-            if (bakeTmp == null) bakeTmp = new Mesh { name = "BloodStainBake (runtime)" };
-            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            if (root == null || dropMat == null || size < 0.02f || !isActiveAndEnabled) return false;
+            Quaternion inv = Quaternion.Inverse(bone.rotation);
+            stainQueue.Enqueue(new StainReq { bone = bone, posF = inv * (pos - bone.position), intoF = inv * into, upF = inv * Vector3.up, size = size, seed = Random.Range(0, 1000) });
+            if (!stainRunning) { stainRunning = true; StartCoroutine(StainRunner()); }
+            return true;
+        }
+
+        System.Collections.IEnumerator StainRunner()
+        {
+            while (stainQueue.Count > 0)
             {
+                var r = stainQueue.Dequeue();
+                if (r.bone == null) continue;
+                int f0 = Time.frameCount;
+                yield return StainJob(r);
+                StainLastFrames = Time.frameCount - f0 + 1;
+            }
+            stainRunning = false;
+        }
+
+        public static string StainWorstWhere = "";
+        public static float StainBakeWorstMs;
+        void Slice(string where) { float ms = (float)stainSw.Elapsed.TotalMilliseconds; if (ms > StainWorstSliceMs) { StainWorstSliceMs = ms; StainWorstWhere = where; } }
+
+        System.Collections.IEnumerator StainJob(StainReq req)
+        {
+            yield return null; // 맞은 프레임(피 · 소리 · 불꽃이 몰린 프레임)에서는 하지 않는다
+            stainSw.Restart();
+            Transform bone = req.bone;
+            var root = bone.GetComponentInParent<Animator>();
+            if (root == null) yield break;
+            float size = req.size;
+            float reach = size * 0.5f + 0.2f;
+            nearTris.Clear(); gridOn = false; int triCount = 0;
+            if (bakeTmp == null) bakeTmp = new Mesh { name = "BloodStainBake (runtime)" };
+            var smrs = root.GetComponentsInChildren<SkinnedMeshRenderer>();
+            for (int si = 0; si < smrs.Length; si++)
+            {
+                var smr = smrs[si];
+                if (bone == null) yield break;
                 if (smr == null || !smr.enabled || smr.sharedMesh == null) continue;
-                if ((smr.bounds.ClosestPoint(pos) - pos).sqrMagnitude > reach * reach) continue;
-                smr.BakeMesh(bakeTmp, true);
+                Vector3 posW = bone.position + bone.rotation * req.posF;
+                if ((smr.bounds.ClosestPoint(posW) - posW).sqrMagnitude > reach * reach) continue;
+                if (OverBudget()) { Slice("굽기전"); yield return null; stainSw.Restart(); if (bone == null || smr == null) yield break; posW = bone.position + bone.rotation * req.posF; }
+                stainSw.Restart(); smr.BakeMesh(bakeTmp, true);
+                float bakeMs = (float)stainSw.Elapsed.TotalMilliseconds; if (bakeMs > StainBakeWorstMs) StainBakeWorstMs = bakeMs;
                 bakeTmp.GetVertices(bakeVerts);
                 if (bakeVerts.Count == 0) continue;
-                Matrix4x4 m = smr.transform.localToWorldMatrix;
-                Vector3 lp = smr.transform.InverseTransformPoint(pos);
+                // 메시 → 뼈 좌표(배율 없음)
+                Matrix4x4 m = Matrix4x4.TRS(bone.position, bone.rotation, Vector3.one).inverse * smr.transform.localToWorldMatrix;
+                Vector3 lp = smr.transform.InverseTransformPoint(posW);
                 float lr = reach / Mathf.Max(1e-4f, Mathf.Min(smr.transform.lossyScale.x, Mathf.Min(smr.transform.lossyScale.y, smr.transform.lossyScale.z)));
                 float lr2 = lr * lr;
                 for (int sub = 0; sub < bakeTmp.subMeshCount; sub++)
@@ -707,26 +862,30 @@ namespace ShadowProtocol
                     bakeTmp.GetTriangles(bakeTris, sub);
                     for (int i = 0; i + 2 < bakeTris.Count; i += 3)
                     {
+                        if (++triCount >= 2048) { triCount = 0; if (OverBudget()) { Slice("모으기"); yield return null; stainSw.Restart(); } } // 먼 것까지 삼각형 2048개마다(굽힌 메시 · 목록은 이 일만 쓴다)
                         Vector3 a = bakeVerts[bakeTris[i]];
                         if ((a - lp).sqrMagnitude > lr2) continue;
                         nearTris.Add(m.MultiplyPoint3x4(a)); nearTris.Add(m.MultiplyPoint3x4(bakeVerts[bakeTris[i + 1]])); nearTris.Add(m.MultiplyPoint3x4(bakeVerts[bakeTris[i + 2]]));
                     }
                 }
+                if (OverBudget()) { Slice("메시하나"); yield return null; stainSw.Restart(); }
             }
+            Vector3 pos = req.posF, into = req.intoF, upF = req.upF; // 여기부터는 모두 뼈 좌표
+            yield return BuildGridSteps(into);
+            stainSw.Restart(); // 안쪽 코루틴이 끝나면 다음 프레임에 이어지므로 여기서 다시 잰다(5판: 프레임 사이가 한 조각 57ms로 잡히던 것)
             // 겉면을 못 읽으면(읽기 꺼진 메시 등) 상처 자리에 칼 방향을 마주 보는 평평한 얼룩으로 붙인다
             Vector3 P = pos, N = -into;
             bool surf = nearTris.Count >= 9 && RayNear(pos - into * 0.4f, into, 0.9f, out P, out N);
-            if (!surf) { nearTris.Clear(); P = pos; N = -into; }
+            if (!surf) { nearTris.Clear(); gridOn = false; P = pos; N = -into; }
 
             // 얼룩 판: 가운데 + 고리 StainRings개 × StainSegs. 가장자리 반지름은 각도마다 다르고, 아래쪽으로 길게 흘러내린다
-            Vector3 U = Vector3.Cross(N, Vector3.up); if (U.sqrMagnitude < 1e-4f) U = Vector3.Cross(N, Vector3.forward); U.Normalize();
+            Vector3 U = Vector3.Cross(N, upF); if (U.sqrMagnitude < 1e-4f) U = Vector3.Cross(N, Vector3.forward); U.Normalize();
             Vector3 V = Vector3.Cross(N, U); // 겉면 위에서 아래쪽(중력) 방향
-            if (V.y > 0f) V = -V;
-            int seed = Random.Range(0, 1000);
+            if (Vector3.Dot(V, upF) > 0f) V = -V;
+            int seed = req.seed;
             int vc = 1 + StainRings * StainSegs;
             var verts = new Vector3[vc]; var norms = new Vector3[vc]; var uvs = new Vector2[vc];
-            Vector3 lP = bone.InverseTransformPoint(P + N * StainLift);
-            verts[0] = Vector3.zero; norms[0] = bone.InverseTransformDirection(N); uvs[0] = new Vector2(0.5f, 0.5f);
+            verts[0] = P + N * StainLift; norms[0] = N; uvs[0] = new Vector2(0.5f, 0.5f); // 뼈 좌표로 모은 뒤 끝에 바꾼다
             for (int s = 0; s < StainSegs; s++)
             {
                 float th = s * Mathf.PI * 2f / StainSegs;
@@ -741,11 +900,13 @@ namespace ShadowProtocol
                     if (!surf) { prev = q + N * StainLift; prevN = N; }
                     else if (RayNear(q + N * 0.12f, -N, 0.3f, out hp, out hn) && Vector3.Dot(hn, N) > 0.2f) { prev = hp + hn * StainLift; prevN = hn; }
                     int vi = 1 + (r - 1) * StainSegs + s;
-                    verts[vi] = bone.InverseTransformPoint(prev) - lP;
-                    norms[vi] = bone.InverseTransformDirection(prevN);
+                    verts[vi] = prev;
+                    norms[vi] = prevN;
                     uvs[vi] = new Vector2(0.5f + 0.5f * Mathf.Cos(th) * r / StainRings, 0.5f + 0.5f * Mathf.Sin(th) * r / StainRings);
                 }
+                if (OverBudget()) { Slice("고리"); yield return null; stainSw.Restart(); }
             }
+            Slice("고리끝"); yield return null; stainSw.Restart(); // 판 만들기 · 붙이기는 다음 프레임에 따로
             var tri = new int[StainSegs * 3 + (StainRings - 1) * StainSegs * 6];
             int ti = 0;
             for (int s = 0; s < StainSegs; s++)
@@ -759,6 +920,16 @@ namespace ShadowProtocol
                     tri[ti++] = b; tri[ti++] = c; tri[ti++] = d;
                 }
             }
+            if (bone == null) yield break;
+            // 뼈 좌표(배율 없음) → 지금 뼈의 로컬(배율 포함). 예전과 같은 붙이는 방식
+            Vector3 lP = bone.InverseTransformPoint(bone.position + bone.rotation * verts[0]);
+            for (int i = 0; i < vc; i++)
+            {
+                Vector3 w = bone.position + bone.rotation * verts[i];
+                verts[i] = bone.InverseTransformPoint(w) - lP;
+                norms[i] = bone.InverseTransformDirection(bone.rotation * norms[i]);
+            }
+            verts[0] = Vector3.zero;
             StainMat();
             int k = nextStainMesh; nextStainMesh = (nextStainMesh + 1) % MaxStains;
             var mr = stainMeshes[k];
@@ -780,7 +951,7 @@ namespace ShadowProtocol
             stainMeshBorn[k] = Time.time;
             mr.enabled = decalsShown;
             if (!mr.gameObject.activeSelf) mr.gameObject.SetActive(true);
-            return true;
+            Slice("붙이기");
         }
 
         Material StainMat()
@@ -1022,8 +1193,20 @@ namespace ShadowProtocol
 
             Debug.Log($"[BloodFx] 웅덩이 성공 #{i}: 바닥 {pos:F2}(몸 {from:F2}), 목표 지름 {size:0.00}m(처음 {start:0.00}m), {poolGrow[i]:0.0}초에 걸쳐 번짐, " +
                       $"바닥 충돌체 \"{floorCol.name}\"(레이어 {LayerMask.LayerToName(floorCol.gameObject.layer)}), 법선 {normal:F2}, " +
-                      $"바닥 메시(재질 셰이더 {poolMat.shader.name}), 렌더러 {(mr.enabled && mr.gameObject.activeInHierarchy ? "켜짐" : "꺼짐")}");
+                      $"바닥 메시(재질 셰이더 {poolMat.shader.name}), 렌더러 {(mr.enabled && mr.gameObject.activeInHierarchy ? "켜짐" : "꺼짐")}, " +
+                      PoolMatDiag(mr));
             return true;
+        }
+
+        /// <summary>2026-12-28 A묶음 9번: 웅덩이가 어둡게 칠해졌는지(색 지도가 실제로 붙었는지) 확정하는 진단</summary>
+        static string PoolMatDiag(MeshRenderer mr)
+        {
+            var m = mr != null ? mr.sharedMaterial : null;
+            if (m == null) return "렌더러 재질 없음";
+            string tex = m.HasProperty("_BaseColorMap") ? (m.GetTexture("_BaseColorMap") != null ? m.GetTexture("_BaseColorMap").name : "없음") : "속성 없음";
+            string col = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor").ToString("F3") : "속성 없음";
+            string emi = m.HasProperty("_EmissiveColor") ? m.GetColor("_EmissiveColor").ToString("F3") : "속성 없음";
+            return $"렌더러 재질 \"{m.name}\", 색 지도 {tex}, 바탕색 {col}, 발광 {emi}, 색 지도 키워드 {(m.IsKeywordEnabled("_BASECOLORMAP") || m.IsKeywordEnabled("_COLORMAP") ? "켜짐" : "꺼짐")}";
         }
 
         /// <summary>진단 로그(만든 뒤 0.5초 · 2초 · 4초): 실제 지름, 위치, 카메라에 그려지는지, 만든 뒤 몸이 움직인 거리.

@@ -11,13 +11,15 @@ namespace ShadowProtocol
     {
         public struct Info
         {
-            public Vector3 point;      // 지금 가리키는 자리(문 또는 목표)
+            public Vector3 point;      // 지금 가리키는 자리(문 또는 목표). 글(이름 · 방위 · 거리)은 모두 이 자리 기준
+            public Vector3 aim;        // 화면 표시 · 가장자리 화살표가 가리킬 자리(GameUI.FollowPath가 길 모퉁이로 바꾼다. 처음 값 = point)
             public string tag;         // 화면 표시에 붙는 짧은 이름
             public string where;       // 지금 가리키는 곳의 이름
             public string goalPlace;   // 최종 목표의 이름
             public bool viaDoor;
             public float distance;
 
+            // 2026-12-28 A묶음 4번 (50_1 「앞 15m인데 '뒤'」): 예전에는 FollowPath가 point를 길 모퉁이로 바꿔, 방위는 모퉁이 · 이름과 거리는 문(목표)이라 서로 어긋났다 → 방위도 point
             public string Line(Vector3 from) => $"{Bearing(from, point)} {where} · {distance:0}m";
         }
 
@@ -111,6 +113,7 @@ namespace ShadowProtocol
             info.where = info.viaDoor ? doors[door].name : info.goalPlace;
             if (info.viaDoor) info.tag = doors[door].name;
             info.distance = Flat(from, info.point);
+            info.aim = info.point;
             return info;
         }
 
@@ -119,11 +122,17 @@ namespace ShadowProtocol
         static readonly string[] bearings = { "앞", "오른쪽", "뒤", "왼쪽" };
         const float BearingHold = 12f;
         static int lastBearing = -1;
+        /// <summary>시점을 바꿀 때(위에서 보기 켜고 끔) 버팀을 푼다</summary>
+        public static void ResetBearing() => lastBearing = -1;
 
         static string Bearing(Vector3 from, Vector3 to)
         {
-            var cam = Camera.main;
-            Vector3 f = cam != null ? cam.transform.forward : Vector3.forward;
+            // 2026-12-28 A묶음 4번 (56_1 · 207_1 「위에서 보기에서 같은 자리인데 다른 낱말」): Camera.main은 위에서 보기면 아래를 봐 평평하게 편 방향이 달라졌다
+            // → 3인칭 카메라의 좌우 각(위에서 보기 중에도 그대로 남음)을 쓴다. 없을 때만 Camera.main
+            Vector3 f;
+            float? vy = ThirdPersonCamera.ViewYaw;
+            if (vy.HasValue) f = Quaternion.Euler(0f, vy.Value, 0f) * Vector3.forward;
+            else { var cam = Camera.main; f = cam != null ? cam.transform.forward : Vector3.forward; }
             f.y = 0f;
             if (f.sqrMagnitude < 1e-4f) f = Vector3.forward;
             Vector3 d = to - from; d.y = 0f;

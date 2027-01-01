@@ -79,6 +79,9 @@ namespace ShadowProtocol
             }
             var rig = s.gameObject.AddComponent<HeroHandRig>();
             rig.Init(s, src, old, m, newMats, info.text);
+            // 2026-12-28 A묶음 12번: 맞을 때도 한 줄 남긴다(실행판 Player.log로 손 메시가 실제로 들어갔는지 · 빌드 전 지문 검사 결과를 본다)
+            var fp = Resources.Load<TextAsset>("HeroHands/fingerprint_build");
+            Debug.Log($"[ShadowProtocol] 주인공 손 메시 적용: 몸 {src.name} 정점 {src.vertexCount} → 손 포함 {m.vertexCount}, 하위 메시 {m.subMeshCount}, 셰이프 키 {m.blendShapeCount}, 뼈 {m.bindposes.Length}, 빌드 지문 검사: {(fp != null ? fp.text.Trim() : "기록 없음")}");
             return rig;
         }
     }

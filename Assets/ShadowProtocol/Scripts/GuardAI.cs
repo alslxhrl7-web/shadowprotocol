@@ -581,7 +581,7 @@ namespace ShadowProtocol
                     if (alertTime < alertReactionTime && d.magnitude <= CombatSettings.Current.guardAttackRange) combat.Hold();
                     else agent.isStopped = false;
                 }
-                bool inReach = d.magnitude <= reach && vertical < 1.5f && (!melee || CombatAnim.Clear(transform, player.transform)); // 벽·철망 너머는 아니다
+                bool inReach = d.magnitude <= reach && vertical < MeleeHeight && (!melee || CombatAnim.Clear(transform, player.transform)); // 벽·철망 너머는 아니다
                 if (alertTime >= alertReactionTime && inReach && !combat.Engage())
                 {
                     GameManager.Instance?.PlayerCaught(this);
@@ -593,7 +593,14 @@ namespace ShadowProtocol
             // 너머로 보이기만 하고 경비 길이 끊겨(또는 크게 돌아야 해서) 철망 앞에 붙어 섰고, 권총은 5m 안이라 겨누지 않았다 → 0.5초마다 길을 재서
             // 「보이는데 닿지 못함」이면 GuardPistol이 거리와 상관없이 철망 너머로 쏜다(길이 이어져 있으면 쏘는 사이사이 돌아서 온다)
             barrierCheck -= dt;
-            if (barrierCheck <= 0f) { barrierCheck = 0.5f; AcrossBarrier = ComputeBarrier(); }
+            if (barrierCheck <= 0f)
+            {
+                barrierCheck = 0.5f;
+                bool was = AcrossBarrier, wasDetour = DetourWalk;
+                AcrossBarrier = ComputeBarrier();
+                // 2026-12-28 Fable 10차 블라인드 183~202 「나무 상자(Crate_W3) 하나를 두고 약 60초 서로 못 때림」 진단: 판정이 바뀔 때마다 Player.log에 한 줄
+                if (AcrossBarrier != was || DetourWalk != wasDetour) LogBarrier();
+            }
 
             // 2026-12-27 10차: 놓친 뒤 GuardPursuit.LoseSightSeconds초(씬 저장값 2.5보다 길게)까지 마지막 본 자리로 가서 수색
             float lose = Mathf.Max(loseSightTime, GuardPursuit.LoseSightSeconds);
@@ -606,17 +613,58 @@ namespace ShadowProtocol
 
         /// <summary>경보 중 주인공이 보이는데 사이가 막혀(철망 · 난간) 걸어서 닿지 못하거나 크게 돌아야 하는가(GuardPistol이 거리와 상관없이 쏜다)</summary>
         public bool AcrossBarrier { get; private set; }
+        /// <summary>2026-12-28 파쿠르 「경비가 쏘게」(사용자): 발 높이 차가 이 값(m) 이상이면 봉이 닿지 않는다 → 근접전 대신 닿지 못함(권총). 1.5m 상자 위(높이 차 약 1.5m)는 근접, 1단 컨테이너(2.59m) · 선반(2.2m) · 서버 랙(2.0m) 위는 권총</summary>
+        public const float MeleeHeight = 1.6f;
+        /// <summary>2026-12-28: 사이가 막혔지만 걸어서 닿는 먼 길(곧은 거리 × 2.5 + 3m보다 길고 DetourMaxPath 이하)이 있다 — GuardPistol은 겨누지 않고 그 길로 걸어 온다</summary>
+        public bool DetourWalk { get; private set; }
+        /// <summary>2026-12-28 Fable 10차 335_1: 길이 이어져 있으면 이 길이(m)까지는 돌아서 걸어 온다(예: 울타리 너머 2.6m, 문을 거쳐 약 17m). 그보다 멀면 예전처럼 서서 쏜다</summary>
+        public const float DetourMaxPath = 22f;
         float barrierCheck;
+        // 진단 기록용(LogBarrier)
+        NavMeshPathStatus barrierStatus; float barrierLen = -1f, barrierStraight;
         bool ComputeBarrier()
         {
+            DetourWalk = false; barrierLen = -1f; barrierStraight = 0f; barrierStatus = NavMeshPathStatus.PathInvalid;
             if (!CanSeePlayer || player == null || agent == null || !agent.isOnNavMesh) return false;
             Vector3 d = player.transform.position - transform.position;
-            if (Mathf.Abs(d.y) > 1.5f) return false;
+            // 2026-12-28 파쿠르 「경비가 쏘게」: 예전엔 높이 차 1.5m 넘으면 판정을 건너뛰어(false) 컨테이너 · 선반 위 주인공을 5m 안에서는 쏘지도 때리지도 못했다(안전지대)
+            // → 봉이 닿지 않는 높이(MeleeHeight 이상)는 사이가 트였어도 닿지 못함. 걸어 올라가는 길(경사로 · 계단)이 DetourMaxPath m 안이면 그 길로 온다
+            bool high = Mathf.Abs(d.y) >= MeleeHeight;
             d.y = 0f;
             float straight = d.magnitude;
-            if (straight > GuardPistol.MaxRange || CombatAnim.Clear(transform, player.transform)) return false; // 사이가 트였으면 평소대로
-            if (!agent.CalculatePath(player.transform.position, scratchPath) || scratchPath.status != NavMeshPathStatus.PathComplete) return true;
-            return GuardPursuit.PathLength(scratchPath) > straight * 2.5f + 3f;
+            barrierStraight = straight;
+            if (straight > GuardPistol.MaxRange || (!high && CombatAnim.Clear(transform, player.transform))) return false; // 사이가 트였으면 평소대로
+            bool calc = agent.CalculatePath(player.transform.position, scratchPath);
+            barrierStatus = calc ? scratchPath.status : NavMeshPathStatus.PathInvalid;
+            if (!calc || scratchPath.status != NavMeshPathStatus.PathComplete) return true;
+            float len = GuardPursuit.PathLength(scratchPath);
+            barrierLen = len;
+            if (high)
+            {   // 길 끝이 주인공 높이까지 올라가야 걸어서 닿는 길이다(길 찾기가 끝점을 바로 아래 바닥에 붙여 「완성」으로 주는 경우를 거른다)
+                int nc = scratchPath.corners.Length;
+                Vector3 end = nc > 0 ? scratchPath.corners[nc - 1] : transform.position, pe = player.transform.position;
+                bool arrives = Mathf.Abs(end.y - pe.y) < MeleeHeight && new Vector2(end.x - pe.x, end.z - pe.z).magnitude < 1.5f;
+                if (arrives && len <= DetourMaxPath) { DetourWalk = true; return false; }
+                return true;
+            }
+            if (len <= straight * 2.5f + 3f) return false;
+            // 2026-12-28 Fable 10차 335_1: 예전엔 「곧은 거리 × 2.5 + 3m」만 넘어도 닿지 못함으로 보고 서서 쐈다(울타리 너머 2.6m → 문을 거쳐 17m > 9.5m)
+            // → 길이 이어져 있으면 DetourMaxPath m까지는 걸어서 돌아 온다
+            if (len <= Mathf.Max(straight * 2.5f + 3f, DetourMaxPath)) { DetourWalk = true; return false; }
+            return true;
+        }
+
+        /// <summary>2026-12-28 진단: 「닿지 못함」 판정이 바뀔 때 Player.log 한 줄(경비, 판정, 길 상태, 길이, 곧은 거리, 주인공 자리에서 경비 길까지 거리)</summary>
+        void LogBarrier()
+        {
+            string onMesh = "알 수 없음";
+            if (player != null)
+                onMesh = NavMesh.SamplePosition(player.transform.position, out NavMeshHit h, 2f, NavMesh.AllAreas)
+                    ? $"{Vector3.Distance(new Vector3(h.position.x, 0f, h.position.z), new Vector3(player.transform.position.x, 0f, player.transform.position.z)):0.00}m" : "2m 안에 없음";
+            Vector3 me = transform.position, pp = player != null ? player.transform.position : Vector3.zero;
+            Debug.Log($"[ShadowProtocol] 닿지 못함 판정: {name} → {(AcrossBarrier ? "닿지 못함(서서 쏨)" : DetourWalk ? "돌아서 걸어 옴" : "풀림")}" +
+                      $", 길 {barrierStatus}, 길이 {(barrierLen >= 0f ? barrierLen.ToString("0.0") + "m" : "-")}, 곧은 거리 {barrierStraight:0.0}m" +
+                      $", 경비 ({me.x:0.0}, {me.z:0.0}) 주인공 ({pp.x:0.0}, {pp.z:0.0}), 주인공 자리 ↔ 경비 길 {onMesh}");
         }
 
         void UpdateSearch(float dt)
@@ -697,7 +745,9 @@ namespace ShadowProtocol
             bool inCone = angle <= halfAngle;
             // 2026-12-12: 위아래 시야 제한이 없어 캣워크(높은 길) 바로 아래 경비가 3.2m 머리 위를 정면처럼 봤다.
             // 사람은 걸으며 거의 올려다보지 않는다: 눈보다 1.2m 넘게 위면 올려다보는 각이 lookUpLimit(경보 중 60°)을 넘을 때 못 본다
-            if (toPlayer.y > 1.2f && Mathf.Atan2(toPlayer.y, Mathf.Max(dist, 0.01f)) * Mathf.Rad2Deg > (State == GuardState.Alert ? 60f : lookUpLimit)) inCone = false;
+            // 2026-12-28 파쿠르 「경비가 쏘게」: 주인공이 컨테이너 · 선반 · 랙 · 상자 윗면에 올라 서 있으면(ParkourController.StandingOnRaisedTop, 캣워크 제외) 이 제한을 풀어 올려다본다
+            // 2026-12-29 사용자 결정 「오른다고 들키는건 아니게」(셋째 밤 9/9판 오르자마자 들킴): 위 제한 풀기는 이미 들킨(경보) 경비만. 순찰 · 의심 경비는 높은 곳도 평소 올려다보기 한계로 본다
+            if (toPlayer.y > 1.2f && !(State == GuardState.Alert && PlayerOnRaisedTop()) && Mathf.Atan2(toPlayer.y, Mathf.Max(dist, 0.01f)) * Mathf.Rad2Deg > (State == GuardState.Alert ? 60f : lookUpLimit)) inCone = false;
             bool felt = Mathf.Abs(toPlayer.y) < 1.5f && dist <= proximityRadius * (player.IsCrouching ? 0.6f : 1f);
             // 2026-12-26 Fable 6차 2번: 3m 안 곁눈(좌우 55~100°)도 본다 — 밝지 않으면 느리게(사진 11: 2.7m 옆에 앉아 있는데 0%)
             // 2026-12-27 Fable 9차 6번 「밝은 복도 4.7m 옆모습을 못 봄」(완주판 145): 밝은 곳(「보통」 넘게)이면 곁눈 거리 4.5 → BrightPeripheralDistance m
@@ -725,6 +775,14 @@ namespace ShadowProtocol
         }
 
         public bool HasLineOfSight(Vector3 eye, Vector3 target) => LineOfSight(eye, target, out _);
+
+        ParkourController playerParkour;
+        bool PlayerOnRaisedTop()
+        {
+            if (player == null) return false;
+            if (playerParkour == null || playerParkour.gameObject != player.gameObject) playerParkour = player.GetComponent<ParkourController>();
+            return playerParkour != null && playerParkour.StandingOnRaisedTop;
+        }
 
         public const float BrightPeripheralDistance = 6f, FenceSightScale = 0.5f;
         static readonly RaycastHit[] losHits = new RaycastHit[12];
@@ -761,6 +819,8 @@ namespace ShadowProtocol
                 var c = losHits[i].collider;
                 if (c == null) continue;
                 if (c.transform.IsChildOf(player.transform)) return true;
+                // 2026-12-29 NightLayout.BoundCaps가 경계벽(Bound_*)을 8m까지 늘렸다: 원래 윗면(3m) 위를 지나는 시선은 막이 없던 곳이라 철망으로 치지 않는다
+                if (SeeThrough(c) && c.name.StartsWith("Bound_") && losHits[i].point.y > 3.05f) continue;
                 if (SeeThrough(c)) { fence = true; continue; }
                 return false;
             }

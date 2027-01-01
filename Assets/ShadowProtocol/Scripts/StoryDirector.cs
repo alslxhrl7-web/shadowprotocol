@@ -376,6 +376,8 @@ namespace ShadowProtocol
         }
 
         static void Say(string text, float seconds) => GuardDirector.Say(text, seconds);
+        /// <summary>서버실 덕트 안 ~ 출구(x 3.1~6.4, z 17.8~19.4). y는 발 + 0.5 m 기준</summary>
+        static readonly Bounds DuctBounds = new Bounds(new Vector3(4.75f, 0.6f, 18.6f), new Vector3(3.3f, 1.4f, 1.6f));
 
         IEnumerator Lines(string key, float delay, params (string text, float sec)[] lines)
         {
@@ -483,6 +485,9 @@ namespace ShadowProtocol
                 else if (z.label.Contains("사무")) StartCoroutine(Lines("z_office", 0.5f, (Mother + "쪽지 보이면 읽어 둬. 덮은 일은 늘 서류에 자국을 남겨.", 4.5f)));
                 else if (z.label.Contains("서버")) StartCoroutine(Lines("z_server", 0.5f, (Mother + "레이저는 숨 쉬듯 켜졌다 꺼져. 박자를 세. 서두르지 마.", 4.5f)));
             }
+            // 2026-12-28 A묶음 2번 (289 · 290_1 「덕트로 들어오면 박자 대사가 회수 뒤에야 나옴」): 덕트 출구 (6.2, 18.9)와 금고 쪽은 서버실 구역(z ≤ 18.5, x ≤ 10.5) 밖이었다
+            // → 덕트 안(입구 x 5.5, z 18~19.2)부터 출구까지 들어오면 같은 대사(같은 Once 키)를 기다림 없이 낸다
+            if (DuctBounds.Contains(p)) StartCoroutine(Lines("z_server", 0f, (Mother + "레이저는 숨 쉬듯 켜졌다 꺼져. 박자를 세. 서두르지 마.", 4.5f)));
 
             // 금고 회수 → 탈출 단계로 바뀐 순간 = 기록 공개 + 수색조 출동
             if (gm.Phase != lastPhase)

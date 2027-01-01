@@ -64,8 +64,12 @@ namespace ShadowProtocol
         public float dodgeDistance = 3.2f;
         public float dodgeDuration = 0.55f;
         [Tooltip("구르기 시작부터 피해를 받지 않는 시간(초)")]
-        public float dodgeInvulnerable = 0.5f; // 2026-12-15: 0.4 → 0.5(구르기 0.55초 거의 전부)
-        public float dodgeCooldown = 0.15f; // 2026-12-15: 0.25 → 0.15
+        public float dodgeInvulnerable = 0.3f; // 2026-12-28 Fable 10차 블라인드 「구르기 → 3번 베기 되풀이」: 0.5 → 0.3(예고 신호를 보고 굴러야 피한다) // 2026-12-15: 0.4 → 0.5(구르기 0.55초 거의 전부)
+        public float dodgeCooldown = 0.3f; // 2026-12-28 Fable 10차: 0.15 → 0.3 // 2026-12-15: 0.25 → 0.15
+        [Tooltip("구르기가 끝난 뒤 베기를 시작하지 못하는 시간(초). 그동안 누른 좌클릭은 미뤄 뒀다가 낸다")]
+        public float dodgeAttackLock = 0.2f; // 2026-12-28 Fable 10차: 새 값(예전 0 — 구르자마자 베었다)
+        [Tooltip("구르기 게이지: 한 번 구를 때 쓰는 몫(0~1) / 초당 회복 / 마지막 구르기 뒤 회복이 시작되기까지(초). 모자라면 무적 없이 구른다(강공격 예고 중에는 모자라도 무적 구르기)")]
+        public float dodgeStaminaCost = 0.4f, dodgeStaminaRegen = 0.2f, dodgeStaminaRegenDelay = 0.6f; // 2026-12-28 Fable 10차: 새 값
         [Tooltip("구르는 동안 바닥에 붙이는 아래 속도(m/s)")]
         public float dodgeGroundStick = 2f;
 
@@ -352,7 +356,7 @@ namespace ShadowProtocol
         [Tooltip("카메라 → 탈 / 카메라 → 칼 쥔 손 선이 경비 몸 중심에서 이 거리(m) 안을 지나면 가린 것으로 본다")]
         public float stabFaceCamBodyRadius = 0.34f, stabFaceCamHandRadius = 0.34f; // 2026-12-22: 손 0.27 → 0.34(45° 자리는 경비 어깨 · 팔이 칼 쥔 손을 가렸다 — 57°부터 통과)
         [Tooltip("찌르기 화면: 화면 앞을 덮는 물건(상자 · 벽)이 화면에서 차지해도 되는 비율(0~1). 넘는 자리는 버린다")]
-        public float stabCamMaxCover = 0.2f; // 2026-12-21: 손 0.24 → 0.27(드러난 칼날 가운데 기준)
+        public float stabCamMaxCover = 0.12f; // 2026-12-21: 손 0.24 → 0.27(드러난 칼날 가운데 기준). 2026-12-28 A묶음 1번 (12_3 「컨테이너 벽이 화면 왼쪽 절반」): 화면을 가린 비율 한도 0.2 → 0.12
         [Tooltip("공중 암살(내려앉아 찌름) 때 주인공 얼굴 높이: 발밑에서(m)")]
         public float stabFaceHeightAir = 1.0f;
         [Tooltip("마주 보고 찌를 때(전투 마무리) 화면 각에 더하는 값(도). 45°면 경비 등 너머라 찌르는 손이 경비 몸에 가린다 → 옆(80° 안팎)에서 잡는다")]
@@ -459,10 +463,10 @@ namespace ShadowProtocol
         public float guardFlinch = 0.55f; // 2026-12-15: 0.35 → 0.55(연타 사이 0.4초보다 길어, 때리는 동안은 경비가 예고에 못 들어간다)
         [Tooltip("비틀거리는 시간(초)")]
         public float guardStagger = 0.6f;
-        [Tooltip("전투가 시작되면 이 반경(m) 안에서 보이는 경비가 합류한다")]
+        [Tooltip("전투가 시작되면 이 반경(m) 안에서 보이는 경비가 합류한다(2026-12-28부터 GuardPursuit.MaxPursuers 인원 안에서만, 나머지는 자리에서 경계)")]
         public float joinRadius = 12f;
-        [Tooltip("칼 부딪히는 소리: 이 반경(m) 안의 경비는 벽 너머라도 합류한다")]
-        public float hitNoiseJoinRadius = 18f;
+        [Tooltip("칼 부딪히는 소리: 이 반경(m) 안의 경비는 벽 너머라도 그쪽을 의심해 살피러 온다(경보는 눈으로 봐야)")]
+        public float hitNoiseJoinRadius = 8f; // 2026-12-28 Fable 10차 블라인드 85_1 「6명이 한꺼번에 옴」: 18 → 8, 합류(경보) → 의심만
         [Tooltip("이 거리(m)보다 멀어지면 전투에서 빠져 일반 추격으로 돌아간다")]
         public float disengageDistance = 6f;
         [Tooltip("전투 중인 경비가 없어진 뒤 이 시간(초)이 지나야 전투 상태가 꺼진다(배너 깜박임 방지)")]

@@ -51,6 +51,8 @@ namespace ShadowProtocol
         float baseFixedDt;
         float slowScale = 1f, slowUntil;
         float lastDetect = -99f;
+        /// <summary>마지막 「들킨 순간」 연출 뒤 지난 실제 시간(초). 2026-12-30: 칼 뽑기 느린 화면이 들킴 느린 화면 바로 뒤에 겹치지 않게 PlayerCombat이 읽는다</summary>
+        public float SinceDetectFx => Time.unscaledTime - lastDetect;
         Volume alertVol, takedownVol;
         float alertPulse, takedownHold;
         ThirdPersonCamera cam;
@@ -90,6 +92,8 @@ namespace ShadowProtocol
         {
             GuardAI.StateChanged -= OnGuardState;
             if (inst != this) return;
+            guardRealVel.Clear(); guardLastPos.Clear(); // 5차 판정 4번: 장면을 다시 불러도 앞 판 경비 속도가 남지 않게
+            UpdateBodyStops(true);
             // 2026-12-24: 느린 화면 도중에 다시 시작하면 GameManager가 먼저 사라져 되돌리지 못했고, 줄어든 물리 간격이 다음 판의 기준이 됐다(다시 할수록 게임이 느려짐) → 물리 간격은 늘 되돌린다
             Time.fixedDeltaTime = baseFixedDt;
             if (GameManager.Instance != null && GameManager.Instance.Flow == GameManager.FlowState.Playing) Time.timeScale = 1f;
@@ -136,15 +140,127 @@ namespace ShadowProtocol
         bool stopping;
 
         /// <summary>맞는 순간 시간 멈춤. realSeconds = 실제 시간(초), scale = 멈춘 동안의 배율.</summary>
-        public void HitStop(float realSeconds, float scale = 0.03f)
+        /// <param name="hurt">주인공이 맞아서 거는 멈춤이면 true(PlayerCombat 맞음 한 곳만). 2026-12-30 7차 판정 1번: 값(0.07초)이 내 1 · 2타 멈춤과 같아 값으로 짐작하면, 막은 타격과 내 타격이 한 프레임에 겹칠 때 내 타격 멈춤이 몸 멈춤으로 바뀔 수 있었다</param>
+        public void HitStop(float realSeconds, float scale = 0.03f, bool hurt = false)
         {
             if (!Playing || realSeconds <= 0f) return;
+            // 2026-12-29 사용자 「가에서 끊기는걸 없에봐」: 경비 셋 이상에게 둘러싸여 맞을 때마다(약 1.8초마다) 세상 전체가 0.07초 서서 화면이 툭툭 끊겼다.
+            // → 그때만 주인공이 맞은 멈춤(PlayerCombat 684줄)을 화면 전체가 아니라 주인공 애니메이션에만 건다(길이 · 배율 값은 그대로).
+            //   내가 칠 때 · 쳐내기 · 1:1 · 1:2에서 맞을 때는 예전처럼 화면 전체를 멈춘다.
+            if (hurt && TryLocalHurtStop(realSeconds, scale)) return;
+            GlobalStops++;
             stopScale = Mathf.Clamp(scale, 0.001f, 1f);
             stopUntil = Mathf.Max(stopUntil, Time.unscaledTime + realSeconds);
             // 이번 프레임부터 바로(다음 Update를 기다리면 한 프레임 늦게 멈춘다). 되돌리는 것은 Update가 한다
             stopping = true;
             Time.timeScale = Mathf.Min(Time.timeScale, stopScale);
             Time.fixedDeltaTime = baseFixedDt * Time.timeScale;
+        }
+
+        // ---------------- 둘러싸였을 때 맞음 멈춤은 몸에만(2026-12-29) ----------------
+        public const int SurroundCount = 3; // 이만큼 이상 곁에서 나를 상대하는 경비가 있으면 방향과 상관없이 둘러싸임
+        public const float SurroundRadius = 4f; // 2026-12-29 사용자 「보통 둘러싸였다는 기준으로 해」: 6m는 멀다 → 이 거리 안의 경비만 센다
+        public const float SurroundNearRadius = 2.5f; // 2026-12-30: 이 거리 안의 경보 · 수색 경비는 나를 못 봐도 센다(곁에 선 경비). 그 밖은 나를 볼 때만(지나가는 경비 빼기)
+        public const float SurroundPairAngle = 120f; // 둘뿐이어도 나를 사이에 두고 이만큼(도) 넘게 벌어져 있으면(앞뒤 · 좌우로 끼임) 둘러싸임. 한쪽에 몰린 둘은 아님
+        public static int LocalHurtStops, GlobalStops; // 시험 기록용
+        float lastLocalHurtAt = -99f; int lastLocalHurtFrame = -1;
+        readonly System.Collections.Generic.List<Vector3> dirs = new System.Collections.Generic.List<Vector3>(8);
+        readonly System.Collections.Generic.List<(Animator a, float until, float s)> bodyStops = new System.Collections.Generic.List<(Animator, float, float)>();
+
+        /// <summary>2026-12-30 판정 86점 1번: 2.5 m 안의 안 보는 경비는 곁에 서 있거나(느림) 나에게 다가올 때만 센다 — 등지고 지나가는 경비는 빼기. d = 경비 - 주인공(수평)</summary>
+        // 2026-12-30 4차 기록 A3: 길찾기 속도(agent.velocity)는 몸이 막혀 제자리여도 2.4 m/s로 남아 곁에 선 경비가 「걷는 중」으로 빠졌다 → 실제로 옮겨 간 거리로 잰 속도(가볍게 고름)를 쓴다
+        readonly System.Collections.Generic.Dictionary<GuardAI, Vector3> guardLastPos = new System.Collections.Generic.Dictionary<GuardAI, Vector3>();
+        static readonly System.Collections.Generic.Dictionary<GuardAI, Vector3> guardRealVel = new System.Collections.Generic.Dictionary<GuardAI, Vector3>();
+        void TrackGuardMotion()
+        {
+            float dt = Time.deltaTime;
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null) continue;
+                Vector3 p = g.transform.position;
+                if (dt > 0.0001f && guardLastPos.TryGetValue(g, out var lp))
+                {
+                    Vector3 v = (p - lp) / dt; v.y = 0f;
+                    if (v.sqrMagnitude > 100f) v = Vector3.zero; // 순간 이동(배치 · 되살리기)은 걸음이 아니다
+                    guardRealVel.TryGetValue(g, out var sv);
+                    guardRealVel[g] = Vector3.Lerp(sv, v, Mathf.Clamp01(dt / 0.15f));
+                }
+                guardLastPos[g] = p;
+            }
+        }
+
+        static bool StaysOrCloses(GuardAI g, Vector3 d)
+        {
+            guardRealVel.TryGetValue(g, out var v); v.y = 0f;
+            if (v.sqrMagnitude < 0.6f * 0.6f) return true;
+            // 2026-12-30 5차 판정 85점 1번: 「나를 향함 > 0.3」이면 곧게 지나가는 경비도 가장 가까운 점 전까지 세어졌다 → 이대로 가면 가장 가까울 때 거리(miss)가 몸 간격 + 여유(1.1 m) 안인 경비, 곧 나에게 곧장 오는 경비만 센다
+            Vector3 u = v.normalized;
+            if (Vector3.Dot(u, -d) <= 0f) return false; // 멀어지는 중
+            float miss = Mathf.Abs(u.x * d.z - u.z * d.x);
+            return miss < 0.7f; // 6차 기록: 1.0 m 옆을 곧게 지나가는 경비가 miss 1.02~1.07로 1.1 기준 안에 들어 2/8 몸 멈춤 → 곧장 오는 경비(miss ≈ 0)만 남게 0.7로 좁힘. 곁에 와서 선 경비는 멈춘 뒤 속도 기준으로 센다
+        }
+
+        bool TryLocalHurtStop(float realSeconds, float scale)
+        {
+            var pc = PlayerCombat.Instance;
+            var S = CombatSettings.Current;
+            if (pc == null || S == null) return false;
+            // 이번 프레임에 맞은 것만(내가 친 1·2타도 0.07초라 값만으로는 못 가린다). 한 번 맞음에 한 번만 몸 멈춤으로 돌리고, 같은 프레임 두 번째 부름은 예전대로 화면 멈춤
+            if (pc.LastHurtAt != Time.time || pc.LastHurtBy == null) return false;
+            if (lastLocalHurtFrame == Time.frameCount && Mathf.Approximately(lastLocalHurtAt, pc.LastHurtAt)) return false;
+            int n = 0;
+            // 붙어 싸우는 경비(Engaged) + 경계 상태로 SurroundRadius 안까지 다가온 경비(아직 붙잡을 거리 전이라 Engaged가 아니다) · 찾기 상태로 곁에 선 경비(셋째 밤 시험: 2m 곁에 서서 Search로 바뀐 경비가 빠져 셋이 둘러싸도 2로 셌다)
+            Vector3 pp = pc.transform.position;
+            float maxGap = 0f; dirs.Clear();
+            foreach (var g in GuardCombat.All)
+            {
+                if (g == null || g.Guard == null || g.Guard.IsKnockedOut || !g.isActiveAndEnabled) continue;
+                Vector3 d = g.transform.position - pp;
+                if (Mathf.Abs(d.y) > S.heightTolerance) continue; // 5차 판정 3번: 위층 통로 · 아래층 경비는 둘러싼 것이 아니다(전투 카메라 · 주인공 공격과 같은 높이 기준)
+                d.y = 0f;
+                if (d.sqrMagnitude > SurroundRadius * SurroundRadius) continue;
+                // 2026-12-30 판정 88점 2번 「나를 상대하는 경비를 넓게 셈」: 1:1 싸움 옆을 찾아다니며 지나가는 경비도 세어 손맛이 빠질 수 있었다 → 경보 · 수색 경비는 나를 보고 있을 때만 센다
+                // 2차 기록 S1r: 바로 뒤 1.85~2.4 m까지 다가와 선 수색 경비가 「안 보임」이라 빠져 셋 둘러쌈이 화면 멈춤이 됐다 → 팔 닿을 거리(SurroundNearRadius) 안이면 보든 말든 센다
+                if (!(g.Engaged || ((g.Guard.State == GuardState.Alert || g.Guard.State == GuardState.Search) && (g.Guard.CanSeePlayer || (d.sqrMagnitude <= SurroundNearRadius * SurroundNearRadius && StaysOrCloses(g.Guard, d)))))) continue;
+                if (d.sqrMagnitude > 0.0001f) { d.Normalize(); foreach (var o in dirs) maxGap = Mathf.Max(maxGap, Vector3.Angle(o, d)); dirs.Add(d); }
+                n++;
+            }
+            if (n < SurroundCount && !(n >= 2 && maxGap > SurroundPairAngle)) return false; // 2026-12-30 판정 1번: 사용자 기준 「120° 넘게」 → 정확히 120°는 둘러싸임 아님
+            float s = Mathf.Clamp(scale, 0.001f, 1f), until = Time.unscaledTime + realSeconds;
+            if (!BodyStop(BodyAnimator(pc), s, until)) return false; // 다른 연출이 애니메이터를 쥐고 있어 몸을 못 세우면 예전대로 화면 멈춤(맞은 느낌이 0이 되지 않게)
+            lastLocalHurtFrame = Time.frameCount; lastLocalHurtAt = pc.LastHurtAt;
+            LocalHurtStops++;
+            // 때린 경비는 세우지 않는다: 경비 휘두르기(GuardCombat · GuardBatonSwing)는 시간으로 돌아 애니메이션만 서면 0.07초 어긋난다
+            return true;
+        }
+
+        static Animator BodyAnimator(Component c)
+        {
+            if (c == null) return null;
+            var drv = c.GetComponentInChildren<CharacterAnimDriver>();
+            return drv != null && drv.Animator != null ? drv.Animator : c.GetComponentInChildren<Animator>();
+        }
+
+        bool BodyStop(Animator a, float s, float until)
+        {
+            if (a == null) return false;
+            for (int i = 0; i < bodyStops.Count; i++)
+                if (bodyStops[i].a == a) { bodyStops[i] = (a, Mathf.Max(bodyStops[i].until, until), bodyStops[i].s); return true; }
+            if (!Mathf.Approximately(a.speed, 1f)) return false; // 다른 연출(무너짐 늘이기 · 암살 감속 · 다 누움)이 쥔 애니메이터는 건드리지 않는다
+            bodyStops.Add((a, until, s));
+            a.speed = s; return true;
+        }
+
+        void UpdateBodyStops(bool force)
+        {
+            for (int i = bodyStops.Count - 1; i >= 0; i--)
+            {
+                var b = bodyStops[i];
+                if (b.a == null) { bodyStops.RemoveAt(i); continue; }
+                if (!force && Time.unscaledTime < b.until) continue;
+                if (Mathf.Approximately(b.a.speed, b.s)) b.a.speed = 1f; // 그사이 다른 연출이 바꿨으면(0 = 다 누움 등) 그대로 둔다
+                bodyStops.RemoveAt(i);
+            }
         }
 
         /// <summary>등 뒤 제압 연출: 슬로모션·측면 클로즈업·색감. 실제 처리(기절)는 PlayerTools가 한다.
@@ -156,6 +272,7 @@ namespace ShadowProtocol
         public void Takedown(PlayerController p, GuardAI g, bool sideFirst = false, Vector3? wound = null, Vector3? playerAt = null, float holdSeconds = 0f, float faceHeight = 0f, bool lying = false, Vector3? forward = null)
         {
             shotFaceHeight = faceHeight; shotLying = lying; shotForward = Vector3.zero;
+            shotTarget = g; ThirdPersonCamera.ShotSubject = g; // 2026-12-28 A묶음 1번
             SlowMo(takedownSlowScale, takedownSlowSeconds);
             float hold = holdSeconds > 0f ? holdSeconds : takedownSlowSeconds + 0.15f;
             takedownHold = Mathf.Max(takedownSlowSeconds + 0.25f, hold + 0.1f);
@@ -189,7 +306,7 @@ namespace ShadowProtocol
             }
             foreach (var pos in cands)
             {
-                if (Blocked(mid, pos - mid)) continue;
+                if (Blocked(mid, pos - mid) || InsideSolid(pos, FallbackSolidRadius) || OtherGuardNear(pos, g, OtherGuardRadius)) continue; // 2026-12-28 A묶음 1번: 예전 자리도 벽 · 다른 경비 몸 속은 버린다
                 c.CinematicShot(pos, look, hold);
                 shotPos = pos; shotLook = look; shotValid = true;
                 return;
@@ -202,6 +319,7 @@ namespace ShadowProtocol
             forward.y = 0f;
             if (Cam == null || g == null || forward.sqrMagnitude < 0.001f) return;
             shotFaceHeight = faceHeight; shotLying = lying; shotForward = forward.normalized;
+            shotTarget = g; ThirdPersonCamera.ShotSubject = g;
             takedownHold = Mathf.Max(takedownHold, holdSeconds + 0.1f);
             // 7차: 먼 화면(높이 4.3m)에서 착지 화면(높이 0.9m)으로 미끄러져 가는 길이 칸막이 벽을 지났다(통과 점검: 높이 2.3m에서 Partition_S 벽 속 55틱) → 바로 넘어간다
             snapFace = shotValid && faceSide == 0;
@@ -338,6 +456,25 @@ namespace ShadowProtocol
 
         Vector3 shotPos, shotLook;
         bool shotValid;
+        // 2026-12-28 A묶음 1번: 찍는 경비 · 마지막 앞쪽 화면 인자(붙드는 동안 다른 경비가 화면 자리에 들어오면 다시 고른다)
+        GuardAI shotTarget;
+        (Vector3 wound, Vector3 feet, Vector3 toG, float seconds) faceArgs; bool faceArgsValid; float faceArgsAt, reshotAt;
+        public const float FallbackSolidRadius = 0.3f, OtherGuardRadius = 0.6f, IntruderRadius = 0.7f;
+        public static int Reshots; // 시험 기록용
+
+        /// <summary>대상이 아닌 서 있는 경비의 몸(수직 기둥, 발 ~ 1.9m)이 pos에서 수평 r m 안에 있나</summary>
+        static bool OtherGuardNear(Vector3 pos, GuardAI target, float r)
+        {
+            foreach (var g in GuardAI.All)
+            {
+                if (g == null || g == target || g.IsKnockedOut) continue;
+                Vector3 gp = g.transform.position;
+                if (pos.y < gp.y - 0.2f || pos.y > gp.y + 2.1f) continue;
+                Vector3 d = pos - gp; d.y = 0f;
+                if (d.sqrMagnitude < r * r) return true;
+            }
+            return false;
+        }
         // 2026-12-21 공중 암살도 앞쪽 옆 화면: 이번 연출의 얼굴 높이 · 경비가 눕는지 · 주인공이 보는 방향(Takedown이 정하고 HoldTakedownShot이 이어 쓴다)
         float shotFaceHeight; bool shotLying; Vector3 shotForward;
 
@@ -384,7 +521,8 @@ namespace ShadowProtocol
                 float rad = ang * Mathf.Deg2Rad;
                 Vector3 pos = face + (toG * Mathf.Cos(rad) + right * (sign * Mathf.Sin(rad))) * dist + Vector3.up * (S.stabFaceCamUp + (high ? 0.6f : 0f));
                 if (BodyHides(pos, face, S.stabFaceCamBodyRadius, target, true, shotLying) || BodyHides(pos, hand, S.stabFaceCamHandRadius, target, false, shotLying)) continue; // 경비 몸
-                if (InsideSolid(pos, shotLying ? 0.35f : 0.2f) || Blocked(face, pos - face)) continue; // 벽 · 소품(착지 화면은 벽에서 0.35m 띄운다 — 7차 벽 스침)
+                if (InsideSolid(pos, shotLying ? 0.35f : FallbackSolidRadius) || Blocked(face, pos - face)) continue; // 벽 · 소품(착지 화면은 벽에서 0.35m 띄운다 — 7차 벽 스침). 2026-12-28 A묶음 1번: 지상 0.2 → 0.3
+                if (OtherGuardNear(pos, target, OtherGuardRadius)) continue; // 2026-12-28 A묶음 1번: 다른 경비 몸 속 · 바로 앞
                 if (shotLying && pass == 0 && ThinBlocked(pos, playerFeet + Vector3.up * 1.6f)) continue; // 연출 뒤 평소 화면(주인공 머리 위 둘레)으로 돌아가는 길에 벽이 있으면 안 된다
                 if (pass == 0 && !shotLying && Blocked(hand, pos - hand)) continue; // 칼 쥔 손이 소품에 가림(누운 경비는 상처가 바닥 가까이라 재지 않는다. 다 막히면 두 번째 바퀴에서는 안 본다)
                 Vector3 look = Vector3.Lerp(wound, face, Mathf.Clamp01(S.stabFaceCamLookToFace));
@@ -406,6 +544,8 @@ namespace ShadowProtocol
             }
             if (!float.IsNegativeInfinity(bestScore))
             {
+                faceArgs = (wound, playerFeet, toG, seconds); faceArgsValid = true; faceArgsAt = Time.unscaledTime; // 붙드는 동안 다시 고를 때 쓴다
+                if (target != null) { shotTarget = target; ThirdPersonCamera.ShotSubject = target; }
                 c.CinematicShot(bestPos, bestLook, seconds, snapFace ? 0f : S.stabFaceCamMoveTime, S.stabFaceCamReturnTime);
                 shotPos = bestPos; shotLook = bestLook; shotValid = true; faceSide = bestSign > 0f ? 1 : -1;
                 if (CloseStab) Debug.Log($"[ActionDirector] 등 뒤 암살 화면: 쪽 {bestSign:0}, 주인공 앞에서 {Vector3.Angle(toG, Vector3.ProjectOnPlane(bestPos - face, Vector3.up)):0}°, 거리 {(bestPos - face).magnitude:0.00}m");
@@ -506,7 +646,7 @@ namespace ShadowProtocol
                         Vector3 mid = (playerPos.Value + guardPos.Value) * 0.5f + Vector3.up * 1.0f;
                         foreach (var pos in StabShotCands(w, toG, Vector3.Cross(Vector3.up, toG), null))
                         {
-                            if (Blocked(mid, pos - mid)) continue;
+                            if (Blocked(mid, pos - mid) || InsideSolid(pos, FallbackSolidRadius) || OtherGuardNear(pos, tg, OtherGuardRadius)) continue; // 2026-12-28 A묶음 1번
                             shotPos = pos; shotValid = true;
                             break;
                         }
@@ -742,6 +882,13 @@ namespace ShadowProtocol
         {
             if (next != GuardState.Alert || prev == GuardState.Alert || g == null || !g.CanSeePlayer) return;
             if (!Playing || Time.unscaledTime - lastDetect < detectCooldown) return;
+            // 2026-12-30 맞는 순간 멈춤 1배속 기록(S1 9.53초 · S4 10.09초): 싸우는 도중 경비가 수색 → 경보로 다시 바뀌어도 「들킨 순간」 느린 화면(0.3배 0.6초)이 걸려 전투가 끊겨 보였다
+            // → 다시 찾은 것(수색에서 경보)이거나 다른 경비가 이미 경보 중이면(싸움이 이미 시작됨) 느린 화면은 건너뛴다. 처음 들킨 순간(순찰·의심 → 경보)은 그대로
+            // 판정 86점 4번: 「수색에서 경보」는 싸움이 끝나고 도망친 뒤 다시 들킨 경우도 있어 뺐다 — 싸우는 중은 InCombat · 다른 경비 경보로 가린다
+            bool alreadyFighting = PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat;
+            if (!alreadyFighting) foreach (var o in GuardAI.All) if (o != null && o != g && o.State == GuardState.Alert) { alreadyFighting = true; break; }
+            // 판정 86점 2·3번: 싸우는 중이면 느린 화면뿐 아니라 카메라 끌기(Focus 0.8초) · 흔들기도 건너뛰고, 대기 시간(lastDetect)도 쓰지 않는다
+            if (alreadyFighting) return;
             lastDetect = Time.unscaledTime;
             SlowMo(detectSlowScale, detectSlowSeconds);
             alertPulse = 1f;
@@ -761,6 +908,8 @@ namespace ShadowProtocol
         void Update()
         {
             float udt = Time.unscaledDeltaTime;
+            TrackGuardMotion();
+            UpdateBodyStops(!Playing); // 2026-12-29 둘러싸였을 때 맞음 멈춤(몸에만) 풀기
             // 2026-12-25 Fable 2차 버그: Tab 위에서 보기(작전 지도) 중에는 게임을 멈춘다. 끄면 바로 원래 빠르기로
             if (Playing && ThirdPersonCamera.TopDownNow) { Time.timeScale = 0f; mapPaused = true; return; }
             if (mapPaused) { mapPaused = false; Time.timeScale = 1f; Time.fixedDeltaTime = baseFixedDt; }
@@ -799,6 +948,16 @@ namespace ShadowProtocol
             alertPulse = Mathf.MoveTowards(alertPulse, 0f, udt * 0.8f);
             if (alertVol != null) alertVol.weight = Mathf.SmoothStep(0f, 1f, alertPulse);
             takedownHold -= udt;
+            // 2026-12-28 A묶음 1번 (303_1): 자리를 고른 뒤 다른 경비가 걸어 들어오면 다시 고른다(0.25초에 한 번). 못 고르면 ThirdPersonCamera가 그 경비를 숨긴다
+            if (takedownHold > 0f && shotValid && faceArgsValid && Time.unscaledTime > reshotAt && OtherGuardNear(shotPos, shotTarget, IntruderRadius))
+            {
+                reshotAt = Time.unscaledTime + 0.25f;
+                float left = Mathf.Max(0.2f, faceArgs.seconds - (Time.unscaledTime - faceArgsAt));
+                Reshots++;
+                bool ok = TryFaceShot(faceArgs.wound, faceArgs.feet, faceArgs.toG, shotTarget, faceSide, left);
+                Debug.Log($"[ActionDirector] 연출 화면 자리에 다른 경비가 들어옴 → 다시 고름 {(ok ? "성공" : "실패(그 경비를 숨김)")}");
+            }
+            if (takedownHold <= 0f && ThirdPersonCamera.ShotSubject != null) { ThirdPersonCamera.ShotSubject = null; shotTarget = null; faceArgsValid = false; }
             if (takedownVol != null)
             {
                 float want = takedownHold > 0f ? 1f : 0f;

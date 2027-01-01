@@ -368,6 +368,20 @@ namespace ShadowProtocol
             return $"손보정 본 깊이 왼 {a * 100f:0.0} 오른 {b * 100f:0.0}cm 민 양 {LastHandClearPush * 100f:0.0}cm 막힘 {(lateralBlocked[0] ? 1 : 0)}{(lateralBlocked[1] ? 1 : 0)} 반복 왼[{hcIter[0]}] 오른[{hcIter[1]}] 면 {hcTriCount}개 근처 {hcCandN}개 메시 {hcSmr.name}({hcSmr.sharedMesh.vertexCount})";
         }
 
+        /// <summary>진단 기록용(ArmJitterProbe, 2026-12-28): 지금 자세의 두 손 깊이(여유 0, m, 손 점 전체). 준비 전이면 −1</summary>
+        public void DebugHandPenNow(out float left, out float right)
+        {
+            left = right = -1f;
+            if (!hcReady || lHand == null || rHand == null) return;
+            PrepareHandClearBody(true);
+            float m0 = handClearMargin; handClearMargin = 0f;
+            left = HandBodyPen(0, 2, lHand, out _); right = HandBodyPen(1, 2, rHand, out _);
+            handClearMargin = m0;
+        }
+
+        /// <summary>시험용(2026-12-28): 지킴이 뒤 두 번째 호출을 끄고 비교(꼭 필요한지 기록으로 보려고)</summary>
+        public static bool HandClearSecondOff;
+
         /// <summary>마무리 맨 끝(주먹 쥐기 뒤)과 해부학 지킴이 뒤(AfterAnatomy): 허벅지·골반에 들어간 손을 면 밖에 둔다.
         /// 2차 보정: 먼저 팔꿈치 굽힘·폄(경첩 방향, 위팔 벌림 각은 그대로)으로 빼고, 경첩으로 안 되는 방향만 위팔을 돌린다
         /// (위팔부터 돌리면 뒤로 흔든 팔이 옆으로 벌어져 시험 "팔 벌어짐"이 1→4프레임, 최악 35.5°).</summary>
@@ -376,8 +390,15 @@ namespace ShadowProtocol
             LastHandClearPush = 0f;
             if (!handClear || HandClearOff || player == null) return;
             if (!hcReady) { if (hcTried) return; hcTried = true; BuildHandClear(); if (!hcReady) return; }
+            // 이 프레임 몇 번째 호출인가(0 = 마무리 끝, 1 = 지킴이 뒤) — 호출마다 앞 프레임 보정을 따로 이어 받는다
+            int slot = hcSlotFrame == Time.frameCount ? 1 : 0; hcSlotFrame = Time.frameCount;
             // 같은 프레임 두 번째(AfterAnatomy): 첫 호출이 두 손을 다 뺀 채 끝났고 그 뒤 몸 뼈·손이 그대로면 결과도 같다 → 건너뜀
-            if (hcEndFrame == Time.frameCount && hcEndClear && HcSameSinceEnd()) { hcEndFrame = -1; return; }
+            if (hcEndFrame == Time.frameCount && hcEndClear && HcSameSinceEnd())
+            {
+                hcEndFrame = -1;
+                for (int k = 0; k < 2; k++) { hcKeepU[slot, k] = hcKeepL[slot, k] = Quaternion.identity; hcKeepFrame[slot, k] = Time.frameCount; } // 이 호출의 보정은 없음(0)
+                return;
+            }
             hcEndFrame = -1;
             PrepareHandClearBody(true);
             if (hcUps == null) { hcUps = new Transform[2]; hcLows = new Transform[2]; hcHands = new Transform[2]; }
@@ -387,15 +408,99 @@ namespace ShadowProtocol
             // 진단 글: 한 프레임의 두 호출(마무리 끝 ‖ 지킴이 뒤)을 함께 남긴다
             if (hcIterFrame != Time.frameCount) { hcIter[0].Clear(); hcIter[1].Clear(); hcIterFrame = Time.frameCount; }
             else if (hcTrace) { hcIter[0].Append("‖ "); hcIter[1].Append("‖ "); }
-            if (hcCandN == 0) { HcRecordEnd(); return; } // 두 손 근처에 몸 면이 없음
+            if (hcCandN == 0) // 두 손 근처에 몸 면이 없음(이번 답 = 보정 없음, 앞 프레임 보정에서 부드럽게 빠진다)
+            {
+                for (int k = 0; k < 2; k++) if (ups[k] != null && lows[k] != null && hands[k] != null && hcHand[k] != null) HcKeepFromLastFrame(slot, k, ups[k], lows[k], hands[k], ups[k].localRotation, lows[k].localRotation);
+                HcRecordEnd(); return;
+            }
             for (int k = 0; k < 2; k++)
             {
                 if (ups[k] == null || lows[k] == null || hands[k] == null || hcHand[k] == null) continue;
                 hcEndClearK = true;
+                Quaternion bu = ups[k].localRotation, bl = lows[k].localRotation;
                 HcHandLoop(k, ups, lows, hands);
+                HcKeepFromLastFrame(slot, k, ups[k], lows[k], hands[k], bu, bl);
                 if (!hcEndClearK) hcEndClear = false;
             }
             HcRecordEnd();
+        }
+
+        // 2026-12-28 팔 떨림(사용자 "팔이 자꾸 덜덜 떨리는 현상 지우고"): 실행판 단계별 뼈 기록(ArmJitterProbe)에서 서 있는 주인공 오른팔이
+        // 애니메이터 직후 0.01°/프레임인데 이 보정 뒤 20°로 뛰었다 — 같은 프레임 보정량이 9.6°와 17.8° 사이를 프레임마다 건너뜀(첫째 밤 서기 f54~f61).
+        // 이 보정은 매 프레임 처음부터 다시 풀고(박혔을 때만 켜짐 · 「세 번 밀어도 안 줄면 멈춤」 · ArmSearch의 정해진 각 후보 고르기) 입력이 조금만 바뀌어도 다른 답으로 건너뛴다.
+        // → 앞 프레임에 실제로 쓴 보정(위팔 · 아래팔, 부모 기준)에서 이번 답 쪽으로 HcKeepTime초 시간 상수로 옮긴 자세를 먼저 대 보고,
+        //   손 점 전체로 잰 깊이가 이번 답보다 0.5mm 넘게 깊지 않으면 그것을 쓴다. 더 깊으면 이번 답을 그대로 쓴다(박힘 방지는 전과 같음).
+        const float HcKeepTime = 0.12f;
+        readonly Quaternion[,] hcKeepU = { { Quaternion.identity, Quaternion.identity }, { Quaternion.identity, Quaternion.identity } };
+        readonly Quaternion[,] hcKeepL = { { Quaternion.identity, Quaternion.identity }, { Quaternion.identity, Quaternion.identity } };
+        readonly int[,] hcKeepFrame = { { -9, -9 }, { -9, -9 } };
+        int hcSlotFrame = -1;
+        /// <summary>시험용: 이어 받기를 끄고 비교</summary>
+        public static bool HandClearKeepOff;
+        /// <summary>시험 기록용: 이어 받은 자세를 쓴 횟수 / 깊어서 이번 답을 쓴 횟수</summary>
+        public static long HcKeepUsed, HcKeepSnap;
+
+        // 2026-12-29 전투 팔 떨림(1차 판 공격 13→25° · 구르기 21→30° · 막고치기 42→54°): 위 규칙은 이어 받은 자세가 0.5mm만 더 깊어도 이번 답으로
+        // 건너뛰어, 빠른 전투 동작에서는 보정이 들어갈 때 · 빠질 때 한 프레임에 한꺼번에 바뀌었다(combat_1 손 겹침 걸린 프레임 보정분 떨림이 안 걸린 프레임의 5~13배).
+        // → ① 깊어도 바로 건너뛰지 않고 앞 프레임 보정에서 이번 답 쪽으로 HcStepRate°/초(60fps 5°/프레임)까지만 옮긴 자세를 대 본다.
+        //      그 자세 깊이가 이번 답 + HcStepPenTol(8mm) 안이면 그것을 쓴다(짧은 얕은 뚫음을 받아들이고 나눠 넣음). 아니면 남은 몫의 절반을 한 번 더, 그래도 깊으면 이번 답.
+        //    ② 클립 위팔이 빠르게 돌 때(450→900°/초, 공격 · 구르기 · 막기의 p90 400~1000°/초. 걷기 p99 400~600, 서기 p99 7)는 이어 받는 시간 상수를
+        //      0.12 → 0.05초로 줄여 빠른 동작에서 보정이 덜 늦게 따라오게 한다(서기 · 걷기는 거의 그대로).
+        //  계산상(final1228/logs/combat_1, 손 겹침 걸린 프레임과 그 뒤 6프레임 보정분 변화를 300°/초로 제한, 손 깊이 되먹임은 빼고 계산):
+        //    공격 오른 위팔 p95 25.9 → 약 10 · 구르기 왼 위팔 44.5 → 약 25 · 막고치기 왼 위팔 50.0 → 약 18(fix1229/sim/ratesim.py).
+        const float HcStepRate = 300f, HcStepPenTol = 0.008f;
+        const float HcKeepTimeFast = 0.05f, HcFastArmLo = 450f, HcFastArmHi = 900f;
+        /// <summary>시험용: ①② 나눠 넣기를 끄고 12-28 규칙(깊으면 바로 이번 답)으로 비교</summary>
+        public static bool HandClearStepOff;
+        /// <summary>시험 기록용: 나눠 넣은 자세를 쓴 횟수</summary>
+        public static long HcKeepStep;
+        readonly Quaternion[,] hcPrevBu = { { Quaternion.identity, Quaternion.identity }, { Quaternion.identity, Quaternion.identity } };
+
+        void HcKeepFromLastFrame(int slot, int k, Transform up, Transform low, Transform hand, Quaternion bu, Quaternion bl)
+        {
+            Quaternion su = up.localRotation, sl = low.localRotation;
+            Quaternion dU = su * Quaternion.Inverse(bu), dL = sl * Quaternion.Inverse(bl);
+            bool had = hcKeepFrame[slot, k] == Time.frameCount - 1;
+            hcKeepFrame[slot, k] = Time.frameCount;
+            Quaternion pU = hcKeepU[slot, k], pL = hcKeepL[slot, k];
+            hcKeepU[slot, k] = dU; hcKeepL[slot, k] = dL;
+            Quaternion prevBu = hcPrevBu[slot, k]; hcPrevBu[slot, k] = bu;
+            if (!had || HandClearKeepOff || Time.deltaTime <= 0f) return;
+            // 앞 프레임과 이번 답이 거의 같으면(0.05° 안) 할 일 없음
+            if (Quaternion.Angle(pU, dU) < 0.05f && Quaternion.Angle(pL, dL) < 0.05f) return;
+            float keepT = HcKeepTime;
+            if (!HandClearStepOff) keepT = Mathf.Lerp(HcKeepTime, HcKeepTimeFast, Mathf.InverseLerp(HcFastArmLo, HcFastArmHi, Quaternion.Angle(prevBu, bu) / Time.deltaTime));
+            float a = 1f - Mathf.Exp(-Time.deltaTime / keepT);
+            Quaternion cU = Quaternion.Slerp(pU, dU, a), cL = Quaternion.Slerp(pL, dL, a);
+            float solPen = HandBodyPen(k, 0, hand, out _, true);
+            up.localRotation = cU * bu; low.localRotation = cL * bl;
+            float pen = HandBodyPen(k, 0, hand, out _, true);
+            if (pen <= Mathf.Max(solPen, 0.0005f) + 0.0005f)
+            {
+                hcKeepU[slot, k] = cU; hcKeepL[slot, k] = cL; HcKeepUsed++;
+                hcEndClearK = pen <= 0.0005f;
+                return;
+            }
+            // ① 이어 받은 자세가 더 깊음 → 한 프레임 최대 각까지만 이번 답 쪽으로
+            float gap = Mathf.Max(Quaternion.Angle(pU, dU), Quaternion.Angle(pL, dL));
+            float maxStep = HcStepRate * Time.deltaTime;
+            if (!HandClearStepOff && gap > maxStep)
+            {
+                float t = Mathf.Max(a, maxStep / gap);
+                for (int tr = 0; tr < 2 && t < 0.999f; tr++, t = (t + 1f) * 0.5f)
+                {
+                    Quaternion sU = Quaternion.Slerp(pU, dU, t), sL2 = Quaternion.Slerp(pL, dL, t);
+                    up.localRotation = sU * bu; low.localRotation = sL2 * bl;
+                    float p2 = HandBodyPen(k, 0, hand, out _, true);
+                    if (p2 <= Mathf.Max(solPen, 0.0005f) + HcStepPenTol)
+                    {
+                        hcKeepU[slot, k] = sU; hcKeepL[slot, k] = sL2; HcKeepStep++;
+                        hcEndClearK = p2 <= 0.0005f;
+                        return;
+                    }
+                }
+            }
+            up.localRotation = su; low.localRotation = sl; HcKeepSnap++; // 이어 받은 자세가 더 깊음 → 이번 답
         }
 
         bool hcEndClearK, hcEndClear; int hcEndFrame = -1; readonly Matrix4x4[] hcEndHand = new Matrix4x4[2];
@@ -594,7 +699,7 @@ namespace ShadowProtocol
         }
 
         /// <summary>해부학 지킴이(AnatomyLimiter, 실행 순서 900)가 고친 뒤 한 번 더(지킴이가 다리·허리를 바로 세우며 손이 다시 들어갔다)</summary>
-        public void AfterAnatomy() { if (player == null) { GuardFeetAfterAnatomy(); return; } { RepinAfterAnatomy(); dbgArmAnat = DbgAbd(); if (rLock != null && rLock.toe != null) dbgRToeAnat = rLock.toe.position; ClearHandsFromThighs(); dbgArmEnd = DbgAbd(); } }
+        public void AfterAnatomy() { if (player == null) { GuardFeetAfterAnatomy(); return; } { RepinAfterAnatomy(); dbgArmAnat = DbgAbd(); if (rLock != null && rLock.toe != null) dbgRToeAnat = rLock.toe.position; if (!HandClearSecondOff) ClearHandsFromThighs(); dbgArmEnd = DbgAbd(); } }
 
         // 2026-12-16 디딘 발끝 다시 붙잡기: 해부학 지킴이가 다 펴진 디딘 다리(원 그리며 걷기, 골반 0.96m)를 고치며 붙잡아 둔 발끝을 1.1cm 옮겼다
         // (진단: 마무리 뒤 고정점 그대로 → 지킴이 뒤 (−0.003, +0.011)m, 시험 "디딘 발 미끄러짐" 0.61). 지킴이 뒤에 발끝만 다시 고정점으로.

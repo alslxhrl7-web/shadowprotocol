@@ -20,7 +20,12 @@ namespace ShadowProtocol
         public bool Blocking { get; private set; }
         public bool Attacking => attackTimer > 0f;
         public bool Dodging => dodgeTimer > 0f;
-        public bool Invulnerable => dodgeTimer > S.dodgeDuration - S.dodgeInvulnerable;
+        public bool Invulnerable => !dodgeStumble && dodgeTimer > S.dodgeDuration - S.dodgeInvulnerable;
+        /// <summary>2026-12-28 Fable 10차 블라인드 「구르기 → 3번 베기 되풀이」: 구르기 게이지(0~1). 한 번에 dodgeStaminaCost, 마지막 구르기 dodgeStaminaRegenDelay초 뒤부터 초당 dodgeStaminaRegen.
+        /// 모자라면 무적 없이 구른다(비틀 구르기). 강공격 예고 중에는 모자라도 무적 구르기(강공격은 구르기로만 피하므로 언제나 피할 길을 남긴다)</summary>
+        public float DodgeStamina01 { get; private set; } = 1f;
+        bool dodgeStumble; float lastDodgeAt = -99f;
+        public int StumbleDodges, HeavyRescueDodges; // 시험 기록용
         /// <summary>방금 맞아서(막은 것 포함) 잠깐 다시 맞지 않는 중인가(2026-12-15, CombatSettings.hurtInvulnerable)</summary>
         public bool HurtSafe => Time.time < hurtSafeUntil;
         float hurtSafeUntil;
@@ -43,6 +48,19 @@ namespace ShadowProtocol
 
         // 봇·시험용 가상 입력(UseVirtualInput일 때 한 번 쓰고 지운다. 막기는 유지)
         [System.NonSerialized] public bool VirtualAttack, VirtualDodge, VirtualBlock;
+        // 2026-12-29 Fable 54점 C1 「높은 곳에서 첫 피격 순간 저절로 구름(11/11판)」: 전투 밖 · 파쿠르 중에 넣은 한 번 누름(공격 · 구르기 · 찌르기)이
+        // 지워지지 않고 남아 있다가 전투가 시작되는 프레임에 나갔다. 실제 키(GetKeyDown)는 그 프레임에만 참이므로, 쓰이지 못한 가상 누름도
+        // VirtualPressLife초(실제 시간, 스크립트 실행 순서 차이로 한두 프레임 늦게 읽히는 것은 살린다) 뒤에 지운다. 막기(누르고 있기)는 그대로 둔다
+        const float VirtualPressLife = 0.12f;
+        float virtualPressSeenAt = -1f;
+        void ExpireVirtualPresses()
+        {
+            if (!(VirtualAttack || VirtualDodge || VirtualFinisher)) { virtualPressSeenAt = -1f; return; }
+            if (virtualPressSeenAt < 0f) { virtualPressSeenAt = Time.unscaledTime; return; }
+            if (Time.unscaledTime - virtualPressSeenAt < VirtualPressLife) return;
+            VirtualAttack = VirtualDodge = VirtualFinisher = false;
+            virtualPressSeenAt = -1f;
+        }
 
         // ---------------- 2026-12-14 타격감·마무리 찌르기 ----------------
         /// <summary>마무리 찌르기(칼 = 죽임) 키: 전투 중 경비가 비틀거리거나 체력이 낮을 때. 전투 중에는 E의 다른 쓰임(등 뒤 제압·장치)이 쉬므로 겹치지 않는다.</summary>
@@ -109,8 +127,9 @@ namespace ShadowProtocol
 
         void Update()
         {
-            if (!GameManager.GameplayActive || Health <= 0f) { if (Health <= 0f) StrikeWeight = 0f; return; }
+            if (!GameManager.GameplayActive || Health <= 0f) { if (Health <= 0f) StrikeWeight = 0f; ExpireVirtualPresses(); return; }
             float dt = Time.deltaTime;
+            if (!Dodging && Time.time - lastDodgeAt > S.dodgeStaminaRegenDelay) DodgeStamina01 = Mathf.Min(1f, DodgeStamina01 + S.dodgeStaminaRegen * dt); // 2026-12-28 구르기 게이지 회복
             // 2026-12-27 1차 실행판 확인 3/8_1 「탐지 0% 순찰 · 경비 넷 모두 죽었는데 「전투」」: 숨통 끊기로 쓰러진 경비가 Engaged를 그대로 들고 있어 전투가 끝나지 않았다 → 쓰러진 경비는 세지 않는다
             foreach (var g in GuardCombat.All) if (g.Engaged && (g.Guard == null || !g.Guard.IsKnockedOut)) { lastEngaged = Time.time; break; }
             // 2026-12-25 Fable 평가 「5초 달리기로 전투 이탈 + 체력 금방 참」: 전투 중에는 나를 쫓으며 방금(4초 안) 본 경비가 가까이(25m) 있으면 전투가 이어진다 — 시야를 끊어야 빠진다
@@ -127,9 +146,10 @@ namespace ShadowProtocol
                 // 2026-12-26 Fable 8차 2번: 전투가 끝난 때 · 마지막으로 맞은 때 중 늦은 쪽에서 regenDelay초 뒤, regenMax까지만
                 float cap = Mathf.Min(S.playerHealth, S.regenMax);
                 if (Health < cap && Time.time - Mathf.Max(lastHurt, combatEndedAt) > S.regenDelay && !hunted && !AnyAlert()) Health = Mathf.Min(cap, Health + S.regenPerSecond * dt); // 경보 중(누가 쫓는 동안)에는 안 찬다
+                ExpireVirtualPresses();
                 return;
             }
-            if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; return; } // 남이 몸을 움직이는 중
+            if ((tools != null && tools.InTakedown) || (parkour != null && parkour.Busy)) { StrikeWeight = 0f; FinisherTarget = null; ExpireVirtualPresses(); return; } // 남이 몸을 움직이는 중
             if (props != null && !props.Shown) props.Show(true); // 마무리 찌르기 연출이 끝나며 칼을 넣었으면 다시 든다
 
             bool virt = player.UseVirtualInput, can = player.InputEnabled;
@@ -139,6 +159,7 @@ namespace ShadowProtocol
             bool fin = can && (virt ? VirtualFinisher : Input.GetKeyDown(FinisherKey));
             if (fin) finisherWantUntil = Time.time + FinisherBuffer; // 2026-12-26 Fable 4차 7번: 베기가 닿는 중에 누른 E도 잊지 않는다
             VirtualAttack = VirtualDodge = VirtualFinisher = false;
+            virtualPressSeenAt = -1f;
             // 마무리 찌르기: 주먹이 닿기 전(뻗는 중)에는 안 된다. 닿은 뒤 남은 동작은 끊고 바로 찌른다
             FinisherTarget = FindFinisher();
             if (Time.time < finisherWantUntil && FinisherTarget != null && !Dodging && (!Attacking || hitDone) && StartFinisher(FinisherTarget)) { finisherWantUntil = 0f; return; }
@@ -226,7 +247,7 @@ namespace ShadowProtocol
             StrikeWeight = w;
         }
 
-        const float PostCombatRadius = 25f, PostCombatSearch = 25f;
+        const float PostCombatRadius = 25f, PostCombatSearch = 15f; // 2026-12-28 Fable 10차 블라인드 「발각 뒤 전원이 몰려옴」: 싸운 자리 수색 25 → 15초
         float combatEndedAt = -999f;
 
         void SetCombat(bool on)
@@ -243,7 +264,8 @@ namespace ShadowProtocol
                 {
                     VarcoSound.PlayAt("blade_swing", transform.position + Vector3.up * 1.1f, 0.5f, 1.35f, 8f, 0.05f); // 칼 뽑는 쇳소리
                     // 위압감: 칼을 뽑는 순간 0.45초 느려지고 살짝 울린다(조작은 그대로)
-                    if (ActionDirector.Instance != null) { ActionDirector.Instance.SlowMo(0.35f, 0.45f); ActionDirector.Instance.Impact(0.25f); }
+                    // 2026-12-30 멈춤 5차 판정 2번: 들킨 순간 느린 화면(0.3배 0.6초)이 끝나자마자 칼 뽑기 느린 화면이 또 걸려 「느려짐 → 풀림 → 또 느려짐」 → 들킴 연출 2.5초 안이면(7차 판정 3번: 1.5초면 들킨 뒤 1.6~2초에 싸움이 시작될 때 다시 느려졌다) 느린 화면은 건너뛰고 울림만
+                    if (ActionDirector.Instance != null) { if (ActionDirector.Instance.SinceDetectFx > 2.5f) ActionDirector.Instance.SlowMo(0.35f, 0.45f); ActionDirector.Instance.Impact(0.25f); }
                 }
             }
             if (!on) { SetBlocking(false); attackTimer = dodgeTimer = 0f; ReleaseMotion(); player.FaceDirection = null; }
@@ -254,7 +276,7 @@ namespace ShadowProtocol
                         g.ReceiveAlarm(transform.position, PostCombatSearch);
             var gm = GameManager.Instance;
             // 2026-12-27 Fable 9차 8번 「'칼을 뽑는다' 글과 실제(짧은 칼)가 어긋남 — 등의 긴 칼은 칼집 그대로」: 글을 실제에 맞춘다
-            if (gm != null) gm.ShowBanner(on ? "발각! 단검을 든다  좌클릭 베기 · Space 구르기 · 우클릭 막기 · E 숨통 끊기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
+            if (gm != null) gm.ShowBanner(on ? "발각! 허리의 단검을 뽑는다  좌클릭 베기 · Space 구르기 · 우클릭 막기 · E 숨통 끊기" : "전투 이탈: 다시 몸을 숨겨라", 2.5f);
         }
 
         // ---------------- 공격 ----------------
@@ -520,6 +542,14 @@ namespace ShadowProtocol
             dodgeDir = dir.sqrMagnitude > 0.01f ? dir.normalized : -transform.forward; // 입력 방향, 없으면 뒤로
             Face(dodgeDir);
             dodgeTimer = S.dodgeDuration;
+            // 2026-12-28 구르기 게이지: 모자라면 무적 없는 비틀 구르기. 강공격 예고 중(가까운 경비)이면 모자라도 무적 구르기
+            bool enough = DodgeStamina01 >= S.dodgeStaminaCost - 0.001f;
+            bool heavyNear = !enough && HeavyComing();
+            dodgeStumble = !enough && !heavyNear;
+            if (dodgeStumble) StumbleDodges++;
+            if (heavyNear) HeavyRescueDodges++;
+            DodgeStamina01 = Mathf.Max(0f, DodgeStamina01 - S.dodgeStaminaCost);
+            lastDodgeAt = Time.time;
             LockMotion();
             VarcoSound.PlayAt("roll_cloth", transform.position + Vector3.up * 0.4f, 0.6f, 1f, 8f, 0.08f);
             anim.Fire(CombatAnim.Dodge);
@@ -545,6 +575,20 @@ namespace ShadowProtocol
             if (dodgeTimer > 0f) return;
             ReleaseMotion();
             dodgeCooldown = S.dodgeCooldown;
+            dodgeStumble = false;
+            attackLockUntil = Mathf.Max(attackLockUntil, Time.time + S.dodgeAttackLock); // 2026-12-28: 구른 뒤 dodgeAttackLock초는 베기를 시작하지 못한다(누른 것은 미뤄 둔다)
+        }
+
+        /// <summary>2026-12-28: 6m 안 교전 경비 가운데 강공격 예고 중인 경비가 있나(구르기 게이지가 모자라도 무적 구르기를 허락)</summary>
+        bool HeavyComing()
+        {
+            foreach (var g in GuardCombat.All)
+            {
+                if (g == null || !g.HeavyWindup || g.Guard == null || g.Guard.IsKnockedOut) continue;
+                Vector3 d = g.transform.position - transform.position; d.y = 0f;
+                if (d.sqrMagnitude < 36f) return true;
+            }
+            return false;
         }
 
         // ---------------- 막기·피격 ----------------
@@ -589,9 +633,11 @@ namespace ShadowProtocol
         /// <summary>마지막으로 맞은 곳(쏜 · 친 경비 자리)과 때(Time.time) — HUD 피격 방향 표시</summary>
         public Vector3 LastHurtFrom { get; private set; }
         public float LastHurtAt { get; private set; } = -99f;
+        /// <summary>2026-12-29: 마지막으로 친 경비(맞는 순간 주인공 고개가 그 경비를 본다). 총 · 기타는 null</summary>
+        public GuardCombat LastHurtBy { get; private set; }
 
         /// <summary>2026-12-27 10차: 기본 조작 연습 단계를 다시 할 때 · 끝날 때 체력을 가득</summary>
-        public void TutorialHeal() { Health = S.playerHealth; }
+        public void TutorialHeal() { Health = S.playerHealth; DodgeStamina01 = 1f; }
 
         public void TakeHit(GuardCombat from, float damage, bool heavy = false)
         {
@@ -602,7 +648,7 @@ namespace ShadowProtocol
             Vector3 d = from.transform.position - transform.position;
             d.y = 0f;
             HitsTaken++;
-            LastHurtFrom = from.transform.position; LastHurtAt = Time.time;
+            LastHurtFrom = from.transform.position; LastHurtAt = Time.time; LastHurtBy = from;
             if (heavy && Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle)
             {   // 2026-12-27 Fable 9차 3번: 강공격은 막기를 깬다(피해는 막은 것과 못 막은 것의 중간)
                 VarcoSound.PlayAt("block_clang", transform.position + Vector3.up * 1.2f, 1f, 0.8f, 18f, 0.06f);
@@ -636,7 +682,7 @@ namespace ShadowProtocol
             // 2026-12-14: 맞은 쪽(주인공)도 반응 — 때린 경비 반대쪽으로 머리·상체가 움찔, 막지 못했으면 짧게 멈춤
             bool guarded = !heavy && Blocking && Vector3.Angle(transform.forward, d) < S.blockAngle;
             if (pose != null) pose.HitKick(-d, guarded ? S.playerKickBlocked : S.playerKick);
-            if (!guarded) ActionDirector.Instance.HitStop(S.hitStopHurt, S.hitStopScale);
+            if (!guarded) ActionDirector.Instance.HitStop(S.hitStopHurt, S.hitStopScale, hurt: true);
             var gm = GameManager.Instance;
             if (gm == null) return;
             gm.RegisterCombatDamage(damage);
@@ -651,7 +697,7 @@ namespace ShadowProtocol
         {
             if (Health <= 0f || Invulnerable || HurtSafe) return false;
             // 2026-12-27 Fable 9차 4번 「경비가 6m에서 다가오지 않는데 체력 100→88→64, 전투 아니오」(완주판 118~119): 권총이었다 → 총에 맞으면 전투로 들어가고(칼을 뽑는다) 맞은 쪽을 화면에 가리킨다
-            LastHurtFrom = fromPos; LastHurtAt = Time.time;
+            LastHurtFrom = fromPos; LastHurtAt = Time.time; LastHurtBy = null;
             lastEngaged = Time.time; if (!InCombat) SetCombat(true);
             if (GameManager.Instance != null && !(tools != null && tools.InTakedown)) GameManager.Instance.ShowBanner($"<color=#FF6050>총에 맞았다!</color>  {(from != null && from.Guard != null && !string.IsNullOrEmpty(from.Guard.callSign) ? from.Guard.callSign : "경비")} 쪽 — 몸을 숨겨라", 1.6f);
             if (tools != null && tools.InTakedown) { TakedownHurt(damage); return true; } // 2026-12-26 Fable 8차 1번: 연출 중 피해 50%

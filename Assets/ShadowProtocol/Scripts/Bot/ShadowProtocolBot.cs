@@ -582,6 +582,9 @@ namespace ShadowProtocol.EditorTools
             {
                 var c = h.collider;
                 if (c.GetComponentInParent<PlayerController>() != null || c.GetComponentInParent<GuardAI>() != null || c.GetComponentInParent<ThrownObject>() != null) continue;
+                // 2026-12-29 1순위 진행막힘: 게임(GuardAI.LineOfSight)은 2026-12-27부터 철망 · 경계벽(SeeThrough) 너머를 시야 50%로 본다.
+                // 봇은 철망을 벽처럼 막힘으로 봐서 울타리 문 북쪽(-42, 1.4)을 안전하다고 12초 기다리다 철망 너머 5.2m 야드 순찰 경비에게 들켰다 → 게임과 같이 지나 본다
+                if (GuardAI.SeeThrough(c)) continue;
                 return false;
             }
             return true;
@@ -1003,13 +1006,20 @@ namespace ShadowProtocol.EditorTools
         }
 
         /// <summary>레이저 격자 통과: 빔 k가 꺼진 박자에 다음 칸으로(들어갈 때 0→3, 나올 때 3→0)</summary>
+        public static readonly float[] LaserMids = { 4.4f, 3.1f, 2.3f, 1.5f, 0.72f };
+        public static readonly Vector3 LaserLaneDir = new Vector3(-0.694f, 0f, 0.72f).normalized;
+        public const float LaserLaneSide = 0f; // 받침 앞 정면으로(옆으로 비키지 않는다)
+        /// <summary>레이저 길 위 한 점(코어에서 법선 거리 off, 받침 옆으로 비킨 줄)</summary>
+        public static Vector3 LaserLane(float off) => LaserGrid.Core + LaserLaneDir * LaserLaneSide + LaserGrid.Normal * off;
+
         public static List<Step> Laser(bool inward)
         {
             var steps = new List<Step>();
             LaserGrid grid = null;
-            Vector3 core = new Vector3(13.2f, 0f, 17.4f);
-            Vector3 n = new Vector3(-0.72f, 0f, -0.694f).normalized;
-            float[] mids = { 4.4f, 3.45f, 2.55f, 1.65f, 0.75f };
+            // 2026-12-28 A묶음 2번 + 감독 결정: 빔 LaserGrid.Offsets {3.5, 2.7, 1.9, 1.1} · 판정 0.28 → 빔 사이 칸 가운데 {3.1, 2.3, 1.5}, 마지막은 받침 앞 정면 0.72(안전 띠 0.65~0.82)
+            Vector3 core = LaserGrid.Core + LaserLaneDir * LaserLaneSide;
+            Vector3 n = LaserGrid.Normal;
+            float[] mids = LaserMids;
             for (int j = 0; j < 4; j++)
             {
                 int beam = inward ? j : 3 - j;
@@ -1017,6 +1027,7 @@ namespace ShadowProtocol.EditorTools
                 Vector3 to = core + n * (inward ? mids[j + 1] : mids[3 - j]);
                 bool going = false;
                 float goAt = -1f;
+                bool coreExit = !inward && j == 0; // 2026-12-30: 코어 앞에서 돌아 나오는 첫 칸만 — 몸을 돌리고 감속까지 하면 빔 4번을 지나는 데 1.3초 걸려 꺼짐 1.1초 안에 못 지났다
                 steps.Add(new Step
                 {
                     name = $"laser beam {beam + 1} " + (inward ? "in" : "out"),
@@ -1027,20 +1038,21 @@ namespace ShadowProtocol.EditorTools
                         var p = player.transform.position;
                         if (!going)
                         {
-                            if (Vector3.Distance(new Vector3(p.x, 0, p.z), new Vector3(from.x, 0, from.z)) > 0.15f) { Drive(from, false, false); return false; }
+                            if (Vector3.Distance(new Vector3(p.x, 0, p.z), new Vector3(from.x, 0, from.z)) > 0.06f) { Drive(from, false, false); return false; } // 2026-12-29 셋째 밤 4/4 경보: 0.15 m 빗나간 채 서면 빔(판정 0.28, 칸 가운데에서 0.38~0.4 m)에 닿았다 — 안전 띠는 가운데 ±0.07~0.12 m
                             Hold(false);
+                            if (coreExit) { Vector3 f = to - from; f.y = 0f; if (f.sqrMagnitude > 0.0001f) player.transform.rotation = Quaternion.LookRotation(f); } // 사람도 기다리는 동안 나갈 쪽을 본다
                             if (goAt >= 0f)
                             {
                                 if (Now < goAt) return false; // 사람: 빔이 꺼진 걸 보고 반응하기까지
                                 // 사람은 늦었다 싶으면 한 바퀴 더 기다린다(가끔은 그냥 들어가는 실수). 2026-12-12 빌드 49: 남은 시간을 안 보고 들어가 거의 매번 닿았다
-                                if (grid.OffBeam != beam || grid.TimeToNextStep < 0.7f)
+                                if (grid.OffBeam != beam || grid.TimeToNextStep < (coreExit ? 0.8f : 0.7f))
                                 {
                                     if (!Chance(0.2f)) { goAt = -1f; Log.AppendLine($"    t={Now:0.0} 레이저 {beam + 1}번: 늦어서 다음 차례 기다림"); return false; }
                                     Mistake($"레이저 {beam + 1}번에 늦게 들어감(남은 {grid.TimeToNextStep:0.00}초)");
                                 }
                                 going = true;
                             }
-                            else if (grid.OffBeam == beam && grid.TimeToNextStep > 0.55f)
+                            else if (grid.OffBeam == beam && grid.TimeToNextStep > (coreExit ? 0.95f : 0.55f)) // 2026-12-30: 코어 앞에서 돌아 나오면 빔을 지나는 데 1.2초 걸려 0.55초 남기고 들어가면 스쳤다(꺼짐 1.1초)
                             {
                                 if (Human) { goAt = Now + R(0.1f, 0.35f); return false; } // 박자음을 세며 준비하므로 반응이 짧다
                                 going = true;
@@ -1048,8 +1060,8 @@ namespace ShadowProtocol.EditorTools
                             else { waitAccum += Time.deltaTime; return false; }
                         }
                         Vector3 d = to - p; d.y = 0f;
-                        if (d.magnitude < 0.12f) { Hold(false); return true; }
-                        Drive(to, false, false);
+                        if (d.magnitude < 0.05f) { Hold(false); return true; } // 2026-12-29: 0.12에서 멈추면 받침 앞 칸(안전 띠 0.65~0.82)을 벗어나 빔 4번 가장자리에 선다
+                        Drive(coreExit && d.magnitude > 0.3f ? to + d.normalized * 0.5f : to, false, false); // 빔을 지날 때까지 감속하지 않는다
                         return false;
                     }
                 });

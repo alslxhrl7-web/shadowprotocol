@@ -143,6 +143,7 @@ namespace ShadowProtocol
                 foreach (var r in player.GetComponentsInChildren<Renderer>())
                     if (r.enabled && !(r is LineRenderer)) playerRenderers.Add(r);
                 playerFade = player.GetComponentInChildren<CameraFadeable>();
+                parkour = player.GetComponent<ParkourController>();
             }
             // 2026-12-25 Fable 블라인드 평가 8번 「벽 · 컨테이너 · 배를 등지면 위에서 내려다보지 말고 어깨 뒤로 당겨 붙임. 캐릭터를 화면 가운데에서 왼쪽으로 조금(어깨 너머)」
             // 씬에 저장된 값(어깨 0.45 · 웅크림 0.6 · 좁은 곳 0.18 · 들기 1.2m)을 여기서 바꾼다: 주인공이 화면 가운데에서 왼쪽으로 약 15%(4m에서 0.62m 옆),
@@ -218,6 +219,7 @@ namespace ShadowProtocol
 
         public void SetTopDown(bool on)
         {
+            if (IsTopDown != on) ObjectiveMarker.ResetBearing(); // 2026-12-28 A묶음 4번
             IsTopDown = on;
             // 2026-12-25 Fable 9번: 위에서 보기에서 내 위치 · 방향을 큰 화살표로
             if (topArrow == null && player != null && on) topArrow = TopDownArrow.For(player.transform);
@@ -300,6 +302,11 @@ namespace ShadowProtocol
             runBlend = Mathf.Lerp(runBlend, player.IsRunning ? 1f : 0f, 1f - Mathf.Exp(-3f * dt));
             UpdateFocus(udt);
             AutoSteer(dt, aiming);
+            bool climbing = parkour != null && parkour.Busy;
+            if (climbing) climbSince = Time.unscaledTime;
+            bool climbRecent = climbing || Time.unscaledTime - climbSince < ClimbSettle;
+            climbRecentNow = climbRecent;
+            ParkourSteer(dt, aiming, climbing);
             UpdateTight(dt, aiming);
             float wantPivot = (player.IsCrouching ? crouchPivotHeight : standPivotHeight) + tightPivotLift * tightBlend;
             // 낮은 천장(환기구·덕트 1.35m): 피벗 + 충돌 구가 천장에 닿으면 SphereCast가 시작부터 겹쳐 카메라가 머리까지 당겨졌다
@@ -307,8 +314,16 @@ namespace ShadowProtocol
             wantPivot = Mathf.Max(0.6f, Mathf.Min(wantPivot, CeilingAbovePlayer() - collisionRadius - 0.06f));
             pivotHeight = Mathf.Lerp(pivotHeight, wantPivot, 1f - Mathf.Exp(-8f * dt));
             // 2026-12-21: 순간 이동(체크포인트 · 밤 시작)으로 3m 넘게 떨어지면 피벗을 바로 옮긴다. 따라가는 동안 피벗이 벽을 지나 카메라가 벽 속 · 벽 뒤에 있었다(사흘 밤 흐름 2틱)
-            if ((Pivot() - smoothPivot).sqrMagnitude > 9f) { smoothPivot = Pivot(); raise = 0f; sideShift = 0f; losCenter = 0f; }
+            if ((Pivot() - smoothPivot).sqrMagnitude > 9f)
+            {
+                smoothPivot = Pivot(); raise = 0f; sideShift = 0f; losCenter = 0f;
+                // 2026-12-29 사흘 밤 흐름 「카메라가 벽 속 · 벽 뒤 10틱」(둘째 밤 목표 → 복귀 지점 순간이동): 끝나고 되돌아오던 연출 화면(목표 손 화면)이 옛 자리에서 새 자리로 섞이며 벽(Wall_W_N)을 지나갔다.
+                // 순간이동이면 되돌아오는 중인 연출은 끊는다(아직 붙들고 있는 연출 — 시작 얼굴 비추기 — 은 그대로)
+                if (Time.unscaledTime >= shotUntil) shotWeight = 0f;
+                rescueW = 0f; rescuePick = -1;
+            }
             else smoothPivot = Vector3.Lerp(smoothPivot, Pivot(), 1f - Mathf.Exp(-followSharpness * dt));
+            if (climbRecent) smoothPivot = DepenetratePivot(smoothPivot);
 
             Quaternion rot = Quaternion.Euler(pitch, yaw, 0f);
 
@@ -337,6 +352,28 @@ namespace ShadowProtocol
             float want = aiming ? Mathf.Min(aimDistance, targetDist) : Mathf.Max(minDistance, targetDist * stanceMul);
             if (!aiming) want = Mathf.Lerp(want, Mathf.Min(want, Mathf.Max(minCameraDistance + 0.2f, tightDistance)), tightBlend);
             float allowed = CastDistance(shoulder, back, want);
+            // 2026-12-29 Fable 54점 「위가 낮은 곳에서 인물이 판에 가려 화면 밖」(parkour_11): 카메라는 pitch만큼 위로 물러나므로 머리 위가 낮으면(판 · 덕트 아래)
+            // 물러나는 길이 바로 천장에 막혀 몸 0.2m 안에 붙었다(들기 · 비켜 서기 · 구조 자리도 모두 위쪽이라 못 찾음). 머리 위 공간이 LowRoof m보다 낮고 뒤가 짧으면
+            // 물러나는 방향만 더 눕혀(보는 방향은 그대로 — 아래 FrameGuard가 몸을 화면에 넣는다) 천장 아래로 물러난다
+            {
+                float wantFlat = 0f;
+                if (!aiming && pitch > 0.5f && allowed < Mathf.Min(want, raiseSeekDistance) - 0.05f && CastDistance(shoulder, Vector3.up, LowRoof) < LowRoof - 0.02f)
+                {
+                    float bestF = allowed;
+                    foreach (float fp in flatPitches)
+                    {
+                        if (fp >= pitch - 0.5f) continue;
+                        float a2 = CastDistance(shoulder, Quaternion.Euler(fp, yaw, 0f) * Vector3.back, want);
+                        if (a2 > bestF + 0.3f) { bestF = a2; wantFlat = pitch - fp; }
+                    }
+                }
+                flatDrop = Mathf.Lerp(flatDrop, wantFlat, 1f - Mathf.Exp(-(wantFlat > flatDrop ? 12f : 3f) * dt));
+                if (flatDrop > 0.05f)
+                {
+                    back = Quaternion.Euler(pitch - flatDrop, yaw, 0f) * Vector3.back;
+                    allowed = CastDistance(shoulder, back, want);
+                }
+            }
             dbgBlocker = allowed < want - 0.01f && lastHit != null ? lastHit.name : "-";
             float wantRaise = 0f, wantSide = 0f;
             bool fallback = false, sided = false;
@@ -452,6 +489,7 @@ namespace ShadowProtocol
                 if (look.sqrMagnitude > 0.01f)
                     finalRot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), Mathf.Clamp01(raise / maxRaise));
             }
+            pos = DoorGapGuard(smoothPivot, pos); // 2026-12-28 A묶음 10번
             pos = CloseRescue(pos, ref finalRot, dt, aiming);
             finalRot = FrameGuard(pos, finalRot, aiming);
             if (handheld) ApplyHandheld(dt, aiming, ref pos, ref finalRot);
@@ -528,6 +566,56 @@ namespace ShadowProtocol
                 float k = followRate * Mathf.Cos(off * Mathf.Deg2Rad) * Mathf.Clamp01(spd / Mathf.Max(0.1f, player.walkSpeed)) * dt;
                 yaw = Mathf.MoveTowardsAngle(yaw, moveYaw, k);
             }
+        }
+
+        // ---------------- 2026-12-29 Fable 54점 「오르는 동안 카메라가 머리 안 · 하늘 · 바닥만」(parkour_06 · 07, 2.0 · 2.4m) ----------------
+        // 오르기 · 뛰어넘기 동안 ParkourController는 충돌체를 끄고 발 자리(골반 − 골반 높이)를 직접 옮기며 몸을 벽 쪽으로 숙인다.
+        // ① 카메라 좌우 각은 그대로라, 옆 · 앞에서 보던 카메라는 인물과 벽 사이에 끼어 0.8m 안으로 붙었다 → 마우스를 놓고 있으면 오르는 방향 등 뒤로 돌린다.
+        // ② 피벗(발 + 키)이 짚는 물체 모서리에 겹치면 SphereCast가 시작부터 겹쳐 거리 0 → 카메라가 머리 속으로 들어갔다 → 겹치는 동안 피벗을 등 뒤 · 위로 빼낸다.
+        ParkourController parkour;
+        float climbSince = -99f, flatDrop;
+        /// <summary>동작이 끝난 뒤에도 피벗 빼내기를 이어 가는 시간(초): 끝 자리로 옮겨 붙는 동안 피벗이 따라가며 모서리를 지난다</summary>
+        const float ClimbSettle = 0.4f;
+        /// <summary>오르는 동안 등 뒤로 돌리는 빠르기(도/초)와, 이 각(도) 안이면 돌리지 않는다</summary>
+        const float ClimbYawRate = 240f, ClimbYawFree = 25f;
+        /// <summary>머리 위 공간이 이보다 낮으면(m) 물러나는 방향을 눕혀 본다 / 시험할 물러나는 각(도, 아래로 + )</summary>
+        const float LowRoof = 0.45f;
+        static readonly float[] flatPitches = { 8f, 0f, -6f };
+        /// <summary>시험 기록용: 파쿠르 중 피벗을 빼낸 프레임 수</summary>
+        public static int PivotPushes;
+
+        void ParkourSteer(float dt, bool aiming, bool climbing)
+        {
+            if (!climbing || aiming || focusTarget != null || player == null || dt <= 0f) return;
+            if (Time.unscaledTime - lastLookInput < 0.35f) return; // 마우스를 움직이는 동안은 사람에게 맡긴다
+            float want = player.transform.eulerAngles.y, off = Mathf.DeltaAngle(yaw, want);
+            float a = Mathf.Abs(off);
+            if (a > ClimbYawFree) yaw = Mathf.MoveTowardsAngle(yaw, want, ClimbYawRate * Mathf.Clamp01((a - ClimbYawFree) / 40f + 0.25f) * dt);
+            // 아래에서 올려다보면(바닥 쪽으로 물러남) 벽 아래 바닥에 막힌다 · 너무 내려다보면 머리 위에서 바닥만 보인다 → 오르는 동안은 0~30° 안으로 천천히
+            float pc = Mathf.Clamp(pitch, 0f, 30f);
+            if (Mathf.Abs(pc - pitch) > 0.01f) pitch = Mathf.MoveTowards(pitch, pc, 60f * dt);
+        }
+
+        Vector3 DepenetratePivot(Vector3 p)
+        {
+            if (!PivotOverlaps(p)) return p;
+            Vector3 fwd = player.transform.forward; fwd.y = 0f;
+            fwd = fwd.sqrMagnitude > 0.01f ? fwd.normalized : Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            Vector3 b = -fwd, bu = (b + Vector3.up).normalized;
+            for (float d = 0.08f; d <= 0.601f; d += 0.08f)
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 q = p + (k == 0 ? b : k == 1 ? bu : Vector3.up) * d; // 등 뒤 → 등 뒤 위 → 위 순서
+                    if (!PivotOverlaps(q)) { PivotPushes++; return q; }
+                }
+            return p;
+        }
+
+        bool PivotOverlaps(Vector3 p)
+        {
+            int n = Physics.OverlapSphereNonAlloc(p, collisionRadius + 0.02f, overlapBuf, collisionMask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++) if (!IsIgnored(overlapBuf[i])) return true;
+            return false;
         }
 
         [Header("자세별 구도(어쌔신 크리드식)")]
@@ -609,7 +697,7 @@ namespace ShadowProtocol
         {
             float want = Time.unscaledTime < shotUntil ? 1f : 0f;
             shotWeight = Mathf.MoveTowards(shotWeight, want, udt * (want > shotWeight ? 7f : shotOutRate));
-            if (shotWeight <= 0.001f) return;
+            if (shotWeight <= 0.001f) { shotCollide = false; return; }
             float w = Mathf.SmoothStep(0f, 1f, shotWeight);
             if (shotMoveTime > 0f && udt > 0f)
             {
@@ -620,7 +708,68 @@ namespace ShadowProtocol
             Vector3 look = shotLookCur - shotPosCur;
             if (look.sqrMagnitude < 0.0001f) return;
             pos = Vector3.Lerp(pos, shotPosCur, w);
+            // 2026-12-28 A묶음 1번 (12_3 「컨테이너 벽이 화면 왼쪽 절반」 · 303_1 「경비 몸 속」): 연출 자리 · 섞는 길에 충돌 검사가 없었다(이 함수가 맨 마지막이라 앞의 충돌 처리를 덮었다)
+            // → 암살 연출이면 주인공 가슴에서 그 자리까지 재서 막히면 그 앞까지 당긴다(소품 cameraPassThrough도 막는다 — 평소 카메라만 지나가게 둔 것)
+            if (ShotSubject != null) shotCollide = true;
+            if (shotCollide && player != null)
+            {
+                Vector3 anchor = player.transform.position + Vector3.up * 1.2f, d = pos - anchor;
+                float len = d.magnitude;
+                if (len > 0.05f)
+                {
+                    float free = ShotCastDistance(anchor, d / len, len, ShotCollideRadius);
+                    if (free < len) { pos = anchor + d / len * free; dbgShotPulled = len - free; }
+                    else dbgShotPulled = 0f;
+                }
+            }
             rot = Quaternion.Slerp(rot, Quaternion.LookRotation(look, Vector3.up), w);
+        }
+
+        /// <summary>2026-12-28 A묶음 1번: 지금 암살 연출로 찍는 경비(ActionDirector가 넣고 붙들기가 끝나면 비운다). 연출 중 이 경비는 숨기지 않고, 다른 경비가 카메라 앞을 막으면 숨긴다</summary>
+        public static GuardAI ShotSubject;
+        bool shotCollide; float dbgShotPulled;
+        public const float ShotCollideRadius = 0.15f;
+        /// <summary>시험 기록용: 마지막 연출 화면이 벽 · 소품 때문에 당겨진 거리(m)</summary>
+        public float ShotPulled => dbgShotPulled;
+        float ShotCastDistance(Vector3 origin, Vector3 dir, float maxDist, float radius)
+        {
+            int n = Physics.SphereCastNonAlloc(origin, radius, dir, hits, maxDist, collisionMask, QueryTriggerInteraction.Ignore);
+            float best = maxDist;
+            for (int i = 0; i < n; i++)
+            {
+                var c = hits[i].collider;
+                if (c.GetComponentInParent<PlayerController>() != null || c.GetComponentInParent<GuardAI>() != null || c.GetComponentInParent<ThrownObject>() != null) continue;
+                if (hits[i].distance <= 0f) continue; // 시작부터 겹친 것(가슴 둘레 벽)은 세지 않는다
+                best = Mathf.Min(best, Mathf.Max(0f, hits[i].distance - 0.05f));
+            }
+            return best;
+        }
+
+        // ---------------- 2026-12-28 A묶음 10번 (9_4 「실내 카메라가 경비실 벽 밖 복도로」) ----------------
+        // 문짝 충돌체는 지워져 있고(ShadowProtocolBgDoors) 문설주 막이는 카메라가 지나가므로, 칸막이(z 14.0~14.5) 문 틈으로는 SphereCast가 막히지 않았다
+        // → 피벗과 카메라가 칸막이 양쪽에 있고, 그 선이 문 틈을 지나면 카메라를 피벗 쪽 벽 면에서 0.3m 앞까지 당긴다
+        static readonly Vector2[] PartitionGaps = { new Vector2(-12.2f, -10.4f), new Vector2(-4.2f, -2.4f), new Vector2(1.8f, 3.6f) }; // NightLayout.PartitionDoors와 같은 값
+        const float PartitionZ0 = 14.0f, PartitionZ1 = 14.5f, PartitionMargin = 0.3f;
+        public static int DoorGapPulls; // 시험 기록용
+        Vector3 DoorGapGuard(Vector3 pivot, Vector3 pos)
+        {
+            if (pivot.x < -16f || pivot.x > 5.5f || pos.x < -16f || pos.x > 5.5f || pivot.y > 3.5f) return pos; // 사무동 칸막이 둘레만
+            bool pivotNorth = pivot.z > PartitionZ1, pivotSouth = pivot.z < PartitionZ0;
+            if (!pivotNorth && !pivotSouth) return pos; // 문턱에 선 경우
+            float limit = pivotNorth ? PartitionZ1 + PartitionMargin : PartitionZ0 - PartitionMargin;
+            if (pivotNorth ? pos.z >= limit : pos.z <= limit) return pos;
+            float dz = pos.z - pivot.z;
+            if (Mathf.Abs(dz) < 1e-4f) return pos;
+            // 칸막이 가운데(z 14.25)를 지나는 x가 문 틈 안일 때만(벽이면 평소 충돌 검사가 이미 막았다)
+            float tMid = (14.25f - pivot.z) / dz;
+            if (tMid < 0f || tMid > 1f) { /* 카메라가 칸막이 두께 안(z 14.0~14.5)에서 멈춤 */ tMid = 1f; }
+            float xMid = Mathf.Lerp(pivot.x, pos.x, tMid);
+            bool inGap = false;
+            foreach (var g in PartitionGaps) if (xMid > g.x - 0.05f && xMid < g.y + 0.05f) { inGap = true; break; }
+            if (!inGap) return pos;
+            float t = Mathf.Clamp01((limit - pivot.z) / dz);
+            DoorGapPulls++;
+            return Vector3.Lerp(pivot, pos, t);
         }
 
         // ---------------- 전투 가까운 화면(2026-12-14 사용자 지시 "싸울 때는 디테일 살린 거 보이게 주인공 클로즈업해서 보여줘") ----------------
@@ -630,6 +779,8 @@ namespace ShadowProtocol
         //   옮길 때는 각 · 거리를 부드럽게 돌린다. 쓸 자리가 없으면 평소 화면으로 돌아간다.
         // - 시간은 모두 실제 시간(udt): 히트스톱으로 게임 시간이 멈춰도 밀고 들어간다.
         static ThirdPersonCamera active;
+        /// <summary>2026-12-28 A묶음 4번: 목표 방위 글의 기준 = 3인칭 카메라 좌우 각(도). 위에서 보기 중에도 마지막 3인칭 각</summary>
+        public static float? ViewYaw => active != null ? active.yaw : (float?)null;
         /// <summary>2026-12-25 Fable 2차 버그 「Tab 위에서 보기 중 게임이 멈추지 않음」: 지금 위에서 보기 중인가(ActionDirector가 시간을 멈춘다)</summary>
         public static bool TopDownNow => active != null && active.isActiveAndEnabled && active.IsTopDown;
         void OnEnable() { active = this; }
@@ -1116,7 +1267,9 @@ namespace ShadowProtocol
         // 등 뒤가 평평한 벽이면 어깨 너머 자리(WallShoulder 0.3m)가 몸에서 0.42m 안으로 붙어 주인공을 통째로 숨겼다(ShowPlayer).
         // 카메라가 몸에서 RescueStart m 안이면 피벗 둘레(등 뒤 비스듬히 · 옆 · 머리 위)에서 RescueNeed m 넘게 빈 자리를 찾아 그리로 비켜 서고,
         // 주인공 앞쪽(보는 쪽 1.5m)을 본다. 빈 자리가 없으면 예전 그대로(가까우면 흐리고 아주 가까우면 숨김).
-        const float RescueStart = 0.75f, RescueRadius = 1.2f, RescueNeed = 0.85f;
+        // 2026-12-29 Fable 54점 「달리기 옆 사진에서 카메라가 반투명한 몸 안」(photo1_11_1): 몸은 0.8m(playerFullFadeDistance) 안이면 가장 흐린데 구조는 0.75m 안에서만 시작해
+        // 0.75~0.8m에서는 비켜 설 자리를 찾지 않고 가장 흐린 몸 속에 머물렀다 → 가장 흐려지기 전(0.95m)부터 찾는다
+        const float RescueStart = 0.95f, RescueRadius = 1.2f, RescueNeed = 0.85f;
         // (등 뒤에서 좌우로 돈 각°, 위로 드는 정도): 앞쪽 것부터 쓴다. 마지막 셋은 머리 위 쪽(천장이 높을 때만)
         static readonly Vector2[] rescueDirs = { new Vector2(35f, 0.25f), new Vector2(-35f, 0.25f), new Vector2(60f, 0.25f), new Vector2(-60f, 0.25f), new Vector2(85f, 0.3f), new Vector2(-85f, 0.3f), new Vector2(40f, 1.5f), new Vector2(-40f, 1.5f), new Vector2(0f, 2.5f) };
         float rescueW; int rescuePick = -1; Vector3 rescueOff;
@@ -1178,6 +1331,26 @@ namespace ShadowProtocol
         /// nearPropMaxSize 이하인 가장 큰 부모)의 렌더러 가운데, 주인공 몸보다 0.4m 넘게 카메라에 가까운 것만 그림자 전용으로 바꾼다.
         /// 콜라이더 없는 장식(램프 · 모니터)도 같은 묶음이면 함께 숨는다. 카메라가 떠나면 원래대로.
         /// </summary>
+        /// <summary>
+        /// 2026-12-29 Fable 54점 「손이 보이지 않는 모서리를 짚음」(parkour_06_0 · 07_0 · 07_1 · 07_3, 옆 카메라에서도 상자가 사라짐): 오르는 동안 발 자리 · 가슴 높이 점이
+        /// 짚는 상자 앞면에 붙거나 그 안으로 들어가, 카메라 → 가슴 선 검사가 그 상자(가장 긴 변 2.4m 이하)를 「가리는 소품」으로 숨겼다.
+        /// 지금 오르는 중(끝난 뒤 ClimbSettle초 포함)이면 발 · 피벗에서 0.5m 안의 물체, 아니면 발밑에서 밟고 선 물체는 숨기지 않는다.
+        /// </summary>
+        bool HeldByPlayer(Collider c)
+        {
+            if (player == null) return false;
+            Bounds b = c.bounds;
+            Vector3 feetP = player.transform.position;
+            if (climbRecentNow)
+            {
+                b.Expand(1.0f); // 둘레 0.5m
+                return b.Contains(feetP + Vector3.up * 0.1f) || b.Contains(smoothPivot);
+            }
+            b.Expand(new Vector3(0.1f, 0.3f, 0.1f));
+            return b.Contains(feetP) && feetP.y >= c.bounds.max.y - 0.15f; // 밟고 선 윗면
+        }
+        bool climbRecentNow;
+
         void HideNearProps(Vector3 camPos)
         {
             nearNow.Clear();
@@ -1197,7 +1370,7 @@ namespace ShadowProtocol
                     for (int i = 0; i < nh; i++)
                     {
                         var c = losHits[i].collider;
-                        if (c == null || IsIgnored(c) || c.GetComponentInParent<CameraFadeable>() != null) continue;
+                        if (c == null || IsIgnored(c) || c.GetComponentInParent<CameraFadeable>() != null || HeldByPlayer(c)) continue;
                         Vector3 ce = c.bounds.size;
                         if (Mathf.Max(ce.x, Mathf.Max(ce.y, ce.z)) > LosHideMaxSize) continue; // 벽 · 큰 구조물은 숨기지 않는다(카메라 충돌이 맡는다)
                         foreach (var r in NearPropRenderers(c)) if (r != null && r.enabled) { Vector3 re = r.bounds.size; if (Mathf.Max(re.x, Mathf.Max(re.y, re.z)) <= LosHideMaxSize) nearNow.Add(r); }
@@ -1211,7 +1384,7 @@ namespace ShadowProtocol
                     for (int i = 0; i < n; i++)
                     {
                         var c = nearBuf[i];
-                        if (c == null || IsIgnored(c) || c.GetComponentInParent<CameraFadeable>() != null) continue;
+                        if (c == null || IsIgnored(c) || c.GetComponentInParent<CameraFadeable>() != null || HeldByPlayer(c)) continue;
                         var rs = NearPropRenderers(c);
                         float lim = Mathf.Min(nearPropRadius, limit);
                         foreach (var r in rs)
@@ -1244,6 +1417,7 @@ namespace ShadowProtocol
                     }
                 }
             }
+            if (!AttachedNotesOff) HideAttachedNotes();
             foreach (var r in nearNow)
                 if (!nearHidden.ContainsKey(r)) { nearHidden[r] = r.shadowCastingMode; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly; }
             if (nearHidden.Count > nearNow.Count)
@@ -1251,6 +1425,34 @@ namespace ShadowProtocol
                 nearTmp.Clear();
                 foreach (var kv in nearHidden) if (!nearNow.Contains(kv.Key)) nearTmp.Add(kv.Key);
                 foreach (var r in nearTmp) { if (r != null) r.shadowCastingMode = nearHidden[r]; nearHidden.Remove(r); }
+            }
+        }
+
+        // 2026-12-29 셋째 밤 「갈색 판자가 경비 정강이를 뚫음」: 상자(Crate_W3)는 숨기는데 옆면에 붙은 노랑 쪽지 판(상자 자식이 아님)은
+        // 남아 허공에 떠서 뒤의 경비를 가렸다 → 쪽지 뒤에 받치는 물체가 숨겨지면 쪽지도 함께 숨긴다
+        readonly List<(Renderer[] host, Renderer[] note)> attachedNotes = new List<(Renderer[], Renderer[])>();
+        UnityEngine.SceneManagement.Scene attachedScene;
+        public static bool AttachedNotesOff; // 2026-12-29 전후 비교용
+        void HideAttachedNotes()
+        {
+            var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (sc != attachedScene)
+            {
+                attachedScene = sc;
+                attachedNotes.Clear();
+                foreach (var note in FindObjectsByType<CodeNote>(FindObjectsSortMode.None))
+                {
+                    // 읽는 쪽이 forward이므로 받치는 물체는 바로 뒤
+                    foreach (var c in Physics.OverlapSphere(note.transform.position - note.transform.forward * 0.04f, 0.02f, ~0, QueryTriggerInteraction.Ignore))
+                        attachedNotes.Add((NearPropRenderers(c), note.GetComponentsInChildren<Renderer>(true)));
+                }
+            }
+            foreach (var a in attachedNotes)
+            {
+                bool hostHidden = false;
+                foreach (var h in a.host) if (h != null && nearNow.Contains(h)) { hostHidden = true; break; }
+                if (!hostHidden) continue;
+                foreach (var r in a.note) if (r != null && r.enabled) nearNow.Add(r);
             }
         }
 
@@ -1309,25 +1511,68 @@ namespace ShadowProtocol
         readonly System.Collections.Generic.Dictionary<GuardAI, Renderer[]> guardRenderers = new System.Collections.Generic.Dictionary<GuardAI, Renderer[]>();
         readonly System.Collections.Generic.Dictionary<Renderer, UnityEngine.Rendering.ShadowCastingMode> guardShadowModes = new System.Collections.Generic.Dictionary<Renderer, UnityEngine.Rendering.ShadowCastingMode>();
         readonly System.Collections.Generic.HashSet<GuardAI> hiddenGuards = new System.Collections.Generic.HashSet<GuardAI>();
+        // 2026-12-30 「셋째 경비 손과 봉이 카메라 바로 앞을 가림」(맞는 순간 멈춤 1차 판정 새판_S1 사진 4장): 몸통 두 점만 봐서 카메라 쪽으로 뻗은 팔 · 봉은 못 잡았다
+        // → 양손과 봉 끝도 본다. 카메라 HandNearCam 안이거나, 카메라에서 HandLineReach 안에서 카메라 → 보는 곳 선에 HandLineGap보다 가까우면 숨긴다
+        const float HandNearCam = 0.4f, HandLineReach = 1.2f, HandLineGap = 0.2f;
+        struct GuardLimbs { public Transform lh, rh; public GuardGear gear; }
+        readonly System.Collections.Generic.Dictionary<GuardAI, GuardLimbs> guardLimbs = new System.Collections.Generic.Dictionary<GuardAI, GuardLimbs>();
+        /// <summary>시험용: 손 · 봉 때문에 숨긴 경비 수(마지막 프레임)</summary>
+        public int HiddenByLimbs { get; private set; }
+
+        bool LimbBlocks(GuardAI g, Vector3 camPos, Vector3 target)
+        {
+            if (!guardLimbs.TryGetValue(g, out var L))
+            {
+                var an = g.GetComponentInChildren<Animator>();
+                if (an != null && an.isHuman) { L.lh = an.GetBoneTransform(HumanBodyBones.LeftHand); L.rh = an.GetBoneTransform(HumanBodyBones.RightHand); }
+                L.gear = g.GetComponent<GuardGear>();
+                guardLimbs[g] = L;
+            }
+            float line = Vector3.Distance(camPos, target);
+            bool Hit(Vector3 q)
+            {
+                float dc = Vector3.Distance(q, camPos);
+                if (dc < HandNearCam) return true;
+                if (dc > HandLineReach || dc > line - 0.3f) return false; // 보는 곳 가까이(상대 몸 · 맞는 자리)는 가림이 아니다
+                return DistanceToSegment(q, camPos, target) < HandLineGap;
+            }
+            if (L.lh != null && Hit(L.lh.position)) return true;
+            if (L.rh != null && Hit(L.rh.position)) return true;
+            if (L.gear != null && L.gear.baton != null && L.gear.baton.activeInHierarchy && !L.gear.BatonDropped)
+            {
+                var bt = L.gear.baton.transform;
+                Vector3 tip = bt.TransformPoint(new Vector3(0f, 0f, -0.55f)), mid = bt.TransformPoint(new Vector3(0f, 0f, -0.27f));
+                if (Hit(tip) || Hit(mid)) return true;
+            }
+            return false;
+        }
         void HideBlockingGuards(Vector3 camPos)
         {
             Vector3 chest = player.transform.position + Vector3.up * 1.2f;
-            float camToPlayer = Vector3.Distance(camPos, chest);
-            bool allow = shotWeight < 0.5f;
+            // 2026-12-28 A묶음 1번 (303_1 「숨통 끊기 0.66초 뒤 Guard_Vault 등판이 화면 절반」): 연출 중(shotWeight ≥ 0.5)에는 숨기지 않았다
+            // → 암살 연출 중에는 찍는 경비(ShotSubject)만 빼고, 카메라 0.8m 안이거나 카메라 → 보는 곳 선에 걸린(보는 곳보다 0.6m 이상 앞) 경비를 숨긴다. 다른 연출(ShotSubject 없음)은 예전 그대로
+            bool inShot = shotWeight >= 0.5f;
+            bool allow = !inShot || ShotSubject != null;
+            Vector3 target = inShot ? shotLookCur : chest;
+            float camToPlayer = Vector3.Distance(camPos, target);
+            int byLimbs = 0;
             foreach (var g in GuardAI.All)
             {
                 if (g == null) continue;
                 bool hide = false;
-                if (allow && !g.IsKnockedOut)
+                if (allow && !g.IsKnockedOut && !(inShot && g == ShotSubject))
                 {
                     Vector3 gp = g.transform.position;
                     float toCam = Vector3.Distance(gp + Vector3.up * 1.2f, camPos);
                     // 카메라 쪽에 있고(주인공보다 가깝게), 카메라 → 주인공 선에 몸통(반지름 약 0.45m)이 걸리면
-                    if (toCam < camToPlayer && toCam < 3f)
+                    if (toCam < camToPlayer - (inShot ? 0.6f : 0f) && toCam < 3f)
                     {
-                        float gap = Mathf.Min(DistanceToSegment(gp + Vector3.up * 1.0f, camPos, chest), DistanceToSegment(gp + Vector3.up * 1.6f, camPos, chest));
-                        hide = gap < 0.45f || toCam < 0.7f;
+                        float gap = Mathf.Min(DistanceToSegment(gp + Vector3.up * 1.0f, camPos, target), DistanceToSegment(gp + Vector3.up * 1.6f, camPos, target));
+                        hide = gap < (inShot ? 0.35f : 0.45f) || toCam < (inShot ? 0.8f : 0.7f);
                     }
+                    else if (inShot && toCam < 0.8f) hide = true; // 카메라가 몸 속 · 바로 뒤
+                    bool foe = combatLive && (gp - foePos).sqrMagnitude < 0.25f; // 전투 화면이 찍는 상대는 숨기지 않는다
+                    if (!hide && !foe && toCam < 3f && LimbBlocks(g, camPos, target)) { hide = true; byLimbs++; }
                 }
                 if (hide == hiddenGuards.Contains(g)) continue;
                 if (!guardRenderers.TryGetValue(g, out var rs)) { rs = g.GetComponentsInChildren<Renderer>(); guardRenderers[g] = rs; }
@@ -1339,6 +1584,7 @@ namespace ShadowProtocol
                 }
                 if (hide) hiddenGuards.Add(g); else hiddenGuards.Remove(g);
             }
+            HiddenByLimbs = byLimbs;
         }
 
         void OnDestroy() { RestoreNearProps(); }

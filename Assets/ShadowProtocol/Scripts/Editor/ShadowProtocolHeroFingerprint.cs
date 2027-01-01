@@ -246,14 +246,27 @@ namespace ShadowProtocol.EditorTools
         /// <summary>실행판 전 문(주인공 + 경비): 통과(또는 건너뜀)면 true. 건너뛰기는 환경 변수나 건너뛰기 파일(한 번 쓰면 지움)로, 기록을 남긴다</summary>
         public static bool Gate(out string why)
         {
-            why = CheckAll(); if (why == null) { Debug.Log("[손 지문] 실행판 전 검사 통과: 구운 주인공 · 경비 손 메시가 지금 fbx 몸에서 나옴"); return true; }
+            why = CheckAll(); if (why == null) { Debug.Log("[손 지문] 실행판 전 검사 통과: 구운 주인공 · 경비 손 메시가 지금 fbx 몸에서 나옴"); WriteBuildResult("통과"); return true; }
             string reason = System.Environment.GetEnvironmentVariable(SkipEnv), how = "환경 변수 " + SkipEnv;
             if (string.IsNullOrEmpty(reason) && File.Exists(SkipFile)) { reason = File.ReadAllText(SkipFile).Trim(); if (reason.Length == 0) reason = "(이유 없음)"; how = "건너뛰기 파일 " + SkipFile; try { File.Delete(SkipFile); } catch { } }
             if (string.IsNullOrEmpty(reason)) return false;
             string line = $"{System.DateTime.Now:yyyy-MM-dd HH:mm:ss}\t건너뜀({how})\t이유: {reason}\t검사 결과: {why}";
             try { File.AppendAllText(SkipLog, line + "\n"); } catch { }
             Debug.LogWarning("[주인공 손 지문] 실행판 전 검사를 건너뜀 — " + line);
+            WriteBuildResult($"건너뜀({how}, 이유: {reason})");
             why = null; return true;
+        }
+
+        /// <summary>2026-12-28 A묶음 12번: 실행판 Player.log에 지문 검사 결과가 남지 않았다 → 결과를 Resources 글로 써 두고, 실행판의 HeroHands.Apply가 손 메시 적용 줄에 함께 적는다</summary>
+        public const string BuildResultAsset = "Assets/ShadowProtocol/Resources/HeroHands/fingerprint_build.txt";
+        static void WriteBuildResult(string result)
+        {
+            try
+            {
+                File.WriteAllText(BuildResultAsset, $"{result} · 검사 {System.DateTime.Now:yyyy-MM-dd HH:mm:ss} · 대상 주인공+경비 손 메시\n");
+                AssetDatabase.ImportAsset(BuildResultAsset, ImportAssetOptions.ForceSynchronousImport);
+            }
+            catch (System.Exception e) { Debug.LogWarning("[손 지문] 결과 글 쓰기 실패: " + e.Message); }
         }
 
         [MenuItem("ShadowProtocol/Hero Hand Fingerprint Check")]

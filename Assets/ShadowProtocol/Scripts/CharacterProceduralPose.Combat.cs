@@ -225,6 +225,9 @@ namespace ShadowProtocol
             // 거둘 때는 팔이 먼저 돌아오고 몸통은 1.6배 느리게 풀린다(따라가기: 친 쪽으로 실린 몸이 잠깐 남는다).
             float e0 = Mathf.SmoothStep(0f, 1f, w);
             bool rising = w >= punchPrevW - 1e-4f; punchPrevW = w;
+            if (rising && w < 0.999f && (!punchWasRising || !punchFromSet)) { punchFrom = rHand.position; punchFromSet = true; punchPeakT = -1f; } // 뻗기 시작한 손 자리(베는 방향의 출발점)
+            if (w >= 0.999f && punchPeakT < 0f) punchPeakT = Time.time; // 맞는 순간(맞음 확인을 기다리는 동안 w는 1에 붙들린다)
+            punchWasRising = rising;
             float torsoWant = rising ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(w / 0.7f)) : e0;
             punchTorsoE = Mathf.Clamp(torsoWant, punchTorsoE - dt / Mathf.Max(0.02f, S.punchRetract * 1.6f), punchTorsoE + dt / 0.04f);
             punchArmE = rising ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((w - 0.2f) / 0.8f)) : Mathf.Min(e0, punchArmE);
@@ -257,7 +260,23 @@ namespace ShadowProtocol
             if (eArm < 0.001f) return;
             // 주먹: 겨냥점까지. 팔꿈치는 아래·바깥(겨드랑이를 닫고 뻗는 직선 지르기)
             Vector3 pole = rLowerArm.position + (Vector3.down * 0.7f + right * 0.45f) * 0.4f;
-            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, pc.StrikePoint, pole, eArm);
+            // 2026-12-29 Fable 검사 「주인공 공격은 맞는 순간이 가장 느림」: 겨냥점을 멈출 자리로 써서 손이 맞는 순간 멈췄다.
+            // → IK 목표를 겨냥점을 지나는 선 위에서 움직인다: 뻗는 동안 겨냥점 앞 PunchPassBefore(m)에서 출발해 맞는 순간(w = 1) 겨냥점, 거둘 때 PunchPassAfter(m)만큼 지나 베고 나간다.
+            //    방향 = 출발한 손 → 겨냥점을 어깨 → 겨냥점 축에 수직인 면으로 눕힌 것(살갗을 베고 지나감) 85% + 깊이 15%. 타의 방향(1타 올려 베기 등)은 클립 그대로다.
+            Vector3 aimP = pc.StrikePoint;
+            if (punchFromSet && !PunchPassOff)
+            {
+                Vector3 n = aimP - rUpperArm.position, d = aimP - punchFrom;
+                if (n.sqrMagnitude > 1e-6f && d.sqrMagnitude > 1e-6f)
+                {
+                    Vector3 tan = Vector3.ProjectOnPlane(d, n.normalized);
+                    Vector3 dir = tan.sqrMagnitude > 1e-4f ? (tan.normalized * 0.85f + n.normalized * 0.15f).normalized : d.normalized;
+                    // 맞은 뒤는 w가 아니라 흐른 시간으로 지나간다: w는 맞음 확인 동안 1에 머물러 손이 겨냥점에 멈췄다(2026-12-29 시험 맞는 프레임 1.2~2.5m/s)
+                    float pass = punchPeakT >= 0f ? PunchPassAfter * Mathf.Clamp01((Time.time - punchPeakT) / PunchPassTime) : -PunchPassBefore * (1f - w);
+                    aimP += dir * pass;
+                }
+            }
+            TwoBoneIKBlend(rUpperArm, rLowerArm, rHand, aimP, pole, eArm);
             punchArmW = eArm;
             // 손목 곧게: 손등(손목→가운뎃손가락 첫 마디)이 아래팔과 한 줄이 되게
             // 2026-12-26: 굽힘 · 꺾임만 곧게 펴고 아래팔 비틀림은 그대로 두던 것을, 비틀림도 사람 한계(엎침 · 뒤침 85도) 안에 둔다
@@ -282,6 +301,11 @@ namespace ShadowProtocol
         // 차례로 팔을 만지는데 손목은 「아래팔과 손 사이 100도」 한 가지만 막고 있었다 → 지킴이 뒤(실행 순서 946, 칼날 마무리 950 앞)에
         // 두 손목의 굽힘 · 젖힘 / 엄지 쪽 · 새끼 쪽 꺾임 / 아래팔 비틀림을 ArmJoints 한계 안으로 되돌린다. 손가락은 건드리지 않는다. 등 뒤 암살 · 마무리 찌르기(stabAimOn) 중에는 쉬고 0.2초에 걸쳐 들고 난다.
         float punchPrevW, punchTorsoE, punchArmE;
+        Vector3 punchFrom; bool punchFromSet, punchWasRising;
+        /// <summary>2026-12-29: 겨냥점 앞에서 출발하는 거리 · 지나 베고 나가는 거리(m). PunchPassOff = 시험용 끔(예전처럼 겨냥점에 멈춤)</summary>
+        public static float PunchPassBefore = 0.12f, PunchPassAfter = 0.20f, PunchPassTime = 0.08f;
+        float punchPeakT = -1f;
+        public static bool PunchPassOff;
         ArmJoints pArmR, pArmL; bool pArmsLooked; float wristLateW;
         bool PlayerArms()
         {

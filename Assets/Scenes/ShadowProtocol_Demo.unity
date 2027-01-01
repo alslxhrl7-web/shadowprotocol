@@ -10923,6 +10923,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -25996,6 +26002,7 @@ MonoBehaviour:
   hintNoise: 5
   hintTimePenalty: 20
   screen: {fileID: 1737702931236953372}
+  maxHints: 2
 --- !u!1 &293115956
 GameObject:
   m_ObjectHideFlags: 0
@@ -30110,12 +30117,16 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 46bb669ebac86574cb39a5b60c21ccdf, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShadowProtocol.GoalZone
+  radius: 1.5
+  puzzleId: Puzzle
+  puzzleLabel: "\uD37C\uC990"
   visual: {fileID: 725283241}
   glow: {fileID: 1038179770}
   player: {fileID: 2068573205}
   spinSpeed: 10
   bobHeight: 0
   reachRadius: 1.1
+  autoReach: 0
 --- !u!65 &328455584
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -63992,6 +64003,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -153495,6 +153512,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -159211,6 +159234,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -165501,6 +165530,7 @@ MonoBehaviour:
   playerFadeStart: 1.2
   playerFadeMinAlpha: 0.2
   playerHideDistance: 0.42
+  playerFullFadeDistance: 0.8
   maxLookDown: 55
   frameBottom: -0.72
   frameTop: 0.12
@@ -169130,6 +169160,7 @@ MonoBehaviour:
   hintNoise: 5
   hintTimePenalty: 20
   screen: {fileID: 4596735750426692236}
+  maxHints: 2
 --- !u!1001 &1862073200
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -170803,6 +170834,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -183880,6 +183917,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -183942,6 +183985,7 @@ MonoBehaviour:
   robeYawFull: 300
   robeFrequency: 2.2
   robeDamping: 0.4
+  robeSitSmooth: 0.15
 --- !u!114 &2038854215
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -184373,6 +184417,12 @@ MonoBehaviour:
   playerLook: 1
   lookGuardRange: 11
   lookMaxYaw: 50
+  combatGaze: 1
+  gazeSlackDown: 6
+  gazeSlackUp: 10
+  gazeMaxLift: 45
+  gazeMaxDrop: 45
+  gazeRange: 4
   maxHeadTilt: 32
   headYawKnee: 45
   headYawMax: 58
@@ -187078,6 +187128,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ccae3933b6014034f8dc3486646c851e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShadowProtocol.ParkourController
+  stepUpMax: 0.75
+  mantleMax: 2.1
+  hangMax: 2.65
+  maxTopAboveFloor: 3.2
+  minStandDepth: 0.6
+  maxTopSlope: 20
+  faceReach: 1.1
+  maxDropDown: 3.5
+  climbInvisible: 0
   vaultCheckDistance: 1.1
   minVaultHeight: 0.45
   maxVaultHeight: 1.25

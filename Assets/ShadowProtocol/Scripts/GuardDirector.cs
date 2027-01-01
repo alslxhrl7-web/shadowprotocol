@@ -551,10 +551,40 @@ namespace ShadowProtocol
 
         public static string ZoneName(Vector3 p)
         {
-            if (p.y > 2.4f) return "캣워크";
+            if (p.y > 2.4f && OnCatwalk(p)) return "캣워크";
             if (p.x < -15.5f) return p.z < 0f ? "야드 남쪽" : "야드 북쪽";
             if (p.z > 11.5f) return p.x > 5.5f ? "서버실" : "사무동";
             return p.x < 0f ? "메인 홀 서쪽" : "메인 홀 동쪽";
+        }
+
+        static readonly List<Bounds> catwalkBounds = new List<Bounds>();
+        static UnityEngine.SceneManagement.Scene catwalkScene;
+        static bool catwalkFound;
+
+        /// <summary>
+        /// 2026-12-29 B2 「야드 컨테이너(2.59m) 위에서 들키면 무전이 『캣워크』」: 높이(2.4m)만 보지 않고, 씬 Level/Catwalk 충돌체(데크 · 경사로 · 난간,
+        /// 데크 y 3.2 · x −14~15 · z −11~−9.2) 가까이(수평 0.6m 안, 윗면 + 2.3m 안)일 때만 캣워크로 친다. 컨테이너 · 선반 위는 아래 구역 이름(야드 남쪽 등).
+        /// Level/Catwalk가 없는 씬에서는 캣워크로 치지 않는다. 씬이 바뀌면 다시 찾는다
+        /// </summary>
+        static bool OnCatwalk(Vector3 p)
+        {
+            var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (!catwalkFound || sc != catwalkScene)
+            {
+                catwalkScene = sc; catwalkFound = true;
+                catwalkBounds.Clear();
+                var cw = GameObject.Find("Level/Catwalk");
+                if (cw != null)
+                    foreach (var c in cw.GetComponentsInChildren<Collider>(true))
+                        if (c != null && !c.isTrigger) catwalkBounds.Add(c.bounds);
+            }
+            for (int i = 0; i < catwalkBounds.Count; i++)
+            {
+                Bounds b = catwalkBounds[i];
+                if (p.x > b.min.x - 0.6f && p.x < b.max.x + 0.6f && p.z > b.min.z - 0.6f && p.z < b.max.z + 0.6f
+                    && p.y > b.min.y - 0.3f && p.y < b.max.y + 2.3f) return true;
+            }
+            return false;
         }
     }
 }

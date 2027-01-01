@@ -21,7 +21,7 @@ namespace ShadowProtocol.EditorTools
         /// <summary>[InitializeOnLoad] 형식은 생성자를 다시 부르면 편집기 이벤트가 겹치므로, 불러온 직후의 단순 값만 적어 두었다가 되돌린다</summary>
         static readonly Dictionary<FieldInfo, object> loaded = new Dictionary<FieldInfo, object>();
 
-        static bool Ours(Assembly a) { string n = a.GetName().Name; return n == "Assembly-CSharp" || n == "Assembly-CSharp-Editor"; }
+        static bool Ours(Assembly a) { string n; try { n = a.GetName().Name; } catch { return false; } return n == "Assembly-CSharp" || n == "Assembly-CSharp-Editor"; } // 2026-12-29: 경로에 한글이 든 임시 어셈블리에서 GetName이 예외를 던져 초기화가 통째로 멈췄다(3회) → 그런 어셈블리는 건너뜀
         static IEnumerable<Type> Types() => AppDomain.CurrentDomain.GetAssemblies().Where(Ours).SelectMany(a => a.GetTypes())
             .Where(t => t != typeof(ShadowProtocolPlayReset) && !t.IsEnum && !t.IsInterface && !t.ContainsGenericParameters && !t.IsDefined(typeof(CompilerGeneratedAttribute), false) && t.DeclaringType != typeof(ShadowProtocolPlayReset));
         static Type Root(Type t) { while (t.DeclaringType != null) t = t.DeclaringType; return t; }

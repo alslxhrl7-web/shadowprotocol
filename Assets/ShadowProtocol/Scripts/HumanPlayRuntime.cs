@@ -211,8 +211,9 @@ namespace ShadowProtocol
                     else { float s = F(a, 1, 0.5f); pc.VirtualBlock = true; blockUntil = Now + s; After(s); }
                     break;
                 case "dodge": // Space: 전투 중엔 구르기, 밖에서는 뛰어넘기(실제 판과 같다)
-                    if (pc != null) pc.VirtualDodge = true;
-                    if (pc == null || !pc.InCombat) { var pk = p.GetComponent<ParkourController>(); if (pk != null) pk.TryAction(); }
+                    // 2026-12-29 C1: 전투 밖 Space는 파쿠르에만 쓴다(예전엔 구르기 입력도 함께 넣어 남아 있다가 첫 피격 순간 굴렀다. PlayerCombat도 쓰이지 않은 누름을 지운다)
+                    if (pc != null && pc.InCombat) pc.VirtualDodge = true;
+                    else { var pk = p.GetComponent<ParkourController>(); if (pk != null) pk.TryAction(); }
                     After(0.1f, 2);
                     break;
                 case "e": // E: 숨통 끊기(전투) · 암살/덮치기 · 퍼즐 물건

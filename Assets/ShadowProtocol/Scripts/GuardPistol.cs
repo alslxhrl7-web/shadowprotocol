@@ -36,11 +36,18 @@ namespace ShadowProtocol
         }
         /// <summary>받침 손(오른손): 두 손 겨눔. 손가락 순서는 왼손과 같다</summary>
         Transform upperArm2, lowerArm2, hand2; Transform[] fingers2; Vector3[] fingerHome2; float supShape;
+        // 2026-12-29 7차(Fable 검사 6번 「권총 손목 새끼 쪽 51~59도」, after3 shots_log: 받침 오른손 젖힘 35~44 · 새끼 쪽 51~59도, 사람 한계 35도):
+        //  받침 손은 총에 붙인 회전 그대로인데 팔꿈치 방향이 「아래 + 오른쪽 0.15」로 고정이라 아래팔이 손과 어긋났다 →
+        //  손 자리 · 회전은 그대로 두고, 팔꿈치 원 위(±SupportElbowRange도)에서 손목 세 축이 한계를 가장 덜 넘는 방향을 고른다
+        public static bool SupportElbowFit = true; public static float SupportElbowRange = 75f, SupportDrop = 0.015f, SupportRoll = 12f; float supRoll;
+        ArmJoints supArm; float supPoleAng; public string SupportWrist { get; private set; } = "";
         /// <summary>시험용: 받침 손이 총을 감싼 정도</summary>
         public float Support { get; private set; }
         GameObject gun; Transform muzzle;
         Light flash; LineRenderer tracer;
-        float aim, nextShot, flashT, blend, kick, closeInUntil;
+        float aim, nextShot, flashT, blend, kick, closeInUntil, closeInStart;
+        /// <summary>2026-12-28: 겨누기를 그만두고 다가올 때, 남은 길이 이 거리(m) 넘으면 CloseInMax초까지 계속 걷는다</summary>
+        const float CloseInLeft = 4f, CloseInMax = 8f;
 
         /// <summary>시험용: 지금까지 쏜 수 · 맞힌 수</summary>
         public static int Shots, Hits;
@@ -120,12 +127,15 @@ namespace ShadowProtocol
             foreach (var r in body.GetComponentsInChildren<Renderer>()) { r.gameObject.layer = gun.layer; r.renderingLayerMask = GunLightLayer; }
             muzzle = new GameObject("Muzzle").transform; muzzle.SetParent(body.transform, false); muzzle.localPosition = MuzzlePos;
             flash = muzzle.gameObject.AddComponent<Light>();
-            flash.type = LightType.Point; flash.color = new Color(1f, 0.78f, 0.45f); flash.range = 3.5f; flash.intensity = 0f; flash.shadows = LightShadows.None;
+            flash.type = LightType.Point; flash.color = new Color(1f, 0.78f, 0.45f); flash.range = 2.5f; flash.intensity = 0f; flash.shadows = LightShadows.None; // 2026-12-28 A묶음 9번 (337_1): 범위 3.5 → 2.5
             // 섬광은 기본(0) + 2 레이어를 비춰 발사 순간 총도 번쩍이게(검토 9 · 11차)
             flash.renderingLayerMask = 1 | GunLightLayerInt;
             var fhd = flash.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
             if (fhd == null) fhd = flash.gameObject.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
             fhd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)(1 | GunLightLayerInt);
+            // 2026-12-28 A묶음 9번 (337_1 「총구 빛이 안개에 번져 화면 절반을 하얗게 덮음」): 섬광이 체적 안개를 비추지 않게. 단위는 예전 그대로 두고(바꾸면 밝기가 수십 배 달라질 수 있음) 기록만 남긴다
+            fhd.affectsVolumetric = false;
+            if (!flashUnitLogged) { flashUnitLogged = true; Debug.Log($"[ShadowProtocol] 권총 총구 섬광: 단위 {flash.lightUnit}, 세기 {MuzzleFlashIntensity}, 범위 {flash.range} m, 체적 안개 비춤 끔"); }
             // 총 전용 보조광 둘: 총 양옆 위에서 비춰 옆면 · 윗면이 읽히게. 레이어 2만 → 경비 몸 · 주변은 안 비춤
             foreach (float sx in new[] { -1f, 1f, 0f }) // 0 = 윗면
             {
@@ -144,7 +154,8 @@ namespace ShadowProtocol
             GunInfo = "콤팩트 9mm 모델(손 · 권총집 같은 모델)";
         }
         static Material tracerMat; static GameObject pistolPrefab;
-        const float MuzzleFlashIntensity = 5000f;
+        const float MuzzleFlashIntensity = 1500f; // 2026-12-28 A묶음 9번: 5000 → 1500
+        static bool flashUnitLogged;
         const float GunKeyCandela = 2.5f; // 자동 노출이라 밝은 곳에선 거의 검게(밝은 배경에 실루엣), 어두운 곳에선 짙은 회색 면이 드러남(사진으로 1.2 · 4 · 30 · 350cd 비교)
         const uint GunLightLayer = 1u << 2; const int GunLightLayerInt = 1 << 2; // 조명 레이어 2: 총 전용(다른 곳에서 안 씀)
 
@@ -160,9 +171,14 @@ namespace ShadowProtocol
             float d = Vector3.Distance(transform.position, pc.transform.position);
             // 2026-12-25 Fable 평가 「경보 100%인데 4m 앞 경비가 20초 안 다가옴」: 겨누는 중 유지 거리 3.5m 때문에 4m 앞에서 서서 겨누기만 했다
             // → 유지는 4.5m까지, 그리고 6초 넘게 겨눴는데 8m 안이면 총을 넣고 3초 동안 다가온다(근접전으로)
+            // 2026-12-28 Fable 10차 335_1: 다가오는 3초가 끝나도 남은 길이 CloseInLeft m 넘게 남았으면 CloseInMax초까지 계속 걷는다(돌아오는 길 중간에 다시 서서 겨누지 않게)
             if (Time.time < closeInUntil) return false;
+            if (closeInStart > 0f && Time.time < closeInStart + CloseInMax && agent != null && agent.isOnNavMesh && !agent.pathPending && agent.remainingDistance > CloseInLeft) return false;
+            closeInStart = 0f;
+            // 2026-12-28 Fable 10차 335_1 「8m 옆 출입문을 두고 울타리 너머에서 쳐다보며 총만 쏨」: 사이가 막혔어도 걸어서 돌아오는 길이 있으면(GuardAI.DetourWalk) 겨누지 않고 그 길로 온다
+            if (guard.DetourWalk) return false;
             // 2026-12-26 Fable 4차 9번 「경보 100%인데 10m 경비가 10초 넘게 안 다가옴」: 8m 밖이면 4초만 겨누고 다가온다(8m 안은 예전대로 6초)
-            if (aim > (d < 8f ? 6f : 4f)) { closeInUntil = Time.time + 3f; return false; }
+            if (aim > (d < 8f ? 6f : 4f)) { closeInUntil = Time.time + 3f; closeInStart = Time.time; return false; }
             // 2026-12-27 Fable 9차 2번 「경비 2명이 문틀에 겹쳐 들어오지 않고 멀리서 총만 쏨」(본판/밤1/48): 1.5m 안에 먼저 겨눈 동료가 있으면 나는 총을 넣고 다가온다(한 무리에 총은 하나)
             if (aim <= 0f)
                 foreach (var o in All)
@@ -191,7 +207,8 @@ namespace ShadowProtocol
             if (f.sqrMagnitude > 0.01f) transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(f), 360f * Time.deltaTime);
             if (agent != null && agent.isOnNavMesh) agent.isStopped = true;
             aim += Time.deltaTime;
-            if (aim >= AimTime && Time.time >= nextShot && GuardCombat.TurnFree) Fire(target); // 2026-12-26 Fable 4차 1번: 봉 경비와 차례를 나눈다
+            // 2026-12-28 「경비가 쏘게」: 총구 → 가슴 사이가 벽 · 바닥판 · 상자 모서리에 가리면 쏘지 않고 겨눈 채 기다린다(예전엔 쏘고 빗나감). 철망 경계(Bound_)는 지나간다
+            if (aim >= AimTime && Time.time >= nextShot && GuardCombat.TurnFree && muzzle != null && PlayerCombat.Instance != null && ShotClear(muzzle.position, target, PlayerCombat.Instance, transform)) Fire(target); // 2026-12-26 Fable 4차 1번: 봉 경비와 차례를 나눈다
         }
 
         void Fire(Vector3 target)
@@ -263,9 +280,10 @@ namespace ShadowProtocol
 
         void LateUpdate()
         {
-            if (blend <= 0.01f || upperArm == null || lowerArm == null || hand == null || gun == null || guard.IsKnockedOut) { OpenHand(); return; }
+            if (blend <= 0.01f || upperArm == null || lowerArm == null || hand == null || gun == null || guard.IsKnockedOut) { LookUpUnarmed(); OpenHand(); return; }
             var pc = PlayerCombat.Instance;
             if (pc == null) return;
+            aimUp = Mathf.MoveTowards(aimUp, UpAngle(pc), AimUpRate * Time.deltaTime); // 2026-12-28 파쿠르 「경비가 쏘게」: 위 주인공을 올려다보며 겨눈다
             float w = Mathf.SmoothStep(0f, 1f, blend / ReachEnd), e = Mathf.SmoothStep(0f, 1f, (blend - ReachEnd) / (1f - ReachEnd));
             Stance(e); TurnBody(w, e); if (gear == null) gear = GetComponent<GuardGear>(); if (gear != null) gear.HoldLow(w);
             Vector3 target = pc.transform.position + Vector3.up * 1.2f, sh = upperArm.position;
@@ -353,13 +371,36 @@ namespace ShadowProtocol
 
         /// <summary>상체: 잡을 때 왼쪽 어깨를 뒤로, 겨눌 때 왼쪽 어깨를 앞으로 틀고 살짝 숙인다. 머리는 앞을 보며 총 쪽으로 기운다</summary>
         Transform[] clav; Quaternion[] clavSet, clavBase; const float ClavForward = 27f, ClavUp = 7f, ClavBack = 16f, ClavDown = 9f;
+        /// <summary>2026-12-28 올려다보며 겨누기: 각 상한(°) · 따라가는 빠르기(°/초) · 가슴이 맡는 몫(최대 ChestUpMax°, 척추 펴기 한계 약 30°) · 머리가 맡는 몫(나머지는 눈)</summary>
+        public const float AimUpMax = 70f, AimUpRate = 120f, ChestUpShare = 0.4f, ChestUpMax = 28f, HeadUpShare = 0.75f;
+        float aimUp;
+        /// <summary>시험용: 지금 올려다보는 각(°)</summary>
+        public float AimUp => aimUp;
+
+        /// <summary>눈 → 목표(주인공 발 + 1.2m)를 올려다보는 각(0 ~ AimUpMax°)</summary>
+        float UpAngle(PlayerCombat pc)
+        {
+            Vector3 tg = pc.transform.position + Vector3.up * 1.2f, ey = head != null ? head.position : transform.position + Vector3.up * 1.62f;
+            float hz = new Vector2(tg.x - ey.x, tg.z - ey.z).magnitude;
+            return Mathf.Clamp(Mathf.Atan2(tg.y - ey.y, Mathf.Max(hz, 0.3f)) * Mathf.Rad2Deg, 0f, AimUpMax);
+        }
+
+        /// <summary>2026-12-28: 총을 뽑기 전 — 주인공이 보이는 동안(의심이 오르는 중 · 경보 직후) 고개를 든다(머리 HeadUpShare · θ, 초당 AimUpRate°). 이 스크립트(970)가 경비 머리를 마지막에 돌린다</summary>
+        void LookUpUnarmed()
+        {
+            var pc = PlayerCombat.Instance;
+            bool look = pc != null && guard != null && !guard.IsKnockedOut && guard.CanSeePlayer && (guard.Suspicion > 0f || guard.State == GuardState.Alert);
+            aimUp = Mathf.MoveTowards(aimUp, look ? UpAngle(pc) : 0f, AimUpRate * Time.deltaTime);
+            if (aimUp > 0.01f && head != null && !guard.IsKnockedOut) head.rotation = Quaternion.AngleAxis(-aimUp * HeadUpShare, transform.right) * head.rotation;
+        }
+
         void TurnBody(float w, float e)
         {
             if (chest == null) return;
             if (chest.localRotation == chestSet) chest.localRotation = chestBase; // 애니메이션이 이번 프레임에 안 돌았으면 겹쳐 틀지 않는다
             chestBase = chest.localRotation;
             Quaternion hr = head != null ? head.rotation : Quaternion.identity;
-            chest.rotation = Quaternion.AngleAxis(Mathf.Lerp(-26f * w, -4f, e), Vector3.up) * Quaternion.AngleAxis(Mathf.Lerp(22f * w, grip != null && grip.name.StartsWith("감독관") ? 20f : 19f, e), transform.right) * Quaternion.AngleAxis(13f * w * (1f - e), transform.forward) * chest.rotation; // 잡을 때 권총집 쪽으로 기운다
+            chest.rotation = Quaternion.AngleAxis(Mathf.Lerp(-26f * w, -4f, e), Vector3.up) * Quaternion.AngleAxis(Mathf.Lerp(22f * w, grip != null && grip.name.StartsWith("감독관") ? 20f : 19f, e) - Mathf.Min(aimUp * ChestUpShare, ChestUpMax) * e, transform.right) * Quaternion.AngleAxis(13f * w * (1f - e), transform.forward) * chest.rotation; // 잡을 때 권총집 쪽으로 기운다
             chestSet = chest.localRotation;
             // 겨눌 때 두 어깨를 앞 · 위로 내민다(실제 사격 자세 기준 사진): 받침 팔꿈치를 굽혀 내려도 총이 몸 쪽으로 물러나지 않는다. 총을 잡고 봉을 꽂는 동안은 뒤 · 아래로 돌려 위팔만 꺾이지 않게(소매 부풂 방지)
             if (clav == null) { clav = new[] { anim.GetBoneTransform(HumanBodyBones.LeftShoulder), anim.GetBoneTransform(HumanBodyBones.RightShoulder) }; clavSet = new Quaternion[2]; clavBase = new Quaternion[2]; }
@@ -369,7 +410,7 @@ namespace ShadowProtocol
                 clavBase[i] = clav[i].localRotation; float sd = i == 0 ? 1f : -1f;
                 clav[i].rotation = Quaternion.AngleAxis((ClavForward * e - ClavBack * w * (1f - e)) * sd, Vector3.up) * Quaternion.AngleAxis((ClavDown * w * (1f - e) - ClavUp * e) * sd, transform.forward) * clav[i].rotation; clavSet[i] = clav[i].localRotation;
             }
-            if (head != null) head.rotation = Quaternion.AngleAxis(-16f * w * (1f - e), Vector3.up) * Quaternion.AngleAxis(15f * w * (1f - e), transform.right) * Quaternion.AngleAxis(6f * e, transform.forward) * Quaternion.AngleAxis(-HipLean * stance, transform.right) * hr; // 잡는 동안 시선이 잠깐 권총집 쪽으로 내려간다
+            if (head != null) head.rotation = Quaternion.AngleAxis(-16f * w * (1f - e), Vector3.up) * Quaternion.AngleAxis(15f * w * (1f - e) - aimUp * HeadUpShare, transform.right) * Quaternion.AngleAxis(6f * e, transform.forward) * Quaternion.AngleAxis(-HipLean * stance, transform.right) * hr; // 잡는 동안 시선이 잠깐 권총집 쪽으로 내려간다
         }
 
         /// <summary>총 조명을 보는 거리에 맞춘다: 가까이는 1배, 멀리서는 총 윤곽이 어둠에 묻히지 않게 5배. 시험 사진은 사진 카메라 거리로 다시 부른다</summary>
@@ -388,8 +429,55 @@ namespace ShadowProtocol
             Quaternion hq = gun.transform.rotation * Quaternion.Inverse(grip.supRot), from = hand2.rotation; Vector3 wr = gun.transform.position - hq * grip.supPos;
             // 허리에서 총까지 몸 앞으로 살짝 휘어 올라온다
             Vector3 p0 = hand2.position, c = Vector3.Lerp(p0, wr, 0.5f) + transform.forward * 0.06f - Vector3.up * 0.05f;
-            BendArm(upperArm2, lowerArm2, hand2, Vector3.Lerp(Vector3.Lerp(p0, c, r), Vector3.Lerp(c, wr, r), r), Vector3.down + transform.right * 0.15f);
-            hand2.rotation = Quaternion.Slerp(from, hq, Mathf.SmoothStep(0f, 1f, r * 1.4f)); ShareTwist(upperArm2, lowerArm2, hand2, r);
+            Vector3 tgt = Vector3.Lerp(Vector3.Lerp(p0, c, r), Vector3.Lerp(c, wr, r), r), pole = Vector3.down + transform.right * 0.15f;
+            Quaternion hrot = Quaternion.Slerp(from, hq, Mathf.SmoothStep(0f, 1f, r * 1.4f));
+            if (SupportElbowFit && r > 0.05f)
+            {
+                if (supArm == null) supArm = ArmJoints.Build(anim, true);
+                if (supArm != null)
+                {
+                    Vector3 dd = (tgt - upperArm2.position).normalized, b0 = Vector3.ProjectOnPlane(pole, dd).normalized;
+                    if (gear != null && gear.SupportHanded)
+                    {   // 8차 3번: 조끼만 새 찾기
+                        Quaternion u0 = upperArm2.rotation, l0 = lowerArm2.rotation; float best = 0f, bestRoll = 0f, bc = float.MaxValue;
+                        // 8차 3번(Fable 7차: 받침 손목 새끼 쪽 41 · 뒤침 84 · 젖힘 50 → 30 · 70 · 40 이하): 손을 1.5cm 내리고, 팔꿈치 돌림과 총열 축 손 굴림(±12도)을 함께 찾는다
+                        bool v8 = gear != null && gear.SupportHanded; float rollR = v8 ? SupportRoll : 0f; // 17:07 after5: 중무장에도 쓰니 받침손이 총 아래로 비틀림(팔꿈치 −75 · 굴림 −12 둘 다 끝) → 조끼만
+                        Vector3 bar = muzzle != null ? muzzle.parent.forward : gun.transform.forward; Vector3 tgtD = tgt - Vector3.up * ((v8 ? SupportDrop : 0f) * r);
+                        for (float roll = -rollR; roll <= rollR + 0.01f; roll += Mathf.Max(0.5f, rollR * 0.5f))
+                        {
+                            Quaternion hqR = Quaternion.AngleAxis(roll, bar) * hq; Quaternion hrR = Quaternion.Slerp(from, hqR, Mathf.SmoothStep(0f, 1f, r * 1.4f)); Vector3 tR = tgtD + (gun.transform.position - hqR * grip.supPos - wr) * r;
+                            Vector3 ddR = (tR - upperArm2.position).normalized, bR = Vector3.ProjectOnPlane(pole, ddR).normalized;
+                            for (float ang = -SupportElbowRange; ang <= SupportElbowRange + 0.01f; ang += 7.5f)
+                            {
+                                BendArm(upperArm2, lowerArm2, hand2, tR, Quaternion.AngleAxis(ang, ddR) * bR);
+                                if (supArm.Measure(hrR, out ArmJoints.Angles A)) { float ex = Mathf.Max(0f, A.flex - 40f) + Mathf.Max(0f, -A.flex - 40f) + Mathf.Max(0f, A.dev - 30f) + Mathf.Max(0f, -A.dev - 20f) + Mathf.Max(0f, Mathf.Abs(A.pron) - 70f); float cf = A.flex / 40f, cd = A.dev / (A.dev >= 0f ? 30f : 20f), cp = A.pron / 70f; float cst = v8 ? A.Excess * 10f + ex * 5f + (cf * cf + cd * cd + cp * cp) * 10f + Mathf.Abs(ang) * 0.01f + Mathf.Abs(roll) * 0.05f : A.Excess * 5f + (Mathf.Pow(A.flex / (A.flex >= 0f ? ArmJoints.FlexMax : ArmJoints.ExtMax), 2f) + Mathf.Pow(A.dev / (A.dev >= 0f ? ArmJoints.UlnarMax : ArmJoints.RadialMax), 2f) + Mathf.Pow(A.pron / ArmJoints.TwistMax, 2f)) * 10f + Mathf.Abs(ang) * 0.01f; /* 중무장: 7차 2판 비용과 같은 식 */ if (cst < bc) { bc = cst; best = ang; bestRoll = roll; } }
+                                upperArm2.rotation = u0; lowerArm2.rotation = l0;
+                            }
+                        }
+                        supPoleAng = Mathf.MoveTowardsAngle(supPoleAng, best * r, 360f * Time.deltaTime); // 한 프레임에 튀지 않게
+                        supRoll = Mathf.MoveTowards(supRoll, bestRoll * r, 120f * Time.deltaTime);
+                        hq = Quaternion.AngleAxis(supRoll, bar) * hq; Vector3 wr2 = gun.transform.position - hq * grip.supPos; tgt = tgtD + (wr2 - wr) * r; wr = wr2;
+                        hrot = Quaternion.Slerp(from, hq, Mathf.SmoothStep(0f, 1f, r * 1.4f));
+                        dd = (tgt - upperArm2.position).normalized; b0 = Vector3.ProjectOnPlane(pole, dd).normalized;
+                        pole = Quaternion.AngleAxis(supPoleAng, dd) * b0;
+                    }
+                    else
+                    {   // 9차: 중무장은 7차판(16:04:45) 줄 그대로 — 8차가 중무장 받침손을 총 아래로 비틀었다(after5/중무장_권총조준)
+                        Quaternion u0 = upperArm2.rotation, l0 = lowerArm2.rotation; float best = 0f, bc = float.MaxValue;
+                        for (float ang = -SupportElbowRange; ang <= SupportElbowRange + 0.01f; ang += 7.5f)
+                        {
+                            BendArm(upperArm2, lowerArm2, hand2, tgt, Quaternion.AngleAxis(ang, dd) * b0);
+                            if (supArm.Measure(hrot, out ArmJoints.Angles A)) { float cf = A.flex / (A.flex >= 0f ? ArmJoints.FlexMax : ArmJoints.ExtMax), cd = A.dev / (A.dev >= 0f ? ArmJoints.UlnarMax : ArmJoints.RadialMax), cp = A.pron / ArmJoints.TwistMax; float cst = A.Excess * 5f + (cf * cf + cd * cd + cp * cp) * 10f + Mathf.Abs(ang) * 0.01f; /* 2판: 초과만 줄이면 뒤침 83도로 몰렸다(after4/시험/조끼_권총조준) */ if (cst < bc) { bc = cst; best = ang; } }
+                            upperArm2.rotation = u0; lowerArm2.rotation = l0;
+                        }
+                        supPoleAng = Mathf.MoveTowardsAngle(supPoleAng, best * r, 360f * Time.deltaTime); // 한 프레임에 튀지 않게
+                        pole = Quaternion.AngleAxis(supPoleAng, dd) * b0;
+                    }
+                }
+            }
+            BendArm(upperArm2, lowerArm2, hand2, tgt, pole);
+            hand2.rotation = hrot; ShareTwist(upperArm2, lowerArm2, hand2, r);
+            if (supArm != null && supArm.Measure(out ArmJoints.Angles Aw)) SupportWrist = $"받침 손목 {Aw} 팔꿈치 돌림 {supPoleAng:0}도 손 굴림 {supRoll:0}도 내림 {(gear != null && gear.SupportHanded ? SupportDrop * 100f : 0f):0.0}cm";
             for (int i = 0; i < fingers2.Length; i++)
             {
                 Vector3 home = fingers2[i].parent.TransformPoint(fingerHome2[i]);

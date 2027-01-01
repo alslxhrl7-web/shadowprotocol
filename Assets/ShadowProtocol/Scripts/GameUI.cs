@@ -48,6 +48,7 @@ namespace ShadowProtocol
         CanvasGroup bannerGroup, radioGroup, tutorialGroup, storyGroup;
         // 2026-12-26 Fable 5차 2번 「숨통 끊기 입력 시간을 줄어드는 막대로」 · 10번 「따라오는 경비가 있을 때 화면 경고」
         GameObject finBar; RectTransform finFillRt; Text behindWarn, hurtDir;
+        Image behindWarnBg; // 2026-12-29 뒤 경고 글자가 인물 위에 떠 읽기 어려움
         const float FinBarWidth = 260f, BehindWarnRange = 10f;
         RectTransform storyRt;
         Text storyTitle, storyBody, resultStory;
@@ -460,6 +461,18 @@ namespace ShadowProtocol
                     frag += $" <color=#{PuzzleState.ColorHex[c]}>{PuzzleState.Icons[c]}{(PuzzleState.NotesRead.Contains(c) ? PuzzleState.DigitOf(c).ToString() : "?")}</color>";
                 frag += "</size>";
             }
+            // 2026-12-28 A묶음 3번 (275_2): 키패드를 한 번 열어 본 뒤에는 아직 안 읽은 조각 자리와 거리를 적는다(고스트 비전으로도 빛난다 — StealthSkills)
+            if (KeypadPanel.SeenThisRun && !gm.HasData && Chapters.ChapterRunner.IsFinal && player != null && PuzzleState.NotesRead.Count < 4)
+            {
+                string left = "";
+                foreach (var pi in PuzzleInteractable.All)
+                {
+                    if (!(pi is CodeNote cn) || cn.IsRead || !cn.Available) continue;
+                    Vector3 dd = cn.transform.position - player.transform.position; dd.y = 0f;
+                    left += (left.Length > 0 ? " · " : "") + $"<color=#{PuzzleState.ColorHex[cn.color]}>◇ {cn.place} {dd.magnitude:0}m</color>";
+                }
+                if (left.Length > 0) frag += (frag.Length > 0 ? "" : "\n") + "\n<size=22>남은 조각: " + left + "  <color=#A0A0A0>(Q 고스트 비전으로 빛남)</color></size>";
+            }
             // 2026-12-22: 「현재 목표」 머리글을 빼고, 문구 앞의 「목표: · 복귀: · 탈출:」만 색으로 띄운다(글 수 줄이기)
             string goal = gm.CurrentObjective;
             int colon = goal.IndexOf(": ");
@@ -570,7 +583,7 @@ namespace ShadowProtocol
                     bool showDodge = pc.InCombat && pc.DodgeStamina01 < 0.999f;
                     dodgeFill.gameObject.SetActive(showDodge); dodgeBack.gameObject.SetActive(showDodge);
                     float ds = pc.DodgeStamina01;
-                    dodgeFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * ds, 4f);
+                    dodgeFill.rectTransform.sizeDelta = new Vector2(HpBarWidth * ds, 3f);
                     dodgeFill.color = ds < CombatSettings.Current.dodgeStaminaCost - 0.001f ? new Color(1f, 0.45f, 0.3f) : new Color(0.75f, 1f, 0.7f);
                 }
             }
@@ -592,10 +605,11 @@ namespace ShadowProtocol
 
             if (storyTimer > 0f && !missionUp) storyTimer -= dt;
             storyGroup.alpha = missionUp ? 0f : Mathf.Clamp01(storyTimer / 0.8f);
+            storyRt.anchoredPosition = new Vector2(16f, -TopUnderBanner(storyRt.sizeDelta.x));
             // 9차 8번: 이야기 카드 · 할 일 카드를 왼쪽 위로 옮겼으니, 같은 자리의 도움말 상자는 카드가 떠 있는 동안 그 아래로 비킨다
             {
                 float leftTop = -156f;
-                if (storyGroup.alpha > 0.05f) leftTop = Mathf.Min(leftTop, -100f - storyRt.sizeDelta.y - 10f);
+                if (storyGroup.alpha > 0.05f) leftTop = Mathf.Min(leftTop, storyRt.anchoredPosition.y - storyRt.sizeDelta.y - 10f);
                 else if (missionGroup.alpha > 0.05f) leftTop = Mathf.Min(leftTop, missionRt.anchoredPosition.y - missionRt.sizeDelta.y * 0.5f * missionRt.localScale.y - 10f);
                 tutorialRt.anchoredPosition = new Vector2(16f, leftTop);
             }
@@ -659,7 +673,7 @@ namespace ShadowProtocol
                 else PathDebug = "경로 없음";
             }
             if (!pathOk) return;
-            guide.point = pathCorner;
+            guide.aim = pathCorner; // 2026-12-28 A묶음 4번: 화면 표시만 길 모퉁이로. 글(방위 · 이름 · 거리)은 guide.point(문 · 목표) 그대로
             // 2026-12-27 1차 실행판 확인 1/39_3 · 1/43_1 「출입문이 바로 옆(수평 2.3m)인데 6~7m」: 거리를 길찾기 경로 길이(높낮이 · 돌아가는 길 포함)와 견줘 큰 값으로 썼다
             // → 화면 거리는 목표(문)까지 수평 곧은 거리 그대로(ObjectiveMarker.Flat). 경로 길이는 PathDebug에만 남긴다
         }
@@ -695,6 +709,34 @@ namespace ShadowProtocol
             Label(card.transform, "Tab : 위에서 보기 · 이 카드 다시 보기", 20, new Color(0.65f, 0.75f, 0.8f), TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(MissionW - 40f, 28f));
         }
 
+        static GameUI cardOwner;
+        static readonly Vector3[] cardCorners = new Vector3[4];
+        /// <summary>지금 떠 있는 이야기 · 할 일 카드의 화면 비율 좌표(0~1, 왼쪽 아래 0) 칸을 into에 담고 개수를 돌려준다(경비 머리 위 표시가 피한다)</summary>
+        public static int CardViewRects(Rect[] into)
+        {
+            var u = cardOwner; int n = 0;
+            if (u == null || u.root == null) return 0;
+            if (u.CardRect(u.storyGroup, u.storyRt, out Rect a)) into[n++] = a;
+            if (u.CardRect(u.missionGroup, u.missionRt, out Rect b)) into[n++] = b;
+            return n;
+        }
+        bool CardRect(CanvasGroup g, RectTransform rt, out Rect view)
+        {
+            view = default;
+            if (g == null || rt == null || g.alpha < 0.3f || !g.gameObject.activeInHierarchy) return false;
+            rt.GetWorldCorners(cardCorners);
+            Vector2 a = root.InverseTransformPoint(cardCorners[0]), b = root.InverseTransformPoint(cardCorners[2]);
+            Rect r = root.rect;
+            view = Rect.MinMaxRect((a.x - r.xMin) / r.width, (a.y - r.yMin) / r.height, (b.x - r.xMin) / r.width, (b.y - r.yMin) / r.height);
+            return true;
+        }
+        // 2026-12-29 「총에 맞았다!」 알림 띠 왼쪽이 왼쪽 위 카드(할 일 · 이야기)와 겹침 → 알림이 떠 있고 가로로 겹치면 카드를 띠 아래로 내린다
+        float TopUnderBanner(float cardWidth)
+        {
+            if (bannerGroup.alpha <= 0.05f || bannerRt.anchoredPosition.x - bannerRt.sizeDelta.x * 0.5f >= -root.rect.width * 0.5f + cardWidth + 24f) return 100f;
+            return Mathf.Max(100f, -bannerRt.anchoredPosition.y + bannerRt.sizeDelta.y + 10f);
+        }
+
         /// <summary>밤이 시작되면(얼굴 연출 · 밤 제목 뒤) 한 번, 위에서 보기(Tab · V)를 켤 때마다 다시. 끝에는 목표 칸으로 줄어든다</summary>
         void UpdateMissionCard(GameManager gm, float dt)
         {
@@ -704,9 +746,12 @@ namespace ShadowProtocol
                 var tc = Camera.main != null ? Camera.main.GetComponent<ThirdPersonCamera>() : null; // 카메라가 먼저 갱신된다(실행 순서)
                 if (tc != null) { missionWait = -1f; missionAge = tc.IsTopDown ? 0f : -1f; }
             }
+            // 2027-01-01 튜토리얼을 첫째 밤 시작에 붙이면서 「이번 밤 할 일」 카드가 연습 창(위 가운데)과 겹쳤다: 연습을 정하는 동안 · 연습 중에는 미뤘다가 끝나면(건너뛰어도) 띄운다
+            bool practice = TutorialStage.Active || TutorialStage.Pending;
+            if (practice && missionAge >= 0f) { missionAge = -1f; missionWait = 0f; }
             if (missionWait >= 0f)
             {
-                bool clear = playing && !StoryDirector.IntroPlaying && !Chapters.TitleCard.Showing;
+                bool clear = playing && !practice && !StoryDirector.IntroPlaying && !Chapters.TitleCard.Showing;
                 missionWait = clear ? missionWait + Mathf.Min(dt, 0.05f) : 0f;
                 if (missionWait >= 0.4f) { missionWait = -1f; missionAge = 0f; }
             }
@@ -726,7 +771,8 @@ namespace ShadowProtocol
 
             float k = Mathf.SmoothStep(0f, 1f, (missionAge - MissionStay) / MissionShrink);
             // 2026-12-27 Fable 9차 8번 「이번 밤 할 일 카드가 화면 가운데를 가림」: 위 가운데 → 왼쪽 위(탐지 막대 아래 줄)
-            var rest = new Vector2(-root.rect.width * 0.5f + MissionW * 0.5f + 16f, -100f - missionRt.sizeDelta.y * 0.5f);
+            float cardTop = TopUnderBanner(MissionW);
+            var rest = new Vector2(-root.rect.width * 0.5f + MissionW * 0.5f + 16f, -cardTop - missionRt.sizeDelta.y * 0.5f);
             // 2026-12-26 Fable 6차 8번 「위에서 보기 카드가 [F] 끌기 안내 · 지도 가운데를 가림」(4_4, 50_1): 위에서 보기일 때는 왼쪽 위로 비키고 0.8배
             var tcm = Camera.main != null ? Camera.main.GetComponent<ThirdPersonCamera>() : null;
             bool topView = tcm != null && tcm.IsTopDown;
@@ -761,22 +807,22 @@ namespace ShadowProtocol
 
             // 2026-12-25 시험: 하역문이 정면인데 표시가 화면 왼쪽 아래 끝(-958, -394)에 섰다 → 화면 픽셀(WorldToScreenPoint)과 캔버스 크기가 서로 다른 화면을 기준으로 했다.
             // 카메라 비율 좌표(0~1)를 캔버스 크기에 곱해 자리를 잡는다(카메라 · 캔버스 해상도가 달라도 같은 자리)
-            Vector3 sp = cam.WorldToViewportPoint(guide.point + Vector3.up * 2f);
+            Vector3 sp = cam.WorldToViewportPoint(guide.aim + Vector3.up * 2f);
             Vector2 half = root.rect.size * 0.5f;
             Vector2 p = new Vector2((sp.x - 0.5f) * 2f * half.x, (sp.y - 0.5f) * 2f * half.y);
-            Vector3 oldSp = cam.WorldToScreenPoint(guide.point + Vector3.up * 2f);
-            GoalDebug = System.FormattableString.Invariant($"비율 ({sp.x:0.00},{sp.y:0.00},{sp.z:0.0}) 옛 픽셀 ({oldSp.x:0},{oldSp.y:0}) 카메라 칸 {cam.pixelWidth}x{cam.pixelHeight} 화면 {UnityEngine.Screen.width}x{UnityEngine.Screen.height} 캔버스 {root.rect.width:0}x{root.rect.height:0} 목표점 ({guide.point.x:0.0},{guide.point.z:0.0})");
+            Vector3 oldSp = cam.WorldToScreenPoint(guide.aim + Vector3.up * 2f);
+            GoalDebug = System.FormattableString.Invariant($"비율 ({sp.x:0.00},{sp.y:0.00},{sp.z:0.0}) 옛 픽셀 ({oldSp.x:0},{oldSp.y:0}) 카메라 칸 {cam.pixelWidth}x{cam.pixelHeight} 화면 {UnityEngine.Screen.width}x{UnityEngine.Screen.height} 캔버스 {root.rect.width:0}x{root.rect.height:0} 목표점 ({guide.point.x:0.0},{guide.point.z:0.0}) 표시점 ({guide.aim.x:0.0},{guide.aim.z:0.0})");
             // 2026-12-27 Fable 9차 7번(완주판 138_1, 재현: 밤1 문짝 북쪽 (-41.4, -2.3)) 「목표가 뒤에 있는데 표시는 앞에 그려지고 글은 '뒤'」:
             // 방위 글(ObjectiveMarker.Bearing)은 주인공 자리에서 재는데 표시는 카메라에서 투영해, 길 모퉁이가 주인공 등 뒤 · 카메라 앞(둘 사이)에 오면
             // 카메라 코앞의 점이 화면 앞쪽에 크게 비껴 그려졌다 → 주인공보다 뒤인 점은 화면 안에 그리지 않고, 주인공에서 본 방향의 가장자리 화살표(아래 = 뒤)로
             Vector3 camF = cam.transform.forward; camF.y = 0f;
-            Vector3 fromHero = guide.point - player.transform.position; fromHero.y = 0f;
+            Vector3 fromHero = guide.aim - player.transform.position; fromHero.y = 0f;
             bool behindHero = camF.sqrMagnitude > 1e-4f && Vector3.Dot(fromHero, camF.normalized) < -0.3f;
             bool off = sp.z < 0f || behindHero || Mathf.Abs(p.x) > half.x - 40f || Mathf.Abs(p.y) > half.y - 40f;
             Vector2 dir = sp.z < 0f ? -p : p;
             if (off)
             {   // 2026-12-26 Fable 4차 6번: 화면 밖이면 가장자리 화살표를 카메라에서 본 실제 목표 방향(오른쪽 = 오른쪽, 위 = 앞, 아래 = 뒤)으로
-                Vector3 to = behindHero ? fromHero : guide.point - cam.transform.position; to.y = 0f;
+                Vector3 to = behindHero ? fromHero : guide.aim - cam.transform.position; to.y = 0f;
                 Vector3 cf = cam.transform.forward; cf.y = 0f; Vector3 cr = cam.transform.right; cr.y = 0f;
                 if (to.sqrMagnitude > 0.01f && cf.sqrMagnitude > 1e-4f) dir = new Vector2(Vector3.Dot(to, cr.normalized), Vector3.Dot(to, cf.normalized)).normalized * 1000f;
             }
@@ -880,6 +926,19 @@ namespace ShadowProtocol
         }
 
         /// <summary>화면에 안 보이는(카메라 뒤 · 화면 밖) BehindWarnRange m 안에서 수상히 여기거나 쫓는 경비가 있으면 「뒤」 경고</summary>
+        static readonly float[] HurtRadius = { 170f, 125f, 215f, 260f, 305f }, HurtTurn = { 0f, 9f, -9f, 18f, -18f };
+        int hurtPick;
+        static Vector2 HurtSpot(float ang, int i)
+        {
+            float r = HurtRadius[i % HurtRadius.Length], a = (ang + HurtTurn[i / HurtRadius.Length]) * Mathf.Deg2Rad;
+            return new Vector2(Mathf.Sin(a) * r, Mathf.Cos(a) * r);
+        }
+        bool HurtSpotFree(float ang, int i)
+        {
+            Vector2 p = HurtSpot(ang, i); Rect all = root.rect;
+            const float half = 24f;
+            return !GuardStatusIndicator.Blocks(new Rect(0.5f + (p.x - half) / all.width, 0.5f + (p.y - half) / all.height, half * 2f / all.width, half * 2f / all.height));
+        }
         void UpdateHurtDir()
         {
             var pc = PlayerCombat.Instance; var cam = Camera.main;
@@ -889,9 +948,12 @@ namespace ShadowProtocol
             Vector3 f = cam.transform.forward; f.y = 0f;
             if (d.sqrMagnitude < 0.01f || f.sqrMagnitude < 1e-4f) { hurtDir.text = ""; return; }
             float ang = Vector3.SignedAngle(f, d, Vector3.up); // 오른쪽 +
-            float r = 170f, rad = ang * Mathf.Deg2Rad;
             var rt = hurtDir.rectTransform;
-            rt.anchoredPosition = new Vector2(Mathf.Sin(rad) * r, Mathf.Cos(rad) * r);
+            // 2026-12-29 Fable 3차 「빨간 세모가 경비 얼굴 · 막대 위에 섬」: 방향은 그대로 두고 비어 있는 반지름(안 되면 각도를 조금) 자리를 고른다. 비어 있으면 지난 자리를 지켜 떨지 않는다
+            if (!HurtSpotFree(ang, hurtPick))
+                for (int i = 0; i < HurtRadius.Length * HurtTurn.Length; i++)
+                    if (HurtSpotFree(ang, i)) { hurtPick = i; break; }
+            rt.anchoredPosition = HurtSpot(ang, hurtPick);
             rt.localRotation = Quaternion.Euler(0f, 0f, -ang);
             hurtDir.text = "▲";
             var c = hurtDir.color; c.a = Mathf.Clamp01((1.2f - age) / 0.4f); hurtDir.color = c;
@@ -920,6 +982,8 @@ namespace ShadowProtocol
                 }
             }
             if (behindWarn.text != msg) behindWarn.text = msg;
+            behindWarnBg.enabled = msg.Length > 0;
+            if (msg.Length > 0) behindWarnBg.rectTransform.sizeDelta = new Vector2(behindWarn.preferredWidth + 36f, 38f);
         }
 
         void UpdateSeen(float dt)
@@ -1549,6 +1613,8 @@ namespace ShadowProtocol
             finFillRt = finFill.rectTransform;
             finBar.SetActive(false);
             // 뒤에서 다가오는 경비 경고(화면 가운데 아래)
+            behindWarnBg = Panel("BehindWarnBg", h, mid, mid, new Vector2(0f, -205f), new Vector2(360f, 38f), PanelColor);
+            behindWarnBg.enabled = false;
             behindWarn = Label(h, "", 24, new Color(1f, 0.45f, 0.3f), TextAnchor.MiddleCenter, mid, mid, new Vector2(0f, -205f), new Vector2(520f, 34f), FontStyle.Bold);
             // 2026-12-27 Fable 9차 4번 「이유 없는 피해」: 맞은 쪽을 가리키는 빨간 표시(화면 가운데 둘레, 1.2초)
             hurtDir = Label(h, "", 46, new Color(1f, 0.25f, 0.2f), TextAnchor.MiddleCenter, mid, mid, Vector2.zero, new Vector2(80f, 60f), FontStyle.Bold);
@@ -1608,8 +1674,8 @@ namespace ShadowProtocol
             blockBack = Panel("BlockBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -11f), new Vector2(HpBarWidth, 5f), new Color(1f, 1f, 1f, 0.1f));
             blockFill = Panel("BlockFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -11f), new Vector2(HpBarWidth, 5f), new Color(0.6f, 0.85f, 1f));
             // 2026-12-28 Fable 10차: 구르기 게이지 막대(막기 막대 아래, 전투 중 덜 찼을 때만). 한 번 구를 몫 아래면 붉게
-            dodgeBack = Panel("DodgeBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -18f), new Vector2(HpBarWidth, 4f), new Color(1f, 1f, 1f, 0.1f));
-            dodgeFill = Panel("DodgeFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -18f), new Vector2(HpBarWidth, 4f), new Color(0.75f, 1f, 0.7f));
+            dodgeBack = Panel("DodgeBack", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -15.5f), new Vector2(HpBarWidth, 3f), new Color(1f, 1f, 1f, 0.1f));
+            dodgeFill = Panel("DodgeFill", hpBg.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(110f, -15.5f), new Vector2(HpBarWidth, 3f), new Color(0.75f, 1f, 0.7f));
 
             // 안내 문구·무전 자막(아래 가운데)
             // 2026-12-12: 무전 자막 아래끝 132 → 158. 전투 체력 칸(16~436, 104~148)과 자막 상자 왼쪽 아래가 겹쳤다. 안내 문구도 그만큼 올린다
@@ -1632,6 +1698,7 @@ namespace ShadowProtocol
             // 2026-12-27 Fable 9차 8번 「시작 이야기 상자가 화면 가운데를 가림」(본판/밤1/1): 위 가운데 → 왼쪽 위(탐지 막대 아래 줄)
             var card = Panel("StoryCard", h, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -100f), new Vector2(940f, 330f), new Color(0.05f, 0.05f, 0.06f, 0.97f));
             storyRt = card.rectTransform;
+            cardOwner = this;
             storyGroup = card.gameObject.AddComponent<CanvasGroup>();
             storyGroup.alpha = 0f;
             var cardAccent = Panel("CardAccent", card.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(8f, 0f), new Color(1f, 0.62f, 0.78f)).rectTransform;
@@ -1736,8 +1803,7 @@ namespace ShadowProtocol
             MakeButton(t, "밤 고르기", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => nightSelectOpen = true);
             by -= 72f;
             // 2026-12-27 10차 튜토리얼: 기본 조작 연습 다시 보기(첫째 밤 연습 판, 저장 · 기록을 건드리지 않고 끝나면 타이틀로)
-            MakeButton(t, "조작 연습", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), TutorialStage.StartPractice);
-            by -= 72f;
+            // 2027-01-01 사용자 「튜토리얼을 메뉴에서 따로 만들기보다 게임 시작하면」: 「조작 연습」 단추를 뺐다. 연습은 첫째 밤 시작에 열린다(TutorialStage.Wait)
             BuildNightSelect(t);
             // 2026-12-14 사용자 "제작과정 게임에서 안보이게 해": 제작 공정 갤러리 입구를 모두 뺐다(갤러리 코드는 OpenGallery로 남김)
             MakeButton(t, "설정", left, new Vector2(126f + 190f, by), new Vector2(380f, 62f), () => { settingsOpen = true; RefreshSettingsControls(); });

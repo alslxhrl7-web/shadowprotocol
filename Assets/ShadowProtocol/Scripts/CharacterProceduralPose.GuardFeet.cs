@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace ShadowProtocol
 {
@@ -156,5 +156,38 @@ namespace ShadowProtocol
             if (gfHasAfter && lUpperLeg.localRotation == gfLeftUpAfter && rUpperLeg.localRotation == gfRightUpAfter) return;
             gfPathNow = 1; GuardFeetClearPass(dt); gfPathNow = 0;
         }
+    
+
+        // ---------------- 2026-12-28 경비 발 방향(사용자 "발이 일자로 걷는게 아니라 옆으로 돌아서", 감독 "경비도 사람 걸음") ----------------
+        // 고치기 전 기록(실행판 17:35, scratchpad/gait/before1 · arm/loco1, 디딘 발만): 경비 서기 발끝 바깥 27~41° · 무릎도 25~40° 바깥(고관절째 돌아감),
+        // 걷기 발끝 21~24° · 무릎 5°(무릎 아래가 돌아감), 달리기 발끝 25~29°. 사람 기준 걷기 5~7°(Seber 1981 · Perry 「Gait Analysis」), 서기 약 10°.
+        // 주인공과 같은 FootIn으로 넘는 몫의 0.8을 돌린다: 무릎도 바깥이면 그 몫은 고관절에서, 나머지는 정강이 축에서(발목 자리는 그대로).
+        // 싸움 자세(GuardCombat.Engaged)는 사람도 뒷발을 벌리는 자세라 끈다. 쓰러짐 · 끌려감 · 암살 중에도 끈다.
+        float guardFootW;
+        static PlayerTools gfTools; static float gfToolsSeek = -10f;
+        void GuardFootProgression(float dt)
+        {
+            if (guard == null || player != null || mover == null || lUpperLeg == null || rUpperLeg == null || lLowerLeg == null || rLowerLeg == null || lFoot == null || rFoot == null) return;
+            if (!guardFootFwdOk)
+            {
+                guardFootFwdOk = true;
+                lFootFwdLocal = Quaternion.Inverse(lFoot.rotation) * (lToe != null ? (lToe.position - lFoot.position).normalized : mover.forward);
+                rFootFwdLocal = Quaternion.Inverse(rFoot.rotation) * (rToe != null ? (rToe.position - rFoot.position).normalized : mover.forward);
+            }
+            if (gfTools == null && Time.time - gfToolsSeek > 2f) { gfToolsSeek = Time.time; gfTools = FindAnyObjectByType<PlayerTools>(); }
+            bool takedownNear = gfTools != null && gfTools.InTakedown && (gfTools.transform.position - mover.position).sqrMagnitude < 2.5f * 2.5f;
+            bool fight = guardCombat != null && guardCombat.Engaged;
+            bool ok = !guard.IsKnockedOut && !dragHeld && !fight && !takedownNear;
+            guardFootW = Mathf.MoveTowards(guardFootW, ok ? 1f : 0f, dt / 0.25f);
+            if (guardFootW < 0.001f) return;
+            float w = Mathf.SmoothStep(0f, 1f, guardFootW);
+            Vector3 f = mover.forward; f.y = 0f;
+            if (f.sqrMagnitude < 1e-6f) return;
+            f.Normalize();
+            float target = Mathf.Lerp(FootOutStand, FootOutWalk, Mathf.InverseLerp(0.2f, 1.0f, speed));
+            FootIn(lUpperLeg, lLowerLeg, lFoot, lFootFwdLocal, f, -1f, target, w);
+            FootIn(rUpperLeg, rLowerLeg, rFoot, rFootFwdLocal, f, 1f, target, w);
+        }
+        bool guardFootFwdOk;
     }
 }

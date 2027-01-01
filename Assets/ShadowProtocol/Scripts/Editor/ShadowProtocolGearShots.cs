@@ -98,7 +98,10 @@ namespace ShadowProtocol.EditorTools
                 inst.transform.localPosition = fix * model.transform.localPosition;
                 inst.transform.localRotation = fix * model.transform.localRotation;
                 inst.transform.localScale = model.transform.localScale;
-                foreach (var r in inst.GetComponentsInChildren<MeshRenderer>(true)) r.sharedMaterial = n == "SP_GuardHolster" ? hm : m;
+                // 2026-12-29 손전등은 전용 재질(렌즈 밖 검정 · 밉맵 없음)이 있으면 그것을 쓴다: 공용 질감의 발광이 밉에서 가슴으로 번져 점이 됐다
+                var use = n == "SP_GuardHolster" ? hm : m;
+                if (n == "SP_GuardFlashlight") use = AssetDatabase.LoadAssetAtPath<Material>($"{Dir}/SP_GuardGear_Flashlight.mat") ?? use;
+                foreach (var r in inst.GetComponentsInChildren<MeshRenderer>(true)) r.sharedMaterial = use;
                 var b = Bounds(root);
                 log.AppendLine($"{n}: 크기 {b.size.x:0.000}×{b.size.y:0.000}×{b.size.z:0.000}m 가운데 {b.center.x:0.000},{b.center.y:0.000},{b.center.z:0.000}");
                 PrefabUtility.SaveAsPrefabAsset(root, $"{ResDir}/{n}.prefab");

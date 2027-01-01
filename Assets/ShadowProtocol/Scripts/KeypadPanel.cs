@@ -25,11 +25,18 @@ namespace ShadowProtocol
         public float LockedUntil { get; private set; }
         public bool Solved => doors != null && doors.Length > 0 && !doors[0].locked;
         public override bool Available => !Solved;
+        /// <summary>2026-12-28 A묶음 3번 (293): 문 안쪽에서 벽 너머 키패드 안내가 떴다(반경 2 m, 벽 막힘을 안 봄) → 벽 · 문에 막히면 안 뜬다</summary>
+        public override bool NeedsSight => true;
         public override string PromptText => Time.time < LockedUntil ? $"키패드 잠김 ({LockedUntil - Time.time:0}초)" : "[E] 보안 키패드";
+
+        /// <summary>2026-12-28 A묶음 3번 (275_2 「조각이 어디 있는지 표시가 없음」): 이번 판에 키패드를 한 번 열어 봤나(씨앗으로 판을 가른다) → GameUI가 남은 조각 자리를 적는다</summary>
+        static int seenSeed = int.MinValue;
+        public static bool SeenThisRun => seenSeed == PuzzleState.Seed;
 
         public override void Interact(PlayerTools tools)
         {
             if (Time.time < LockedUntil) return;
+            seenSeed = PuzzleState.Seed;
             if (GameUI.Instance != null) GameUI.Instance.OpenKeypad(this);
         }
 

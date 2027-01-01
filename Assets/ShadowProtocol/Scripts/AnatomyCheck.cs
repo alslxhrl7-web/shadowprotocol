@@ -17,6 +17,7 @@ namespace ShadowProtocol
     ///   목(가슴 대비 머리): 좌우 돌림 85° / 앞 숙임 75° / 뒤 젖힘 70° / 옆 기울임 50° 넘음
     ///   손목: 아래팔과 손 사이 100° 넘음
     ///   뚫음: 손·팔꿈치가 몸통 깊숙이(반지름의 55%) 들어감, 무릎이 반대쪽 허벅지를 지나감(4cm 안)
+    ///     (2026-12-28부터 손·팔꿈치 몸통 뚫음도 고친다: 위팔을 몸통 축 바깥으로 — FixTorso)
     /// </summary>
     public class AnatomyCheck
     {
@@ -47,6 +48,7 @@ namespace ShadowProtocol
         public Transform[] upArm = new Transform[2], foreArm = new Transform[2], hand = new Transform[2], finger = new Transform[2];
         public bool Valid { get; private set; }
         public string Problem { get; private set; } = "";
+        bool bindFromPose; // bindposes가 비어 지금 자세를 바인드로 썼다(HeadFace가 믿지 않는다)
 
         // 바인드 자세의 기준 방향을 각 뼈 로컬 축으로(바인드 회전의 역 × 메시 공간 방향)
         readonly Dictionary<Transform, Quaternion> bindRot = new Dictionary<Transform, Quaternion>();
@@ -140,6 +142,7 @@ namespace ShadowProtocol
             if (Vector3.Distance(BP(upArm[0]), BP(upArm[1])) < 0.05f)
             {
                 Problem = "bindposes 비어 지금 자세를 기준으로 씀";
+                bindFromPose = true;
                 foreach (var t in root.GetComponentsInChildren<Transform>(true)) { bindRot[t] = t.rotation; bindPos[t] = t.position; }
             }
 
@@ -165,6 +168,17 @@ namespace ShadowProtocol
 
         /// <summary>바인드 메시 공간의 방향 v를 뼈 b의 지금 회전으로 옮긴다</summary>
         Vector3 Now(Transform b, Vector3 bindDir) => b.rotation * (Quaternion.Inverse(bindRot[b]) * bindDir);
+
+        /// <summary>2026-12-29 전투 중 상대 보기(CharacterProceduralPose.ApplyCombatGaze): 머리 뼈의 지금 얼굴 앞 · 위 방향(월드).
+        /// 바인드(메시) 자세에서 얼굴이 몸 앞을 본다는 것을 기준으로 잰다 — 시작 때의 자세(첫 프레임 클립)를 기준으로 쓴 CharacterProceduralPose.headFwdLocal은
+        /// 실제 얼굴과 60°쯤 어긋나 있었다(LimitPlayerHitLean 2026-12-22 3차 설명). bindposes가 비어 지금 자세를 기준으로 쓴 리그는 믿을 수 없어 거짓을 돌려준다.</summary>
+        public bool HeadFace(out Vector3 fwd, out Vector3 up)
+        {
+            fwd = up = Vector3.zero;
+            if (!Valid || head == null || bindFromPose) return false;
+            fwd = Now(head, bFwd); up = Now(head, bUp);
+            return true;
+        }
         Vector3 NowLocal(Transform b, Vector3 localAxis) => b.rotation * localAxis;
 
         static float Deg(float rad) => rad * Mathf.Rad2Deg;
@@ -370,7 +384,9 @@ namespace ShadowProtocol
                 float kx = Mathf.Min(SegSegDist(upLeg[0].position, leg[0].position, upLeg[1].position, leg[1].position),
                                      SegSegDist(leg[0].position, foot[0].position, leg[1].position, foot[1].position));
                 float need = kx < L.kneeCross ? L.kneeCross + 0.01f - kx : 0f;
-                float amt = Smooth(12, need, dt);
+                // 2026-12-28 실행판 웅크려 걷기 「두 다리가 서로 뚫음」 3프레임: 천천히 따라가(Smooth) 갑자기 깊어지는 프레임에 2~3프레임 늦었다 →
+                // 깊어질 때는 이 프레임에 바로 벌리고, 풀릴 때만 천천히 돌아온다
+                float amt = SmoothRise(12, need, dt);
                 if (amt > 0.0005f)
                 {
                     Vector3 hR = Now(hips, bRight);
@@ -413,7 +429,119 @@ namespace ShadowProtocol
                 float roll = Deg(Mathf.Asin(Mathf.Clamp(Vector3.Dot(dU, cR), -1f, 1f)));
                 if (Mathf.Abs(roll) > L.neckRoll) { TurnKeepChild(head, Quaternion.FromToRotation(dU, Vector3.Slerp(dU, Vector3.ProjectOnPlane(dU, cR).normalized, (Mathf.Abs(roll) - L.neckRoll + margin) / Mathf.Abs(roll))), null); fixedN++; }
             }
+            // 손 · 팔꿈치 몸통 뚫음(허리 · 목 보정 뒤: 가슴이 돌면 팔도 따라 움직인다)
+            for (int s = 0; s < 2; s++) fixedN += FixTorso(s, L, dt);
             return fixedN;
+        }
+
+        /// <summary>Smooth와 같되 목표가 지금 양보다 크면(더 깊어짐) 이 프레임에 바로 그 양으로</summary>
+        float SmoothRise(int key, float target, float dt)
+        {
+            if (dt < 0f || target >= smooth[key]) { smooth[key] = target; return target; }
+            return Smooth(key, target, dt);
+        }
+
+        // ---------------------------------------------------------------- 몸통 뚫음 보정(2026-12-28)
+        // 실행판 웅크려 걷기(CrouchWalk): 「왼 팔꿈치가 몸통을 뚫음 1~2프레임」, 「왼 손이 몸통을 뚫음 2프레임, 최악 6.4cm」. 전에는 재기만 하고 고치지 않았다.
+        // 손(손바닥 가운데) · 팔꿈치가 몸통 축(골반~목 80%)에서 torsoDepth × 반지름 + TorsoClear보다 가까우면, 더 깊은 점을 골라
+        // 어깨를 피벗으로 위팔을 그 점이 몸통 축에서 멀어지는 쪽으로 모자란 만큼 돌린다(아래팔 · 손은 위팔을 따라간다).
+        // 떨림 방지(HandClear의 HcKeepFromLastFrame과 같은 방식): 앞 프레임에 쓴 위팔 보정(부모 기준)에서 이번 답 쪽으로
+        // TorsoKeepTime초 시간 상수로 옮긴 자세를 먼저 대 보고, 이번 답보다 0.5mm 넘게 깊지 않으면 그것을 쓴다. 더 깊으면 이번 답(바로 늘림).
+        const float TorsoKeepTime = 0.12f;   // 이어 받기 시간 상수(초)
+        const float TorsoClear = 0.005f;     // 문턱보다 이만큼(m) 더 밖으로(문턱에 걸친 채 재기 · 고치기가 오가지 않게)
+        const float TorsoStepMax = 20f, TorsoTotalMax = 45f; // 한 번 · 합쳐 돌리는 위팔 각 상한(도)
+        readonly Quaternion[] torsoKeep = { Quaternion.identity, Quaternion.identity };
+        readonly int[] torsoKeepFrame = { -9, -9 };
+        /// <summary>시험 기록용: 몸통 뚫음을 고친 프레임 수 / 이어 받은 자세를 쓴 횟수 / 깊어서 이번 답을 쓴 횟수</summary>
+        public static long TorsoFixes, TorsoKeepUsed, TorsoKeepSnap;
+
+        static Vector3 ClosestOnSeg(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
+            return a + ab * t;
+        }
+
+        /// <summary>손 · 팔꿈치가 몸통 축에서 want(m)보다 가까운 양(m, 없으면 0). pt = 더 깊은 점, outDir = 그 점이 축에서 멀어지는 방향</summary>
+        float TorsoShort(int s, float want, out Vector3 pt, out Vector3 outDir)
+        {
+            Vector3 a0 = hips.position, a1 = Vector3.Lerp(hips.position, neck.position, 0.8f);
+            Vector3 hp = finger[s] != null ? Vector3.Lerp(hand[s].position, finger[s].position, 0.5f) : hand[s].position;
+            float best = 0f; pt = hp; outDir = Vector3.zero;
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 p = i == 0 ? hp : foreArm[s].position;
+                Vector3 off = p - ClosestOnSeg(p, a0, a1);
+                float d = off.magnitude, sh = want - d;
+                if (sh <= best) continue;
+                best = sh; pt = p;
+                outDir = d > 1e-4f ? off / d : Now(hips, bRight) * (s == 0 ? -1f : 1f); // 축 위에 있으면 그 쪽 옆으로
+            }
+            return best;
+        }
+
+        int FixTorso(int s, Limits L, float dt)
+        {
+            Transform up = upArm[s];
+            float want = L.torsoDepth * torsoRadius + TorsoClear;
+            Quaternion bu = up.localRotation;
+            float sh0 = TorsoShort(s, want, out Vector3 p, out Vector3 od);
+            bool hit = sh0 > 0.0005f;
+            float total = 0f;
+            for (int it = 0; it < 4 && sh0 > 0.0005f && total < TorsoTotalMax; it++)
+            {
+                Vector3 r = p - up.position;
+                Vector3 ax = Vector3.Cross(r, od);   // r을 od 쪽으로 돌리는 축(Unity: AngleAxis(+, a×b)는 a를 b 쪽으로)
+                if (ax.sqrMagnitude < 1e-8f) break;
+                ax.Normalize();
+                float rp = Vector3.ProjectOnPlane(r, ax).magnitude;
+                if (rp < 0.05f) break;
+                float deg = Mathf.Min(Mathf.Min(Deg((sh0 + 0.002f) / rp), TorsoStepMax), TorsoTotalMax - total); // 인자 셋 Min은 배열을 만들어 쓰지 않는다
+                up.rotation = Quaternion.AngleAxis(deg, ax) * up.rotation;
+                total += deg;
+                sh0 = TorsoShort(s, want, out p, out od);
+            }
+            if (hit) TorsoFixes++;
+            // 앞 프레임 보정 이어 받기(dt < 0 = 검사기: 바로 · dt == 0 = 일시정지: 앞 보정 그대로)
+            Quaternion su = up.localRotation, dU = su * Quaternion.Inverse(bu);
+            int fr = Time.frameCount;
+            bool had = torsoKeepFrame[s] == fr - 1;
+            torsoKeepFrame[s] = fr;
+            Quaternion prev = torsoKeep[s];
+            torsoKeep[s] = dU;
+            if (!had || dt < 0f) return hit ? 1 : 0;
+            if (Quaternion.Angle(prev, dU) < 0.05f) return hit ? 1 : 0;
+            float a = dt > 0f ? 1f - Mathf.Exp(-dt / TorsoKeepTime) : 0f;
+            Quaternion c = Quaternion.Slerp(prev, dU, a);
+            float solSh = TorsoShort(s, want, out _, out _);
+            up.localRotation = c * bu;
+            float keepSh = TorsoShort(s, want, out _, out _);
+            if (keepSh <= Mathf.Max(solSh, 0f) + 0.0005f) { torsoKeep[s] = c; TorsoKeepUsed++; return hit ? 1 : 0; }
+            up.localRotation = su; TorsoKeepSnap++; // 이어 받은 자세가 더 깊음 → 이번 답
+            return hit ? 1 : 0;
+        }
+
+        /// <summary>뚫음 항목만 잰다(손 · 팔꿈치 몸통 뚫음, 두 다리 서로 뚫음) — 지킴이가 고친 뒤 남은 것을 세려고(2026-12-28)</summary>
+        public List<Hit> MeasurePen(Limits L, List<Hit> into)
+        {
+            var hits = into ?? new List<Hit>();
+            hits.Clear();
+            if (!Valid) return hits;
+            float deep = L.torsoDepth * torsoRadius;
+            for (int s = 0; s < 2; s++)
+            {
+                string S = s == 0 ? "왼" : "오른";
+                Vector3 a0 = hips.position, a1 = Vector3.Lerp(hips.position, neck.position, 0.8f);
+                Vector3 hp = finger[s] != null ? Vector3.Lerp(hand[s].position, finger[s].position, 0.5f) : hand[s].position;
+                float dh = SegDist(hp, a0, a1);
+                if (dh < deep) hits.Add(new Hit { kind = S + " 손이 몸통을 뚫음", value = deep - dh, limit = deep });
+                float de = SegDist(foreArm[s].position, a0, a1);
+                if (de < deep) hits.Add(new Hit { kind = S + " 팔꿈치가 몸통을 뚫음", value = deep - de, limit = deep });
+            }
+            float kx = Mathf.Min(SegSegDist(upLeg[0].position, leg[0].position, upLeg[1].position, leg[1].position),
+                                 SegSegDist(leg[0].position, foot[0].position, leg[1].position, foot[1].position));
+            if (kx < L.kneeCross) hits.Add(new Hit { kind = "두 다리가 서로 뚫음", value = L.kneeCross - kx, limit = L.kneeCross });
+            return hits;
         }
 
         /// <summary>

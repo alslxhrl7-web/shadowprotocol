@@ -5,14 +5,14 @@ using UnityEngine.AI;
 namespace ShadowProtocol
 {
     /// <summary>
-    /// 2026-12-27 10차 「경비 추격(울타리 문)」: 들킨 뒤 1~2명만 쫓아오고 나머지는 자기 자리를 지킨다.
+    /// 2026-12-27 10차 「경비 추격(울타리 문)」: 들킨 뒤 MaxPursuers명(2026-12-28부터 3명)까지만 쫓아오고 나머지는 자기 자리를 지킨다.
     /// 놓치면(LoseSightSeconds초) 마지막으로 본 자리까지만 와서 살피고, 지금 숨은 자리로 곧장 오지 않는다. 못 찾으면 순찰로 돌아간다(GuardAI 수색 → 순찰).
     /// 첫째 밤 야드 울타리 문에서 경비 길(NavMesh)이 끊겨 있으면 문 너머로 길을 잇는다(GateLinkCheck, 결과는 로그에 남김).
     /// </summary>
     public static class GuardPursuit
     {
         /// <summary>한 번에 쫓는 경비 수 상한(먼저 본 경비 포함)</summary>
-        public const int MaxPursuers = 2;
+        public const int MaxPursuers = 3; // 2026-12-28 Fable 10차: 2 → 3. 무전(GuardAI.ShareAlert)뿐 아니라 전투 합류(GuardCombat.JoinNearby)도 이 상한을 지킨다
         /// <summary>이 시간 넘게 못 보면 마지막 본 자리에서 수색으로</summary>
         public const float LoseSightSeconds = 3.5f;
         /// <summary>수색 시작 자리가 주인공 지금 자리에서 이 거리 안이고 마지막 본 자리에서 멀면 쓰지 않는다(숨은 자리로 곧장 오지 않게)</summary>
@@ -63,7 +63,7 @@ namespace ShadowProtocol
 
         static GameObject gateCheck;
 
-        /// <summary>첫째 밤 배치 뒤 부른다: 길 막기(carve)가 적용된 다음 문 양쪽 길이 이어졌는지 재고, 끊겼으면 잇는다</summary>
+        /// <summary>밤 배치 뒤 부른다(2026-12-28부터 모든 밤): 길 막기(carve)가 적용된 다음 문 양쪽 길이 이어졌는지 재고, 끊겼으면 잇는다</summary>
         public static void EnsureGateLink()
         {
             if (gateCheck != null) Object.Destroy(gateCheck);

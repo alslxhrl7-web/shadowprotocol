@@ -212,7 +212,8 @@ namespace ShadowProtocol
                 foreach (var gz in FindObjectsByType<GoalZone>())
                     if (gz.visual != null) foreach (var r in gz.visual.GetComponentsInChildren<MeshRenderer>()) pass.targets.Add(r);
             foreach (var note in FindObjectsByType<CodeNote>())
-                if (!note.IsRead && note.Available) // 8차: 첫째 · 둘째 밤에는 암호 쪽지를 비추지 않는다 foreach (var r in note.GetComponentsInChildren<MeshRenderer>()) pass.targets.Add(r);
+                if (!note.IsRead && note.Available) // 8차: 첫째 · 둘째 밤에는 암호 쪽지를 비추지 않는다
+                    foreach (var r in note.GetComponentsInChildren<MeshRenderer>()) pass.targets.Add(r); // 2026-12-28 A묶음 3번: 주석에 먹혀 쪽지가 한 번도 비치지 않았다(그 대신 다음 줄 던질 물건 반복이 if 몸체가 됐다)
             foreach (var t in FindObjectsByType<ThrowablePickup>())
                 foreach (var r in t.GetComponentsInChildren<MeshRenderer>()) pass.targets.Add(r);
         }

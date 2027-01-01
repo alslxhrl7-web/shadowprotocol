@@ -10,9 +10,11 @@ namespace ShadowProtocol
     /// 난간 너머가 낭떠러지(캣워크 3.2m)면 넘어서 떨어진다(최고점 뒤 클립을 실제 낙하 시간에 맞춰 착지 프레임 = 바닥에 닿는 순간).
     /// 전용 애니메이션 클립이 없어 웅크림 다리 + 절차적 상체(CharacterProceduralPose.vaultWeight/slideWeight)로 표현한다.
     /// 클립이 생기면 PlayVault/PlaySlide에서 Animator 트리거로 바꾸면 된다.
+    /// 2026-12-28: 정해진 곳만이 아니라 어디서나 — 올라서기 · 짚고 오르기 · 매달려 오르기 · 내려가기는 ParkourController.Climb.cs(판정 · 동작)와
+    /// ParkourBodyIK.cs(손 · 발 · 골반 IK, 실행 순서 880)에 있다.
     /// </summary>
     [RequireComponent(typeof(PlayerController))]
-    public class ParkourController : MonoBehaviour
+    public partial class ParkourController : MonoBehaviour
     {
         [Header("뛰어넘기")]
         public float vaultCheckDistance = 1.1f;
@@ -58,7 +60,8 @@ namespace ShadowProtocol
         bool hasVaultClip, hasSlideClip;
         float cooldown;
         float blockedFor, noVaultUntil;
-        public const string NoVaultPrompt = "<color=#C8D2DA>넘을 수 없다 — 돌아가기</color>  <size=20><color=#8FA0AA>([Space] 뛰어넘기가 뜨는 곳만 넘는다)</color></size>";
+        /// <summary>못 넘고 못 오르는 곳 기본 안내(2026-12-28: 오르기 · 내려가기가 생겨 「뛰어넘기가 뜨는 곳만」 → 「표시가 뜨는 곳만 넘고 오른다」). 까닭이 있으면 FailPrompt(까닭)</summary>
+        public static readonly string NoVaultPrompt = FailPrompt(null);
         static readonly int HVault = Animator.StringToHash("Vault");
         static readonly int HSlide = Animator.StringToHash("Slide");
         static readonly int HParkourSpeed = Animator.StringToHash("ParkourSpeed");
@@ -75,6 +78,12 @@ namespace ShadowProtocol
             pose = GetComponentInChildren<CharacterProceduralPose>();
             var drv = GetComponentInChildren<CharacterAnimDriver>();
             anim = drv != null ? drv.Animator : GetComponentInChildren<Animator>();
+            // 오르기 · 매달리기 · 내려가기 몸 자세(실행 순서 880, 애니메이터 물체에 붙임)
+            if (anim != null)
+            {
+                ik = anim.GetComponent<ParkourBodyIK>();
+                if (ik == null) ik = anim.gameObject.AddComponent<ParkourBodyIK>();
+            }
             if (anim != null && anim.runtimeAnimatorController != null && motion != null)
                 foreach (var p in anim.parameters)
                 {
@@ -92,18 +101,26 @@ namespace ShadowProtocol
             if (PlayerCombat.Instance != null && PlayerCombat.Instance.InCombat) return; // 전투 중 Space는 구르기
 
             bool moving = player.PlanarVelocity.sqrMagnitude > 0.5f;
-            bool canVault = FindVault(out Vector3 top, out Vector3 land, out _, out bool drop);
-            bool auto = canVault && !drop && moving && autoVaultWhenRunning && player.IsRunning;
-            if (canVault) Prompt = auto ? null : drop ? "[Space] 넘어 내려가기" : "[Space] 뛰어넘기";
+            // 2026-12-29 B4: 안내와 Space 동작이 같은 결정(Decide)을 쓴다
+            var ch = Decide();
+            bool canVault = ch.canVault, drop = ch.drop, hasLedge = ch.hasLedge, useVault = ch.useVault;
+            Vector3 top = ch.top, land = ch.land;
+            ParkourLedge ledge = ch.ledge;
+            bool any = useVault || hasLedge;
+            bool auto = useVault && !drop && moving && autoVaultWhenRunning && player.IsRunning;
+            if (useVault) Prompt = auto ? null : drop ? "[Space] 넘어 내려가기" : "[Space] 뛰어넘기";
+            else if (hasLedge) Prompt = LedgePrompt(ledge.move);
+            if (!any && ledge.fail != null) lastFail = ledge.fail;
             // 2026-12-26 Fable 6차 9번 「지게차 옆 · 파란 상자 앞에서 못 감, 팔레트 · 상자 올라가기 반응 없음」(37, 39, 85, 55, 56): 막힌 채 0.5초 넘게 밀거나
-            // 넘을 수 없는 곳에서 Space를 누르면 「넘을 수 없다」를 분명히 알린다(뛰어넘기는 「[Space] 뛰어넘기」가 뜨는 곳만)
-            bool pushing = !canVault && player.HasMoveInput && player.PlanarVelocity.magnitude < 0.4f
+            // 못 하는 곳에서 Space를 누르면 까닭(너무 높다 · 위가 낮다 · 윗면이 기울었다 …)을 분명히 알린다
+            bool pushing = !any && player.HasMoveInput && player.PlanarVelocity.magnitude < 0.4f
                 && Physics.SphereCast(transform.position + Vector3.up * 0.6f, 0.25f, transform.forward, out RaycastHit wallHit, 0.75f, ~0, QueryTriggerInteraction.Ignore) && !IsCharacter(wallHit.collider)
                 && wallHit.collider.bounds.max.y - transform.position.y < 2.5f; // 벽(숨기 위해 붙는 곳)이 아니라 소품일 때만
             blockedFor = pushing ? blockedFor + Time.deltaTime : 0f;
-            if (!canVault && !player.UseVirtualInput && Input.GetKeyDown(KeyCode.Space) && !player.IsRunning
-                && Physics.SphereCast(transform.position + Vector3.up * 0.6f, 0.25f, transform.forward, out RaycastHit spHit, 1.2f, ~0, QueryTriggerInteraction.Ignore) && !IsCharacter(spHit.collider)) noVaultUntil = Time.time + 1.5f;
-            if (!canVault && (blockedFor > 0.5f || Time.time < noVaultUntil)) Prompt = NoVaultPrompt;
+            if (!any && !player.UseVirtualInput && Input.GetKeyDown(KeyCode.Space) && !player.IsRunning
+                && (ledge.fail != null || Physics.SphereCast(transform.position + Vector3.up * 0.6f, 0.25f, transform.forward, out RaycastHit spHit, 1.2f, ~0, QueryTriggerInteraction.Ignore) && !IsCharacter(spHit.collider)))
+            { noVaultUntil = Time.time + 1.5f; lastFail = ledge.fail; }
+            if (!any && (blockedFor > 0.5f || Time.time < noVaultUntil)) Prompt = FailPrompt(ledge.fail ?? (Time.time < noVaultUntil ? lastFail : null));
             // AC2·AC3식 프리런: 달리는 중(Shift)이면 낮은 장애물을 버튼 없이 넘는다(낭떠러지 난간은 Space로만)
             if (auto && (!player.UseVirtualInput || AutoVaultForVirtualInput) && cooldown <= 0f)
             {
@@ -119,10 +136,47 @@ namespace ShadowProtocol
         public bool TryAction()
         {
             if (Busy || cooldown > 0f || !player.InputEnabled) return false;
-            // 멈춰 있어도 바라보는 쪽 장애물을 넘는다(2026-12-08)
-            if (FindVault(out Vector3 top, out Vector3 land, out _, out bool drop)) { StartCoroutine(Vault(top, land, drop)); return true; }
+            // 멈춰 있어도 바라보는 쪽 장애물을 넘는다(2026-12-08). 2026-12-28: 올라설 수 있으면 걷는 중 · 멈춤에는 올라서고, 달리면 넘는다
+            var ch = Decide();
+            if (ch.useVault) { StartCoroutine(Vault(ch.top, ch.land, ch.drop)); return true; }
+            if (ch.hasLedge) { StartCoroutine(Climb(ch.ledge)); return true; }
             if (player.IsRunning) { StartCoroutine(Slide()); return true; }
+            lastFail = ch.ledge.fail;
             return false;
+        }
+
+        /// <summary>한 프레임의 파쿠르 결정: 안내(Update)와 Space 동작(TryAction)이 같은 값을 쓴다</summary>
+        struct ParkourChoice
+        {
+            public bool canVault, drop, hasLedge, useVault;
+            public Vector3 top, land;
+            public ParkourLedge ledge;
+        }
+        ParkourChoice lastChoice;
+        int choiceFrame = -1;
+        Vector3 choicePos;
+        bool choiceRun;
+
+        /// <summary>
+        /// 2026-12-29 B4 「안내는 [Space] 뛰어넘기, 실제는 올라서기 · 짚고 오르기」(시험 코스 1 · 2 · 11번): 뛰어넘기 판정(구 0.2m, 1.1m → 앞 1.3m)이
+        /// 턱 판정(구 0.18m, 앞 약 1.28m)보다 조금 멀리 닿아, 걸어서 다가갈 때 턱보다 뛰어넘기가 먼저 잡혀 안내가 먼저 「뛰어넘기」로 떴다.
+        /// 뛰어넘을 수 있는데 턱이 안 잡히면 0.15m 앞에서 턱을 한 번 더 재서, 올라설 수 있는 물체면 처음부터 오르기로 고른다.
+        /// 같은 프레임 · 같은 자리 · 같은 달리기 상태면 앞 결과를 그대로 돌려준다.
+        /// </summary>
+        ParkourChoice Decide()
+        {
+            Vector3 pos = transform.position;
+            bool run = player.IsRunning;
+            if (choiceFrame == Time.frameCount && run == choiceRun && (pos - choicePos).sqrMagnitude < 1e-6f) return lastChoice;
+            var ch = new ParkourChoice();
+            ch.canVault = FindVault(out ch.top, out ch.land, out _, out ch.drop);
+            Vector3 fwd = FacingDir();
+            ch.hasLedge = ProbeLedge(pos, fwd, out ch.ledge);
+            if (ch.canVault && !ch.hasLedge && !run && ProbeLedge(pos + fwd * 0.15f, fwd, out ParkourLedge ahead) && ahead.move != ParkourMove.DropDown)
+            { ch.hasLedge = true; ch.ledge = ahead; }
+            ch.useVault = ch.canVault && (run || !ch.hasLedge);
+            lastChoice = ch; choiceFrame = Time.frameCount; choicePos = pos; choiceRun = run;
+            return ch;
         }
 
         // ---------------------------------------------------------------- 판정
@@ -145,6 +199,8 @@ namespace ShadowProtocol
 
             if (!Physics.SphereCast(pos + up * 0.45f, 0.2f, fwd, out RaycastHit hit, vaultCheckDistance, ~0, QueryTriggerInteraction.Ignore)) return false;
             if (IsCharacter(hit.collider)) return false;
+            // 2026-12-29 B1: 움직이는 물체(시험 코스 12번 움직이는 상자 · 미닫이 보안문)는 넘지 않는다 — 오르기(ProbeLedge)와 같은 검사
+            if (IsMovingCollider(hit.collider)) return false;
             // 장애물 윗면 높이: 맞은 자리 뒤 여러 곳을 내려 쏴 넘을 수 있는 높이 안에서 가장 높은 면
             RaycastHit topHit = default; bool foundTop = false;
             foreach (float o in TopProbe)
@@ -156,6 +212,7 @@ namespace ShadowProtocol
                 if (!foundTop || th.point.y > topHit.point.y) { topHit = th; foundTop = true; }
             }
             if (!foundTop) return false;
+            if (IsMovingCollider(topHit.collider)) return false;
             height = topHit.point.y - pos.y;
             // 넘어가는 길 위가 비어 있어야(상인방·선반 아래는 안 됨)
             if (Physics.CheckSphere(topHit.point + up * 0.7f, 0.3f, ~0, QueryTriggerInteraction.Ignore)) return false;
@@ -417,6 +474,7 @@ namespace ShadowProtocol
 
         System.Collections.IEnumerator Vault(Vector3 top, Vector3 land, bool drop)
         {
+            LastMove = drop ? ParkourMove.VaultDrop : ParkourMove.Vault; // 시험 기록용(저절로 넘기 포함)
             if (hasVaultClip) { yield return VaultClip(top, land, drop); yield break; }
             Busy = true;
             player.MotionLocked = true;

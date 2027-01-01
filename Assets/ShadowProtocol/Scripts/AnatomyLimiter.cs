@@ -23,6 +23,12 @@ namespace ShadowProtocol
         static readonly System.Collections.Generic.Dictionary<string, float> Worst = new System.Collections.Generic.Dictionary<string, float>();
         static readonly System.Collections.Generic.Dictionary<string, string> WorstAt = new System.Collections.Generic.Dictionary<string, string>();
         readonly System.Collections.Generic.List<AnatomyCheck.Hit> hits = new System.Collections.Generic.List<AnatomyCheck.Hit>();
+        // 2026-12-28: 위 Kinds는 고치기 「전」에 잰 것이다. 뚫음(손 · 팔꿈치 몸통, 두 다리)은 고친 뒤(손 겹침 2차까지 끝난 뒤)에도 한 번 더 재서
+        // 「[고친 뒤]」 줄로 따로 남긴다 — 실제 화면에 남은 뚫음을 시험에서 셀 수 있게
+        static readonly System.Collections.Generic.Dictionary<string, int> AfterKinds = new System.Collections.Generic.Dictionary<string, int>();
+        static readonly System.Collections.Generic.Dictionary<string, float> AfterWorst = new System.Collections.Generic.Dictionary<string, float>();
+        static readonly System.Collections.Generic.Dictionary<string, string> AfterAt = new System.Collections.Generic.Dictionary<string, string>();
+        readonly System.Collections.Generic.List<AnatomyCheck.Hit> hitsAfter = new System.Collections.Generic.List<AnatomyCheck.Hit>();
         SkinnedMeshRenderer[] rends;
         string who;
         AnatomyCheck chk;
@@ -59,7 +65,12 @@ namespace ShadowProtocol
             var top = new System.Text.StringBuilder();
             foreach (var kv in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(Kinds, x => x.Value), 12))
                 top.Append($"\n    {kv.Key}: {kv.Value}프레임, 최악 {Worst[kv.Key]:0.0}" + (WorstAt.TryGetValue(kv.Key, out var at) && at != "" ? $" @ {at}" : ""));
-            return $"[AnatomyLimiter] 붙은 인물 {Count}명, 지금까지 고친 항목 {TotalFixes}{top}";
+            var after = new System.Text.StringBuilder();
+            foreach (var kv in System.Linq.Enumerable.OrderByDescending(AfterKinds, x => x.Value))
+                after.Append($"\n    [고친 뒤] {kv.Key}: {kv.Value}프레임, 최악 {AfterWorst[kv.Key]:0.0}" + (AfterAt.TryGetValue(kv.Key, out var at2) && at2 != "" ? $" @ {at2}" : ""));
+            if (AfterKinds.Count == 0) after.Append("\n    [고친 뒤] 뚫음 남은 프레임 0");
+            after.Append($" (몸통 뚫음 보정 {AnatomyCheck.TorsoFixes}프레임, 이어 받음 {AnatomyCheck.TorsoKeepUsed} · 바로 {AnatomyCheck.TorsoKeepSnap})");
+            return $"[AnatomyLimiter] 붙은 인물 {Count}명, 지금까지 고친 항목 {TotalFixes}{top}{after}";
         }
 
         void Start()
@@ -73,6 +84,19 @@ namespace ShadowProtocol
             if (owner == null) owner = GetComponentInParent<GuardAI>();   // Unity 객체는 ?? 대신 == null(파괴된 객체 판정)
             who = owner != null ? owner.name : name;
             if (!chk.Valid) { Debug.LogWarning($"[AnatomyLimiter] {name}: {chk.Describe()} — 끔"); enabled = false; }
+        }
+
+        /// <summary>가장 비중 큰 클립 이름과 진행도(원인 찾기용)</summary>
+        string ClipCtx()
+        {
+            string ctx = "";
+            if (anim != null && anim.runtimeAnimatorController != null)
+            {
+                float bw = 0f;
+                foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.clip != null && ci.weight > bw) { bw = ci.weight; ctx = ci.clip.name; }
+                ctx += $" {anim.GetCurrentAnimatorStateInfo(0).normalizedTime % 1f:0.00}" + (anim.IsInTransition(0) ? " 전환 중" : "");
+            }
+            return ctx;
         }
 
         void LateUpdate()
@@ -93,15 +117,7 @@ namespace ShadowProtocol
                 if (!Worst.TryGetValue(k, out var w) || v > w)
                 {
                     Worst[k] = v;
-                    // 어느 동작의 어디에서 나왔는지(원인 찾기용): 가장 비중 큰 클립 이름과 진행도
-                    string ctx = "";
-                    if (anim != null && anim.runtimeAnimatorController != null)
-                    {
-                        float bw = 0f;
-                        foreach (var ci in anim.GetCurrentAnimatorClipInfo(0)) if (ci.clip != null && ci.weight > bw) { bw = ci.weight; ctx = ci.clip.name; }
-                        ctx += $" {anim.GetCurrentAnimatorStateInfo(0).normalizedTime % 1f:0.00}" + (anim.IsInTransition(0) ? " 전환 중" : "");
-                    }
-                    WorstAt[k] = ctx;
+                    WorstAt[k] = ClipCtx(); // 어느 동작의 어디에서 나왔는지(원인 찾기용)
                 }
             }
             // 주인공: 지킴이가 다리를 세우며 휘두르는 발을 바닥 아래로 내리지 않게(2026-12-13) — 고치기 전 발 위치를 넘겨 되올린다
@@ -110,6 +126,14 @@ namespace ShadowProtocol
             TotalFixes += chk.Correct(limits, 2f, Time.deltaTime);
             if (lf != null && rf != null) pose.KeepSwingFeetAfterAnatomy(lb, rb);
             if (pose != null) pose.AfterAnatomy(); // 2026-12-16 손-허벅지 겹침 방지를 지킴이 뒤에 한 번 더
+            chk.MeasurePen(limits, hitsAfter); // 2026-12-28 고친 뒤 남은 뚫음
+            foreach (var h in hitsAfter)
+            {
+                string k = who + " · " + h.kind;
+                AfterKinds[k] = AfterKinds.TryGetValue(k, out var c) ? c + 1 : 1;
+                float v = h.value * 100f;
+                if (!AfterWorst.TryGetValue(k, out var w) || v > w) { AfterWorst[k] = v; AfterAt[k] = ClipCtx(); }
+            }
             if (Time.unscaledTime >= nextLog) { nextLog = Time.unscaledTime + 30f; Debug.Log(Report()); }
         }
     }

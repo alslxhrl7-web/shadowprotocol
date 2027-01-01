@@ -83,7 +83,7 @@ PrefabInstance:
     - target: {fileID: -7511558181221131132, guid: fc561d8f7985b044aa948f2f4f7ba5c8, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
-      objectReference: {fileID: 2100000, guid: d632fba1108b41c4e8f7264ce846c6d5, type: 2}
+      objectReference: {fileID: 2100000, guid: 09b72af6f8077664bb8e7b1ca7b7c990, type: 2}
     - target: {fileID: 919132149155446097, guid: fc561d8f7985b044aa948f2f4f7ba5c8, type: 3}
       propertyPath: m_Name
       value: SP_GuardFlashlight

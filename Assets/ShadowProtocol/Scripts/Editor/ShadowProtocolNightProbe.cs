@@ -110,7 +110,7 @@ namespace ShadowProtocol.EditorTools
         static int f0;
         // 편집기가 뒤에 있으면 게임 프레임이 느리게 돈다 → 실제 시간과 게임 프레임 수(초당 30프레임으로 셈) 둘 다 채워야 넘어간다
         static bool Elapsed(double sec) => EditorApplication.timeSinceStartup - t0 > sec && Time.frameCount - f0 >= Mathf.Max(6, (int)(sec * 30));
-        static void Next() { stage++; wait = 0; t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; }
+        static void Next() { stage++; wait = 0; t0 = EditorApplication.timeSinceStartup; f0 = Time.frameCount; ShadowProtocolClipAudit.Phase = "사흘 밤 단계 " + stage; }
 
         /// <summary>true = 아직 진행 중</summary>
         public static bool Step()

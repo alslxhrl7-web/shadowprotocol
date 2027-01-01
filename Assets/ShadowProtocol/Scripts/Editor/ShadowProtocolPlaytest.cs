@@ -384,6 +384,23 @@ namespace ShadowProtocol.EditorTools
             foreach (SceneView v in SceneView.sceneViews) v.autoRepaintOnSceneChange = !on;
             UiShot.Prep = on ? Draw : null;
             if (on && Camera.main != null) Draw(Camera.main, false);
+            ClearCam(on && Application.isPlaying);
+        }
+        // 2026-12-29 사용자 「지금 편집기 화면 이상한데」: 빨리 돌릴 때 주 카메라를 작은 그림판에 그려서 게임 창에 「No cameras rendering」이 뜨고, 지워지지 않은 화면에 글자가 겹쳐 쌓였다
+        // → 물체를 하나도 그리지 않는 카메라로 화면만 매 프레임 지운다(무거운 그리기는 모두 끔). 봇 · 경비 판정에는 영향 없음
+        static Camera clearCam;
+        static void ClearCam(bool on)
+        {
+            if (!on) { if (clearCam != null) UnityEngine.Object.Destroy(clearCam.gameObject); clearCam = null; return; }
+            if (clearCam != null) return;
+            var go = new GameObject("SP_시험화면지우기") { hideFlags = HideFlags.HideAndDontSave };
+            clearCam = go.AddComponent<Camera>();
+            clearCam.cullingMask = 0; clearCam.depth = -100; clearCam.clearFlags = CameraClearFlags.SolidColor; clearCam.backgroundColor = new Color(0.04f, 0.045f, 0.05f);
+            clearCam.allowHDR = false; clearCam.allowMSAA = false; clearCam.useOcclusionCulling = false;
+            var hd = go.AddComponent<HDAdditionalCameraData>();
+            hd.clearColorMode = HDAdditionalCameraData.ClearColorMode.Color; hd.backgroundColorHDR = clearCam.backgroundColor;
+            hd.customRenderingSettings = true;
+            foreach (var f in Heavy) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true; hd.renderingPathCustomFrameSettings.SetEnabled(f, false); }
         }
         static HDAdditionalCameraData drawCam; static bool drawCustom; static FrameSettings drawSet; static FrameSettingsOverrideMask drawMask;
         static readonly FrameSettingsField[] Heavy =

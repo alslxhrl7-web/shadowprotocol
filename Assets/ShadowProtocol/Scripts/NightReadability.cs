@@ -72,10 +72,40 @@ namespace ShadowProtocol
             if (hc != null) hc.Reset(); // 컷 전환과 같은 처리(노출 · TAA 기록을 지움)
         }
 
+        // 2026-12-29 화면에 1~26px 초록 점이 프레임마다 깜박였다: 부두의 초록 항해등(1500니트)이 홀 반사 프로브에 텍셀 하나(값 1090)로 찍히고,
+        // 화면 간접광의 빗나간 광선이 그 텍셀을 읽었다. 그 등만 프로브 촬영에서 뺀다(화면에는 그대로 보인다). 씬 · 재질 파일은 그대로
+        bool probeFieldWarned;
+        const int ProbeHiddenLayer = 30; // 비어 있는 층(31은 UiShot이 쓴다)
+        readonly System.Collections.Generic.HashSet<HDProbe> cleanedProbes = new System.Collections.Generic.HashSet<HDProbe>();
+
+        void KeepPierLampsOutOfProbes()
+        {
+            var field = typeof(HDProbe).GetField("m_ProbeSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (field == null) { if (!probeFieldWarned) { probeFieldWarned = true; Debug.LogWarning("[어둠 읽힘] 반사 프로브 설정 필드를 못 찾아 부두 초록등 제외를 건너뜀"); } return; }
+            bool lampsMoved = false;
+            foreach (var probe in FindObjectsByType<HDAdditionalReflectionData>(FindObjectsSortMode.None))
+            {
+                if (cleanedProbes.Contains(probe)) continue;
+                if (!lampsMoved)
+                {
+                    lampsMoved = true;
+                    foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                        foreach (var m in r.sharedMaterials)
+                            if (m != null && (m.name.StartsWith("Props2_NavGreen") || m.name.StartsWith("PierNavGreen"))) { r.gameObject.layer = ProbeHiddenLayer; break; }
+                }
+                var settings = (ProbeSettings)field.GetValue(probe);
+                settings.cameraSettings.culling.cullingMask = settings.cameraSettings.culling.cullingMask & ~(1 << ProbeHiddenLayer);
+                field.SetValue(probe, settings);
+                if (probe.isActiveAndEnabled) { probe.enabled = false; probe.enabled = true; probe.RequestRenderNextUpdate(); } // 이미 찍혔으면 다시
+                cleanedProbes.Add(probe);
+            }
+        }
+
         void Update()
         {
             if (Time.unscaledTime < nextScan) return;
             nextScan = Time.unscaledTime + 1f;
+            KeepPierLampsOutOfProbes();
             int added = 0;
             foreach (var g in GuardAI.All)
             {
@@ -112,8 +142,49 @@ namespace ShadowProtocol
     {
         const int CharacterLayerBit = 1 << 1;
         public static float Candela = 38f, DownCandela = 30f;
+        // 서 있는 경비의 빛 자리: 발에서 위로 RimUp, 가슴에서 카메라 반대쪽 RimBack · 옆 RimSide, 겨누는 점은 가슴 + RimAim
+        public static float RimUp = 2.1f, RimBack = 1.6f, RimSide = 0.5f, RimAim = 0f;
         public static float FarStart = 6f, FarFull = 18f, FarBoost = 3.2f;
+        // 2026-12-29 「겹친 남색 제복 둘의 거리감」: 카메라에서 먼 경비일수록 몸 · 장비 색을 아주 조금 어둡게(재질 파일은 그대로, 렌더러 속성 블록).
+        // 거리에 따라 늘 부드럽게 바뀌어 깜박이지 않는다. 1 = 끔
+        // 같은 날 Fable 검사(57점) 뒤 끔: 화면에서 2~3%만 어두워져 보이지 않았고, 겹친 둘은 거리 차가 1~1.5m라 앞 경비도 함께 어두워진다
+        public static float FarDim = 1f, DimStart = 4f, DimFull = 8f;
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        readonly System.Collections.Generic.Dictionary<(Renderer, int), (Color source, Color written)> tints =
+            new System.Collections.Generic.Dictionary<(Renderer, int), (Color, Color)>();
+        SkinnedMeshRenderer[] skins; float nextSkinScan; MaterialPropertyBlock block;
         GuardAI guard; Transform chest; Light rim; Camera cam;
+
+        // 스킨 메시만(몸 · 조끼 등 장비). 손전등 같은 MeshRenderer는 GuardGear가 렌더러 전체 블록으로 발광을 끄므로 건드리지 않는다
+        void ApplyFarDim(float camDist)
+        {
+            float k = Mathf.Lerp(1f, FarDim, Mathf.InverseLerp(DimStart, DimFull, camDist));
+            if (skins == null || Time.unscaledTime >= nextSkinScan)
+            {
+                nextSkinScan = Time.unscaledTime + 1f; // 장비는 뒤늦게 붙는다
+                skins = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            }
+            if (block == null) block = new MaterialPropertyBlock();
+            foreach (var r in skins)
+            {
+                if (r == null) continue;
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (mats[i] == null || !mats[i].HasProperty(BaseColorId)) continue;
+                    bool known = tints.TryGetValue((r, i), out var t);
+                    if (!known && k > 0.999f) continue;
+                    r.GetPropertyBlock(block, i);
+                    Color now = block.HasColor(BaseColorId) ? block.GetColor(BaseColorId) : mats[i].GetColor(BaseColorId);
+                    // 다른 코드(용역 경비 옷 물들이기)가 색을 바꿨으면 그 색을 새 바탕으로
+                    Color source = known && (Vector4.Distance(now, t.written) < 0.002f) ? t.source : now;
+                    Color written = new Color(source.r * k, source.g * k, source.b * k, source.a);
+                    block.SetColor(BaseColorId, written);
+                    r.SetPropertyBlock(block, i);
+                    tints[(r, i)] = (source, written);
+                }
+            }
+        }
 
         void Start()
         {
@@ -133,6 +204,8 @@ namespace ShadowProtocol
             if (hd == null) hd = go.AddComponent<HDAdditionalLightData>();
             hd.lightlayersMask = (UnityEngine.Rendering.HighDefinition.RenderingLayerMask)CharacterLayerBit;
             hd.affectsVolumetric = false; hd.volumetricDimmer = 0f;
+            // 2026-12-29: 이 빛의 반사광이 중무장 경비 몸의 옷감 짜임에 1~4px 회백색 점으로 반짝였다(끄면 점 0) → 확산광만
+            hd.affectSpecular = false;
         }
 
         void LateUpdate()
@@ -146,12 +219,14 @@ namespace ShadowProtocol
             away = away.sqrMagnitude > 1e-4f ? away.normalized : transform.forward;
             Vector3 right = Vector3.Cross(Vector3.up, away);
             Vector3 pos = down ? target + Vector3.up * 1.9f + away * 0.9f
-                               : new Vector3(target.x, transform.position.y + 2.1f, target.z) + away * 1.6f + right * 0.5f;
-            rim.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(target - pos));
+                               : new Vector3(target.x, transform.position.y + RimUp, target.z) + away * RimBack + right * RimSide;
+            Vector3 aim = down ? target : target + Vector3.up * RimAim;
+            rim.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(aim - pos));
             // 2026-12-21 4차 검사 11번: 15m 밖 철망 뒤 경비가 여전히 배경과 밝기 차 2 → 멀수록 세게(6m부터, 18m 이상 3.2배).
             // 인물 레이어만 비추니 들킴 판정 · 배경 밝기는 그대로다.
             float camDist = cam != null ? Vector3.Distance(cam.transform.position, target) : 0f;
             float far = Mathf.Clamp01((camDist - FarStart) / (FarFull - FarStart));
+            if (cam != null) ApplyFarDim(camDist);
             rim.intensity = (down ? DownCandela : Candela) * (1f + (FarBoost - 1f) * far);
             rim.range = 5.5f + 1.5f * far;
             rim.enabled = true;

@@ -30,6 +30,13 @@ namespace ShadowProtocol
         int[,] idx; // [renderer, L/R/F/B]
         SkinnedMeshRenderer[] robeSmrs;
         int[,] robeIdx;
+        // 2026-12-28 감독 결정: 도포 앉기 교정 셰이프 RobeSit(모델에 있을 때만). 값 = CharacterAnimDriver.CrouchBlend(0 서기 ~ 1 앉기) × 100을 SmoothDamp로 따라간다
+        [Tooltip("앉기 교정 셰이프가 앉기 값을 따라가는 시간(초)")] public float robeSitSmooth = 0.15f;
+        SkinnedMeshRenderer[] sitSmrs; int[] sitIdx;
+        CharacterAnimDriver sitDriver; bool sitHero;
+        float sitW, sitVel;
+        /// <summary>시험 기록용: 주인공 도포 RobeSit 지금 값(0~100). 셰이프가 없으면 -1</summary>
+        public static float HeroRobeSit { get; private set; } = -1f;
         Vector2 rx, rv;        // 자락 쏠림(좌우 +오른쪽, 앞뒤 +뒤) · 속도
         Quaternion prevBody;
         Transform head;
@@ -60,8 +67,15 @@ namespace ShadowProtocol
             string[] rnames = { "RobeSwayL", "RobeSwayR", "RobeSwayF", "RobeSwayB" };
             for (int i = 0; i < robeSmrs.Length; i++)
                 for (int k = 0; k < 4; k++) robeIdx[i, k] = robeSmrs[i].sharedMesh.GetBlendShapeIndex(rnames[k]);
+            var sl = new System.Collections.Generic.List<SkinnedMeshRenderer>(); var si = new System.Collections.Generic.List<int>();
+            foreach (var r in all) { int k = r.sharedMesh != null ? r.sharedMesh.GetBlendShapeIndex("RobeSit") : -1; if (k >= 0) { sl.Add(r); si.Add(k); } }
+            sitSmrs = sl.ToArray(); sitIdx = si.ToArray();
+            sitDriver = GetComponentInParent<CharacterAnimDriver>(); if (sitDriver == null) sitDriver = GetComponentInChildren<CharacterAnimDriver>();
+            sitHero = GetComponentInParent<PlayerController>() != null;
+            if (sitDriver == null) sitSmrs = new SkinnedMeshRenderer[0];
+            if (sitHero) HeroRobeSit = sitSmrs.Length > 0 ? 0f : -1f;
             if (head == null) smrs = new SkinnedMeshRenderer[0];
-            if (smrs.Length == 0 && robeSmrs.Length == 0) enabled = false;
+            if (smrs.Length == 0 && robeSmrs.Length == 0 && sitSmrs.Length == 0) enabled = false;
         }
 
         static Transform FindDeep(Transform t, string n)
@@ -124,6 +138,15 @@ namespace ShadowProtocol
                     r.SetBlendShapeWeight(robeIdx[i, 0], rL); r.SetBlendShapeWeight(robeIdx[i, 1], rR);
                     r.SetBlendShapeWeight(robeIdx[i, 2], rF); r.SetBlendShapeWeight(robeIdx[i, 3], rB);
                 }
+            }
+
+            // 도포 앉기 교정: 앉기 값이 없으면(-1) 서기로 본다
+            if (sitSmrs.Length > 0)
+            {
+                float want = 100f * Mathf.Clamp01(sitDriver.CrouchBlend);
+                sitW = Mathf.Clamp(Mathf.SmoothDamp(sitW, want, ref sitVel, Mathf.Max(0.01f, robeSitSmooth), Mathf.Infinity, dt), 0f, 100f);
+                for (int i = 0; i < sitSmrs.Length; i++) if (sitSmrs[i] != null) sitSmrs[i].SetBlendShapeWeight(sitIdx[i], sitW);
+                if (sitHero) HeroRobeSit = sitW;
             }
 
             float s = 100f * strength;
